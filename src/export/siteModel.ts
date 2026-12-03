@@ -19,6 +19,12 @@ import { parcelFinder } from '../lib/parcelFind'
 import type { RoofTitle } from '../sources/buildingRegister'
 import { pitchedFits, roofKindOf, ruleRoof, type ModelRoof } from './roofs'
 import { buildDecks, deckAt, inPoly as polyHas, roadAtFn, type Deck, type DeckSrc } from './bridges'
+import type { RailKind } from '../lib/rail'
+
+/** 레일 높이(m)·궤간(표준궤 1.435m)·승강장 지붕 두께 — 어림 치수에 넣지 않은 고정값 */
+export const RAIL_HEAD = 0.17
+export const RAIL_GAUGE = 1.435
+export const ROOF_THICK = 0.3
 import { shapeGround } from './groundShape'
 import { DIM_DEFS, dimsOf, modelBldHeight, TREE_DIM, type ModelDims } from './modelDims'
 import { groundZ, waterAtFn, type GroundData, type WaterData } from './samplers'
@@ -148,6 +154,12 @@ export interface SiteModel {
   /** 지하주차장 출입구 (2026-12-03): 경사로 자리를 어두운 면으로 표시 — 땅은 매끈하게 두고 (lib/structures) */
   garages: Poly[]
   fences: { pts: XY[]; kind: string }[]
+  /** 철도 선로 (2026-12-03): 2m 간격 점 + 점마다 바닥 높이 z(철교 위는 상판 윗면, 그 밖은 땅을 앞뒤 약 16m로 고른 높이) — 자갈 둑·레일은 railMesh */
+  rails: ModelRail[]
+  /** 승강장: 윗면 top = 가까운 선로 바닥 + 자갈 둑 + 레일 + 승강장 높이(어림), 밑 bottom = 땅 */
+  platforms: { poly: Poly; top: number; bottom: number; name: string }[]
+  /** 승강장 지붕: 얇은 판 (밑면 = 승강장 윗면 + 지붕 높이 어림) */
+  platformRoofs: { poly: Poly; top: number; bottom: number; name: string }[]
   /** 정밀도로지도를 올렸을 때 (15-F) */
   lanes: { pts: XY[]; color: 'yellow' | 'white' | 'blue'; dashed: boolean; double: boolean }[]
   marks: Poly[]
@@ -168,6 +180,18 @@ export interface SiteModel {
   dims: ModelDims
   /** 위 높이 함수들의 자료 (일꾼에 넘겨 다시 만들 때 — modelTransfer.ts). decks는 항목을 꺼도 그대로 (roadAt이 씀) */
   samp: { ground: GroundData | null; water: WaterData | null; z0: number; decks: Deck[] }
+}
+
+export interface ModelRail {
+  pts: XY[]
+  z: number[]
+  /** 점마다 자갈 둑 밑 폭 (철교 위는 상판 폭 안으로 좁힘) */
+  bw: number[]
+  /** 철교 상판 위 점 (자갈 둑을 땅속으로 묻지 않음) */
+  onDeck: boolean[]
+  kind: RailKind
+  /** 노선 이름 (lib/rail로 맞춤, 여럿이면 ·) */
+  name: string
 }
 
 // ───────────────────────── 도형 도우미 ─────────────────────────
@@ -1336,6 +1360,94 @@ export async function buildSiteModel(
   const bumps = hdd ? clipPolys(hdd.bumps.flatMap((g) => polysOf(g, f)), half) : []
   const garages = n ? clipPolys(n.garages.flatMap((g) => garageRings(g.geom, f).map((outer) => ({ outer, holes: [] }))), half) : []
   const fences = n ? n.fences.flatMap((w) => linesOfGeom(w.geom).flatMap((l) => clipLine(l, half)).map((pts) => ({ pts, kind: w.kind }))) : []
+  const { rails, platforms, platformRoofs } = railModel()
+  /** 철도 (2026-12-03 사용자 결정: 자갈 둑 + 레일 두 줄, 승강장 + 지붕) */
+  function railModel(): Pick<SiteModel, 'rails' | 'platforms' | 'platformRoofs'> {
+    if (!n || (!n.rails?.length && !n.platforms?.length)) return { rails: [], platforms: [], platformRoofs: [] }
+    // 철교(A007 종류 '철교') 위는 상판 윗면 — 고가차도 밑을 지나는 선로가 고가 위로 오르지 않게 철교만
+    const railDecks = decks.filter((dk) => /철/.test(dk.sub))
+    const deckOf = (x: number, y: number): Deck | null => {
+      for (const dk of railDecks) {
+        const [a, b, c, e] = dk.bbox
+        if (x < a || x > c || y < b || y > e) continue
+        if (dk.polys.some((q) => polyHas([x, y], q))) return dk
+      }
+      return null
+    }
+    const rails: ModelRail[] = n.rails.flatMap((r) =>
+      linesOfGeom(r.geom)
+        .flatMap((l) => clipLine(l, half))
+        .map((pts) => {
+          const d = densify(pts, 2, false)
+          const dks = d.map(([x, y]) => deckOf(x, y))
+          const dz = dks.map((dk, i) => (dk ? dk.zTop(d[i][0], d[i][1]) : null))
+          // 철교 위 자갈 둑은 상판 폭(난간 안쪽 30cm씩)보다 넓지 않게 — 한 선로 철교는 약 4m라 5m 둑이 난간 밖으로 나왔음
+          const bw = dks.map((dk) => (dk ? Math.max(RAIL_GAUGE + 0.6, Math.min(dm.railBedW, 2 * dk.W - 0.6)) : dm.railBedW))
+          const raw = d.map(([x, y], i) => dz[i] ?? zAt(x, y))
+          // 땅 위 구간은 앞뒤 8점(약 16m) 평균 — 등고선 사이 땅의 울퉁불퉁함을 고름 (선로 기울기는 완만)
+          const z = raw.map((v, i) => {
+            if (dz[i] !== null) return v
+            let sum = 0
+            let k = 0
+            for (let j = Math.max(0, i - 8); j <= Math.min(raw.length - 1, i + 8); j++) {
+              sum += raw[j]
+              k++
+            }
+            return sum / k
+          })
+          return { pts: d, z, bw, onDeck: dks.map((dk) => !!dk), kind: r.kind, name: r.lines.join('·') }
+        })
+        .filter((r) => r.pts.length >= 2),
+    )
+    const lift = dm.railBedH + RAIL_HEAD
+    /** 가까운 선로(25m 안)의 바닥 높이 */
+    const railZ = (x: number, y: number): number | null => {
+      let best = 25 * 25
+      let z: number | null = null
+      for (const r of rails)
+        for (let i = 0; i < r.pts.length; i++) {
+          const dd = (r.pts[i][0] - x) ** 2 + (r.pts[i][1] - y) ** 2
+          if (dd < best) {
+            best = dd
+            z = r.z[i]
+          }
+        }
+      return z
+    }
+    const mid = (p: Poly): XY => [p.outer.reduce((s, q) => s + q[0], 0) / p.outer.length, p.outer.reduce((s, q) => s + q[1], 0) / p.outer.length]
+    const platforms = n.platforms
+      .filter((p) => !p.roof)
+      .flatMap((p) => clipPolys(polysOf(p.geom, f), half).map((poly) => ({ poly, name: p.name })))
+      .map(({ poly, name }) => {
+        const [cx, cy] = mid(poly)
+        const top = (railZ(cx, cy) ?? zAt(cx, cy)) + lift + dm.platformH
+        const ground = Math.min(...poly.outer.map(([x, y]) => zAt(x, y))) - 0.2
+        return { poly, name, top, bottom: Math.min(ground, top - 0.3) }
+      })
+    const platformRoofs = n.platforms
+      .filter((p) => p.roof)
+      .flatMap((p) => clipPolys(polysOf(p.geom, f), half).map((poly) => ({ poly, name: p.name })))
+      .map(({ poly, name }) => {
+        const c = mid(poly)
+        // 밑 승강장: 지붕 가운데를 품은 것, 없으면 30m 안 가장 가까운 것
+        let host = platforms.find((q) => polyHas(c, q.poly)) ?? null
+        if (!host) {
+          let best = 30
+          for (const q of platforms) {
+            const m2 = mid(q.poly)
+            const dd = Math.hypot(m2[0] - c[0], m2[1] - c[1])
+            if (dd < best) {
+              best = dd
+              host = q
+            }
+          }
+        }
+        const base = host?.top ?? (railZ(c[0], c[1]) ?? zAt(c[0], c[1])) + lift + dm.platformH
+        const bottom = base + dm.platformRoofH
+        return { poly, name, bottom, top: bottom + ROOF_THICK }
+      })
+    return { rails, platforms, platformRoofs }
+  }
   const h = d.hd
   const lanes = h ? h.lanes.flatMap((l) => linesOfGeom(l.geom).flatMap((q) => clipLine(q, half)).map((pts) => ({ pts, color: l.color, dashed: l.dashed, double: l.double }))) : []
   const arrows: Poly[] = []
@@ -1484,6 +1596,9 @@ export async function buildSiteModel(
     bumps,
     garages,
     fences,
+    rails,
+    platforms,
+    platformRoofs,
     lanes,
     marks,
     arrows,

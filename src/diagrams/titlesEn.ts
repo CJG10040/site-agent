@@ -25,7 +25,7 @@ const EN: Record<string, string> = {
   viewshed: 'Viewshed by Height',
   green: 'Parks, Green & Water',
   roads: 'Road Hierarchy (Width)',
-  transit: 'Subway & Bus',
+  transit: 'Rail, Subway & Bus',
   choiceWalk: 'Choice (Walking Scale, 800 m)',
   choiceWide: 'Choice (City Scale)',
   walkshed: 'Walkshed (5 · 10 · 15 min)',

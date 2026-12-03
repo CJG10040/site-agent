@@ -14,6 +14,8 @@ import { LAYER_MAT, MATERIAL_STYLES, materialSet, RENDER_HELP, TEX_FILE, texPath
 import { textureJpeg } from './textures'
 import { deckZ } from './bridges'
 import { deckTris } from './bridgeMesh'
+import { railTris, slabTris } from './railMesh'
+import { RAIL_KIND_LABEL } from '../lib/rail'
 import type { ModelDims } from './modelDims'
 import { aerialUv } from './samplers'
 
@@ -73,6 +75,12 @@ export const LAYERS: LayerDef[] = [
   { key: 'bridgeGroup', name: '다리·고가 (수치지도 교량·고가차도, 높이 어림)', color: [150, 150, 150] },
   { key: 'bridgeDeck', name: '상판·교각', color: [175, 172, 165], parent: 'bridgeGroup' },
   { key: 'bridgeRail', name: '난간 (높이 1.0~1.1m)', color: [200, 198, 192], parent: 'bridgeGroup' },
+  // 2026-12-03 철도: 수치지도 선로(A015)·승강장(A019)·승강장 지붕(A020), 높이는 땅·철교 상판에서 어림
+  { key: 'railGroup', name: '철도 (수치지도 선로·승강장, 높이 어림)', color: [120, 110, 100] },
+  { key: 'railBed', name: '자갈 둑 (밑 폭 5m·높이 0.5m 어림)', color: [156, 150, 140], parent: 'railGroup' },
+  { key: 'railSteel', name: '레일 (표준궤 1.435m, 침목은 뺌)', color: [85, 88, 93], parent: 'railGroup' },
+  { key: 'platform', name: '승강장 (레일 윗면에서 1.1m 어림)', color: [210, 204, 192], parent: 'railGroup' },
+  { key: 'platformRoof', name: '승강장 지붕 (승강장 위 4m 어림, 두께 30cm, 기둥은 뺌)', color: [127, 135, 144], parent: 'railGroup' },
   // 15-F 1:1,000 수치지도·정밀도로지도 디테일 (자료가 있을 때만)
   { key: 'detail', name: '디테일 (1:1,000 수치지도·정밀도로지도)', color: [110, 110, 110] },
   { key: 'stop', name: '정류장 쉘터 (어림 3.6×1.5×2.55m, 도로 쪽이 열림)', color: [70, 80, 95], parent: 'detail' },
@@ -110,6 +118,9 @@ export const DIM_LAYER_NAME: Record<string, (d: ModelDims) => string> = {
     const hi = Math.max(d.railRoad, d.railWalk)
     return `난간 (높이 ${lo === hi ? f1Str(lo) : `${f1Str(lo)}~${f1Str(hi)}`}m)`
   },
+  railBed: (d) => `자갈 둑 (밑 폭 ${mStr(d.railBedW)}m·높이 ${mStr(d.railBedH)}m 어림)`,
+  platform: (d) => `승강장 (레일 윗면에서 ${mStr(d.platformH)}m 어림)`,
+  platformRoof: (d) => `승강장 지붕 (승강장 위 ${mStr(d.platformRoofH)}m 어림, 두께 30cm, 기둥은 뺌)`,
   stop: (d) => `정류장 쉘터 (어림 ${mStr(d.shelterW)}×${mStr(d.shelterD)}×${mStr(d.shelterH)}m, 도로 쪽이 열림)`,
   lamp: (d) => `가로등 (높이 어림 ${mStr(d.lampH)}m, 팔은 도로 쪽)`,
   crosswalk: (d) => `횡단보도 (줄무늬 ${cmStr(d.zebraBar)}cm 칠·${cmStr(d.zebraGap)}cm 빔)`,
@@ -262,6 +273,14 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       if (def.key === 'riverbank' && !m.banks.length) continue
       if (def.key === 'garage' && !m.garages.length) continue
       if (def.key.startsWith('bridge') && !m.decks.length) continue
+      const railHas: Record<string, boolean> = {
+        railGroup: m.rails.length + m.platforms.length + m.platformRoofs.length > 0,
+        railBed: m.rails.length > 0,
+        railSteel: m.rails.length > 0,
+        platform: m.platforms.length > 0,
+        platformRoof: m.platformRoofs.length > 0,
+      }
+      if (def.key in railHas && !railHas[def.key]) continue
       const detailHas: Record<string, boolean> = {
         stop: m.stops.length > 0,
         stopGlass: m.stops.length > 0,
@@ -722,6 +741,29 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       const rb = newMesh()
       addTris(rb, g.rail)
       addMeshObj(rb, 'bridgeRail', `${label} 난간`, user)
+    }
+    // 철도 (2026-12-03): 선로마다 자갈 둑·레일, 승강장·지붕마다 판
+    if (m.rails.length || m.platforms.length || m.platformRoofs.length) await step('철도', 0.53)
+    for (const r of m.rails) {
+      const g = railTris(r, m.dims)
+      const label = r.name || RAIL_KIND_LABEL[r.kind]
+      const user: Record<string, string> = { 노선: r.name, 종류: RAIL_KIND_LABEL[r.kind], '길이(m)': (2 * (r.pts.length - 1)).toFixed(0) }
+      const bm = newMesh()
+      addTris(bm, g.bed)
+      addMeshObj(bm, 'railBed', `${label} 자갈 둑`, user)
+      const sm = newMesh()
+      addTris(sm, g.steel)
+      addMeshObj(sm, 'railSteel', `${label} 레일`, user)
+    }
+    for (const p of m.platforms) {
+      const pm = newMesh()
+      addTris(pm, slabTris(p.poly, p.bottom, p.top))
+      addMeshObj(pm, 'platform', `${p.name || '승강장'} 승강장`, { 역: p.name, '윗면 높이(m, 어림)': p.top.toFixed(2) })
+    }
+    for (const p of m.platformRoofs) {
+      const pm = newMesh()
+      addTris(pm, slabTris(p.poly, p.bottom, p.top))
+      addMeshObj(pm, 'platformRoof', `${p.name || '승강장'} 승강장 지붕`, { 역: p.name, '밑면 높이(m, 어림)': p.bottom.toFixed(2) })
     }
     for (const p of m.site) {
       addPolyline(draped(p.outer, true, 0.15), 'site', '대지 경계')

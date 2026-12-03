@@ -8,10 +8,10 @@ import { siteBoundary } from '../lib/geo'
 import { CHANGE_DZ, type ChangeAreas } from '../lib/sourceChange'
 import { applyEnv } from '../model/applyEnv'
 import { refreshNgiiFacts } from '../model/applyNgii'
-import { autoAvailable, defaultPick, NEW5000, PICK_GROUPS, PICK_KEYS, PICK_LABEL, pickState, repPoint, selectNgii, sourcesFor, supplementSpots, type PickKey } from '../model/sourcePick'
+import { autoAvailable, defaultPick, NEW5000, PICK_GROUPS, PICK_KEYS, PICK_LABEL, pickState, repPoint, selectNgii, sourcesFor, subKeys, supplementPlatforms, supplementSpots, type PickKey } from '../model/sourcePick'
 import type { Project, SourceId } from '../model/types'
 import { computeEnv } from '../sources/env'
-import { ngiiLayer, type NgiiKey } from '../sources/ngiiMap'
+import { ngiiLayer } from '../sources/ngiiMap'
 import type { VWorldConfig } from '../sources/vworld'
 import type { Position } from 'geojson'
 
@@ -54,7 +54,7 @@ export default function SourcePicker({ project, update, config }: Props) {
     for (const k of PICK_KEYS) {
       let n1 = 0
       let n5 = 0
-      for (const kk of (k === 'walk' ? ['walk', 'walkline'] : [k]) as NgiiKey[])
+      for (const kk of subKeys(k))
         for (const f of project.collected[ngiiLayer(kk)]?.features ?? []) {
           if ((ctx.scaleOf.get(String(f.properties.sheet)) ?? 5000) === 1000) n1++
           else if (inCov(repPoint(f.geometry))) n5++
@@ -75,7 +75,7 @@ export default function SourcePicker({ project, update, config }: Props) {
     for (const k of PICK_KEYS) {
       let n1 = 0
       let n5 = 0
-      for (const kk of (k === 'walk' ? ['walk', 'walkline'] : [k]) as NgiiKey[])
+      for (const kk of subKeys(k))
         for (const f of selectNgii(draftProject, st, kk)) {
           if ((ctx.scaleOf.get(String(f.properties.sheet)) ?? 5000) === 1000) n1++
           else if (inCov(repPoint(f.geometry))) n5++
@@ -84,6 +84,8 @@ export default function SourcePicker({ project, update, config }: Props) {
     }
     // 1:1,000 자료가 성긴 곳에 보태는 1:5,000 표고점 (2026-12-03)
     out.spot.n5 += supplementSpots(draftProject, st, { contour: selectNgii(draftProject, st, 'contour'), spot: selectNgii(draftProject, st, 'spot') }).length
+    // 1:1,000에 없는 1:5,000 승강장 (2026-12-03)
+    out.rail.n5 += supplementPlatforms(draftProject, st, selectNgii(draftProject, st, 'platform')).length
     return out
   }, [draftProject, st, ctx])
 

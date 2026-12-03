@@ -8,12 +8,12 @@ import { unzipSync } from 'fflate'
 import type { Geometry, Position } from 'geojson'
 import { beltProjection, utmkToWgs84, wgs84ToUtmk } from '../lib/proj'
 
-export type NgiiKey = 'bldg' | 'road' | 'walk' | 'walkline' | 'contour' | 'spot' | 'wall' | 'cutfill' | 'center' | 'crosswalk' | 'safety' | 'stop' | 'tree' | 'fence' | 'lamp' | 'water' | 'bridge' | 'garage'
-export const NGII_KEYS: NgiiKey[] = ['bldg', 'road', 'walk', 'walkline', 'contour', 'spot', 'wall', 'cutfill', 'center', 'crosswalk', 'safety', 'stop', 'tree', 'fence', 'lamp', 'water', 'bridge', 'garage']
-/** 읽기 방식이 바뀌면 올린 때의 판을 올림 — ⑩에서 '다시 올리면 더 들어감' 안내 (3 = 2026-11-13: 안전지대·보도 중심선, 4 = 2026-11-16: 교량·고가차도, 하천 물·둔치·호수 구분, 5 = 2026-12-03: 지하주차장 출입구) */
-export const NGII_READER_V = 5
-/** 1:5,000 읽기 판 (4 = 2026-11-13: 도로중심선·교통섬·담장·하천 면도 읽음 — 항목별 자료 고르기, 5 = 2026-11-16: 교량·고가차도, 하천 물·둔치·호수 구분, 6 = 2026-12-03: 지하주차장 출입구) */
-export const NGII5_READER_V = 6
+export type NgiiKey = 'bldg' | 'road' | 'walk' | 'walkline' | 'contour' | 'spot' | 'wall' | 'cutfill' | 'center' | 'crosswalk' | 'safety' | 'stop' | 'tree' | 'fence' | 'lamp' | 'water' | 'bridge' | 'garage' | 'rail' | 'railcenter' | 'railarea' | 'platform'
+export const NGII_KEYS: NgiiKey[] = ['bldg', 'road', 'walk', 'walkline', 'contour', 'spot', 'wall', 'cutfill', 'center', 'crosswalk', 'safety', 'stop', 'tree', 'fence', 'lamp', 'water', 'bridge', 'garage', 'rail', 'railcenter', 'railarea', 'platform']
+/** 읽기 방식이 바뀌면 올린 때의 판을 올림 — ⑩에서 '다시 올리면 더 들어감' 안내 (3 = 2026-11-13: 안전지대·보도 중심선, 4 = 2026-11-16: 교량·고가차도, 하천 물·둔치·호수 구분, 5 = 2026-12-03: 지하주차장 출입구, 6 = 2026-12-03: 철도 선로·철도 땅·승강장) */
+export const NGII_READER_V = 6
+/** 1:5,000 읽기 판 (4 = 2026-11-13: 도로중심선·교통섬·담장·하천 면도 읽음 — 항목별 자료 고르기, 5 = 2026-11-16: 교량·고가차도, 하천 물·둔치·호수 구분, 6 = 2026-12-03: 지하주차장 출입구, 7 = 2026-12-03: 철도 선로·철도 땅·승강장) */
+export const NGII5_READER_V = 7
 export const NGII_LABEL: Record<NgiiKey, string> = {
   bldg: '건물',
   road: '도로경계 면',
@@ -34,6 +34,10 @@ export const NGII_LABEL: Record<NgiiKey, string> = {
   water: '하천·호수 면',
   bridge: '교량·고가차도',
   garage: '지하주차장 출입구',
+  rail: '철도 (선로·철도 땅·승강장)',
+  railcenter: '철도중심선 (노선마다 한 줄)',
+  railarea: '철도 땅 (철도경계)',
+  platform: '승강장·승강장 지붕',
 }
 export const ngiiLayer = (k: NgiiKey | 'sheets') => `ngii:${k}`
 
@@ -60,6 +64,12 @@ export const crossProps = (r: Rec): Record<string, unknown> => {
   const kind = r['구분'] || '입체교차부'
   return { name: r['명칭'] ?? '', kind, length: num(r['연장']), width: null, height: num(r['높이']), deck: /지하/.test(kind) ? 'underpass' : 'overpass', river: '' }
 }
+
+/** 철도 선로 (A015, 선로 한 줄마다 한 선 — 지하 구간은 없음): 구분 = 고속철도 / 보통철도 / 지하철(지상) / 특수철도 / 모노레일.
+ *  이름은 축척·도엽마다 적는 법이 달라(광주지하철1호선·광주1호선·지하철1호선, 호남고속철도호남선·'호남고속철도,호남선') 그대로 두고 그릴 때 맞춘다 (lib/rail) */
+export const railProps = (r: Rec): Record<string, unknown> => ({ name: r['명칭'] ?? '', kind: r['구분'] ?? '' })
+/** 승강장(A019)·승강장 지붕(A020) — 이름 = 역 이름 */
+export const platformProps = (roof: boolean) => (r: Rec): Record<string, unknown> => ({ name: r['명칭'] ?? '', roof })
 
 interface Want {
   match: (name: string) => boolean
@@ -139,6 +149,12 @@ const WANTS: Want[] = [
   { match: (n) => n.startsWith('N3A_A007'), key: 'bridge', props: bridgeProps, terrain: false },
   { match: (n) => n.startsWith('N3A_A009'), key: 'bridge', props: crossProps, terrain: false },
   { match: (n) => n === 'N3L_G0030000' || n === 'N3A_G0030000', key: 'garage', props: garageProps, terrain: false },
+  // 철도 (2026-12-03 사용자 결정: 도판 바탕도·교통 도판 + 3D 자갈 둑·레일·승강장·지붕) — A015 선로, A017 철도중심선(노선마다 한 줄 — 도판 철도 기호), A016 철도경계(철도 땅), A019 승강장, A020 승강장 지붕
+  { match: (n) => n === 'N3L_A0150000', key: 'rail', props: railProps, terrain: false },
+  { match: (n) => n.startsWith('N3L_A017'), key: 'railcenter', props: railProps, terrain: false },
+  { match: (n) => n.startsWith('N3A_A016'), key: 'railarea', props: () => ({}), terrain: false },
+  { match: (n) => n.startsWith('N3A_A019'), key: 'platform', props: platformProps(false), terrain: false },
+  { match: (n) => n.startsWith('N3A_A020'), key: 'platform', props: platformProps(true), terrain: false },
 ]
 
 // ───────────────────────── SHP·DBF 읽기 ─────────────────────────

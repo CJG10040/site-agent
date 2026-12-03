@@ -13,7 +13,8 @@ import type { SpeedSnapshot } from '../sources/its'
 import type { NetworkResult } from '../sources/network'
 import { laneStyle } from '../sources/hdMap'
 import type { NgiiKey } from '../sources/ngiiMap'
-import { pickSig, pickState, pickText, selectNgii, supplementBridges, supplementSpots, type Picks } from '../model/sourcePick'
+import { railKind, railLines, railLinesFill, type RailKind } from '../lib/rail'
+import { pickSig, pickState, pickText, selectNgii, supplementBridges, supplementPlatforms, supplementSpots, type Picks } from '../model/sourcePick'
 import { checkSpots } from '../model/spotCheck'
 import { isPlaceholderStop } from '../sources/transit'
 import type { WindResult } from '../sources/wind'
@@ -165,6 +166,14 @@ export interface NgiiData {
   bridges: { geom: Areal; name: string; kind: string; length: number | null; width: number | null; height: number | null; deck: 'bridge' | 'overpass' | 'underpass'; river: string }[]
   /** 지하주차장 출입구 (2026-12-03, 기타경계 G003) — 대개 경사로 둘레 U자 선 (lib/structures) */
   garages: { geom: Lines | Areal }[]
+  /** 철도 선로 (A015, 선로 한 줄마다 — 지하 구간 없음): lines = 노선 이름(lib/rail로 맞춤), kind = 종류 */
+  rails: { geom: Lines; lines: string[]; kind: RailKind }[]
+  /** 철도중심선 (A017, 노선마다 한 줄 — 복선이면 두 선로 가운데) — 도판의 철도 기호 */
+  railCenters: { geom: Lines; lines: string[]; kind: RailKind }[]
+  /** 철도 땅 (A016 철도경계) */
+  railAreas: Areal[]
+  /** 승강장(roof false)·승강장 지붕(roof true) — name = 역 이름 */
+  platforms: { geom: Areal; name: string; roof: boolean }[]
   /** ④ 항목별로 고른 자료 (model/sourcePick) — 도엽이 겹칠 때 어느 축척을 썼는지 */
   pick: Picks
   /** 고른 자료·바뀐 곳 자동의 서명 (지형 캐시 열쇠) */
@@ -437,6 +446,8 @@ export interface DiagramData {
   oldRivers: { geom: Areal; name: string }[]
   stations: Pt[]
   stops: Pt[]
+  /** 지하철역(카카오)·버스정류소(TAGO)를 수집했는지 — 수집하지 않았는데 '없음'이라 쓰지 않게 (2026-12-03 철도만 있는 교통 도판) */
+  transitGot: { stations: boolean; stops: boolean }
   statsAreas: Area<{ density: number | null; year: number | null }>[]
   stores: Pt[]
   pois: Pt[]
@@ -706,6 +717,21 @@ export function buildDiagramData(project: Project): DiagramData | null {
       garages: nfeats('ngii:garage')
         .filter((f) => f.geometry && (isLinear(f.geometry) || isAreal(f.geometry)))
         .map((f) => ({ geom: f.geometry as Lines | Areal })),
+      rails: (() => {
+        const rs = lines('ngii:rail')
+        const names = railLinesFill(rs.map((f) => railLines(str(f.properties.name), str(f.properties.kind))))
+        return rs.map((f, i) => ({ geom: f.geometry as Lines, lines: names[i], kind: railKind(str(f.properties.kind)) }))
+      })(),
+      railCenters: (() => {
+        const rs = lines('ngii:railcenter')
+        const names = railLinesFill(rs.map((f) => railLines(str(f.properties.name), str(f.properties.kind))))
+        return rs.map((f, i) => ({ geom: f.geometry as Lines, lines: names[i], kind: railKind(str(f.properties.kind)) }))
+      })(),
+      railAreas: nfeats('ngii:railarea').filter((f) => isAreal(f.geometry)).map((f) => f.geometry as Areal),
+      // 1:1,000을 골라도 1:1,000에 없는 1:5,000 승강장은 보탬 (2026-12-03 광주송정역)
+      platforms: [...nfeats('ngii:platform'), ...supplementPlatforms(project, st, nfeats('ngii:platform'))]
+        .filter((f) => isAreal(f.geometry))
+        .map((f) => ({ geom: f.geometry as Areal, name: str(f.properties.name), roof: f.properties.roof === true })),
       pick: st.picks,
       pickSig: pickSig(project),
       terrainYear: (() => {
@@ -1051,6 +1077,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
     oldRivers,
     stations,
     stops,
+    transitGot: { stations: !!project.collected['kakao:poi'], stops: !!project.collected['tago:stops'] },
     statsAreas,
     stores,
     pois,

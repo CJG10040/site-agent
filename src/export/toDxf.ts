@@ -21,6 +21,9 @@ export const DXF_LAYERS: { name: string; color: number; label: string }[] = [
   { name: 'RIVER', color: 4, label: '하천 물 면' },
   { name: 'RIVER-BANK', color: 94, label: '하천 둔치 (하천경계)' },
   { name: 'BRIDGE', color: 9, label: '다리·고가 (수치지도 교량·고가차도)' },
+  { name: 'RAIL', color: 8, label: '철도 선로 (수치지도, 선로 가운데)' },
+  { name: 'PLATFORM', color: 9, label: '승강장' },
+  { name: 'PLATFORM-ROOF', color: 8, label: '승강장 지붕' },
   { name: 'CONTOUR', color: 34, label: '등고선 (높이 = 대지 중심 지면 기준)' },
   { name: 'CONTOUR-MAJOR', color: 30, label: '계곡선 (굵은 등고선)' },
   { name: 'CONTOUR-TEXT', color: 30, label: '계곡선 높이 숫자' },
@@ -279,6 +282,9 @@ export function siteModelToDxf(m: SiteModel, meta: { title: string; address: str
   for (const b of m.barriers) polyline('BARRIER', b.pts, false)
   polys('SPEED-BUMP', m.bumps)
   polys('GARAGE-RAMP', m.garages)
+  for (const r of m.rails) polyline('RAIL', r.pts, false)
+  polys('PLATFORM', m.platforms.map((p) => p.poly))
+  polys('PLATFORM-ROOF', m.platformRoofs.map((p) => p.poly))
   for (const c of m.curbs) polyline('CURB', c, false)
   polys('SITE', m.site)
 

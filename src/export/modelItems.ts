@@ -21,6 +21,7 @@ export type ModelItem =
   | 'parks'
   | 'rivers'
   | 'bridges'
+  | 'rails'
   | 'trees'
   | 'stops'
   | 'lamps'
@@ -38,7 +39,7 @@ export type ModelItem =
 
 export const LEVELS: { id: RenderLevel; label: string; note: string }[] = [
   { id: 'light', label: '가벼움', note: '지형 면 + 건물 매스 + 대지 경계' },
-  { id: 'normal', label: '보통', note: '+ 도로·인도·다리·고가·공원·하천·필지·등고선·옹벽' },
+  { id: 'normal', label: '보통', note: '+ 도로·인도·다리·고가·철도·공원·하천·필지·등고선·옹벽' },
   { id: 'detail', label: '자세히', note: '+ 가로수·정류장 쉘터·가로등·횡단보도 줄무늬·교통섬·담장·차선·노면표시·연석' },
 ]
 
@@ -59,6 +60,7 @@ export const MODEL_ITEMS: { id: ModelItem; label: string; level: RenderLevel; un
   { id: 'parks', label: '공원·녹지', level: 'normal', unit: '곳' },
   { id: 'rivers', label: '하천 (물·둔치)', level: 'normal', unit: '곳' },
   { id: 'bridges', label: '다리·고가 (상판·난간·교각)', level: 'normal', unit: '곳' },
+  { id: 'rails', label: '철도 (자갈 둑·레일·승강장·지붕)', level: 'normal', unit: '줄' },
   { id: 'roofs', label: '지붕 모양 (박공·파라펫)', level: 'detail', unit: '동' },
   { id: 'trees', label: '나무 (가로수·공원·직접 심음)', level: 'detail', unit: '그루' },
   { id: 'stops', label: '버스정류장', level: 'detail', unit: '곳' },
@@ -102,6 +104,7 @@ export function itemCounts(m: SiteModel): Record<ModelItem, number> {
     parks: m.parks.length,
     rivers: m.rivers.length + m.banks.length,
     bridges: m.decks.length,
+    rails: m.rails.length + m.platforms.length + m.platformRoofs.length,
     trees: m.trees.length,
     stops: m.stops.length,
     lamps: m.lamps.length,
@@ -147,6 +150,9 @@ export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
     banks: keep('rivers', m.banks),
     // 다리·고가를 끄면 구조물만 빠지고 위 도로는 상판 높이 그대로 (roadAt)
     decks: keep('bridges', m.decks),
+    rails: keep('rails', m.rails),
+    platforms: keep('rails', m.platforms),
+    platformRoofs: keep('rails', m.platformRoofs),
     trees: keep('trees', m.trees),
     stops: keep('stops', m.stops),
     lamps: keep('lamps', m.lamps),

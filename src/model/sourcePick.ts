@@ -15,7 +15,12 @@ import { findChanges, inChange, interiorPoint, splitByChange, type Bounds, type 
 import { NGII5_READER_V, NGII_LABEL, ngiiLayer, type Feat, type NgiiKey } from '../sources/ngiiMap'
 import type { Project, SourceId } from './types'
 
-export type PickKey = Exclude<NgiiKey, 'walkline'>
+export type PickKey = Exclude<NgiiKey, 'walkline' | 'railcenter' | 'railarea' | 'platform'>
+/** 한 항목으로 함께 고르는 레이어 (인도 = 면 + 보도 중심선, 철도 = 선로 + 철도 땅 + 승강장·지붕) */
+export const PICK_SUBKEYS: Partial<Record<PickKey, NgiiKey[]>> = { walk: ['walk', 'walkline'], rail: ['rail', 'railcenter', 'railarea', 'platform'] }
+export const subKeys = (k: PickKey): NgiiKey[] => PICK_SUBKEYS[k] ?? [k]
+/** 레이어를 고르는 항목 */
+export const pickOf = (k: NgiiKey): PickKey => (k === 'walkline' ? 'walk' : k === 'railcenter' || k === 'railarea' || k === 'platform' ? 'rail' : k)
 
 export const PICK_GROUPS: { title: string; keys: PickKey[] }[] = [
   { title: '지형', keys: ['contour', 'spot', 'wall', 'cutfill', 'garage'] },
@@ -23,16 +28,17 @@ export const PICK_GROUPS: { title: string; keys: PickKey[] }[] = [
   { title: '도로', keys: ['road', 'walk', 'center', 'crosswalk', 'safety', 'bridge'] },
   { title: '가로 시설', keys: ['stop', 'tree', 'lamp', 'fence'] },
   { title: '물', keys: ['water'] },
+  { title: '철도', keys: ['rail'] },
 ]
 export const PICK_KEYS: PickKey[] = PICK_GROUPS.flatMap((g) => g.keys)
 export const PICK_LABEL: Record<PickKey, string> = { ...NGII_LABEL, walk: '인도 (면·보도 중심선)' }
 
 /** 1:5,000에서 처음부터 읽은 항목 */
 const BASE5000: PickKey[] = ['contour', 'spot', 'wall', 'cutfill', 'bldg', 'road', 'walk']
-/** 1:5,000에서 나중에 읽기 시작한 항목과 그 읽기 판 (그 전에 올린 1:5,000에는 없음 — 다시 올려야): 판 4 = 2026-11-13, 판 5 = 2026-11-16 교량·고가차도, 판 6 = 2026-12-03 지하주차장 출입구 */
-export const NEW5000: Partial<Record<PickKey, number>> = { center: 4, safety: 4, fence: 4, water: 4, bridge: 5, garage: 6 }
+/** 1:5,000에서 나중에 읽기 시작한 항목과 그 읽기 판 (그 전에 올린 1:5,000에는 없음 — 다시 올려야): 판 4 = 2026-11-13, 판 5 = 2026-11-16 교량·고가차도, 판 6 = 2026-12-03 지하주차장 출입구, 판 7 = 2026-12-03 철도 */
+export const NEW5000: Partial<Record<PickKey, number>> = { center: 4, safety: 4, fence: 4, water: 4, bridge: 5, garage: 6, rail: 7 }
 /** 새 1:5,000이 있으면 기본으로 1:5,000 */
-const PREFER_NEW: PickKey[] = ['contour', 'spot', 'wall', 'cutfill', 'bldg', 'road', 'walk', 'center', 'water', 'bridge']
+const PREFER_NEW: PickKey[] = ['contour', 'spot', 'wall', 'cutfill', 'bldg', 'road', 'walk', 'center', 'water', 'bridge', 'rail']
 /** 이보다 큰 면은 바뀐 곳이라도 바꾸지 않음 (도로경계처럼 여러 블록에 걸친 면) */
 const BIG_AREA = 5000
 
@@ -215,7 +221,7 @@ export function pickState(project: Project): PickState {
  */
 export function selectNgii(project: Project, st: PickState, key: NgiiKey): Feat[] {
   const { ctx, picks, change } = st
-  const pick = picks[key === 'walkline' ? 'walk' : key]
+  const pick = picks[pickOf(key)]
   if (pick === 'off' || pick === 'vworld') return []
   const feats = (project.collected[ngiiLayer(key)]?.features ?? []) as Feat[]
   const out: Feat[] = []
@@ -375,6 +381,34 @@ export function supplementBridges(project: Project, st: PickState, chosen: Feat[
         out.push(f)
       }
     }
+  }
+  return out
+}
+
+/** 1:1,000 승강장에서 이만큼 떨어진 1:5,000 승강장만 보탬(m) */
+const PLATFORM_FILL_M = 20
+
+/**
+ * 철도를 1:1,000으로 골라도, 1:1,000에 없는 1:5,000 승강장·지붕은 보탬 (2026-12-03 광주송정역 — 1:1,000 도엽은 역을 새로 짓기 전이라
+ * 승강장이 하나도 없고 1:5,000에는 10개). 같은 종류(승강장·지붕)의 고른 1:1,000 도형 안이거나 그 가운데에서 20m 안이면 뺌
+ */
+export function supplementPlatforms(project: Project, st: PickState, chosen: Feat[]): Feat[] {
+  const { ctx, picks } = st
+  if (picks.rail !== '1000' || !ctx.cover5000.length) return []
+  const have = new Set(chosen)
+  const mine = chosen.filter((f) => f.geometry && /Polygon/.test(f.geometry.type)).map((f) => ({ f, rep: repPoint(f.geometry as Geometry), roof: f.properties.roof === true }))
+  const out: Feat[] = []
+  for (const f of (project.collected[ngiiLayer('platform')]?.features ?? []) as Feat[]) {
+    if (!f.geometry || !/Polygon/.test(f.geometry.type) || have.has(f) || (ctx.scaleOf.get(String(f.properties.sheet)) ?? 5000) === 1000) continue
+    const rep = repPoint(f.geometry as Geometry)
+    if (!rep) continue
+    const roof = f.properties.roof === true
+    const ky = 110574
+    const kx = 111320 * Math.cos((rep[1] * Math.PI) / 180)
+    const near = mine.some(
+      (o) => o.roof === roof && (inOuter(rep, o.f.geometry as Geometry) || (o.rep && Math.hypot((o.rep[0] - rep[0]) * kx, (o.rep[1] - rep[1]) * ky) < PLATFORM_FILL_M)),
+    )
+    if (!near) out.push(f)
   }
   return out
 }

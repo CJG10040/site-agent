@@ -9,6 +9,7 @@ import { WALK_EDGE } from './streetDetail'
 import { SHAPE_LABEL, treeShapeTris, type TreeShape } from './trees'
 import { deckZ } from './bridges'
 import { deckTris } from './bridgeMesh'
+import { railTris, slabTris } from './railMesh'
 
 const TREE_COLOR: Record<TreeShape, string> = { cone: '#5c8c4c', broad: '#6f9d5a', round: '#82ad66' }
 import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxes, poleBoxes, ribbon, shelterBoxes, signalBoxes, signPanels, type Box, type SignColor } from './streetDetail'
@@ -59,11 +60,15 @@ const COLORS = {
   signal: '#262626',
   barrier: '#c9ccd0',
   bump: '#e8b923',
+  ballast: '#9c968c',
+  railSteel: '#55585d',
+  platform: '#d2ccc0',
+  platformRoof: '#7f8790',
 }
 const SIGN_HEX: Record<SignColor, string> = { red: '#c8322a', yellow: '#f2c230', white: '#f4f4f2', blue: '#2a5bb0' }
 
 /** 그림자를 드리우는 면 이름 */
-const CASTS = /건물|층수 모름|지붕|파라펫|다리·고가|교각|난간|정류장 쉘터/
+const CASTS = /건물|층수 모름|지붕|파라펫|다리·고가|교각|난간|정류장 쉘터|승강장/
 
 export function buildPreview(m: SiteModel): PreviewParts {
   const group = new THREE.Group()
@@ -181,6 +186,24 @@ export function buildPreview(m: SiteModel): PreviewParts {
     }
     addMesh(slab, COLORS.deck, { side: THREE.DoubleSide }, '다리·고가 상판·교각')
     addMesh(rail, COLORS.rail, { side: THREE.DoubleSide }, '다리·고가 난간')
+  }
+  // ── 철도 (2026-12-03): 자갈 둑·레일, 승강장·지붕
+  if (m.rails.length || m.platforms.length || m.platformRoofs.length) {
+    const bed: number[] = []
+    const steel: number[] = []
+    for (const r of m.rails) {
+      const g = railTris(r, m.dims)
+      for (const v of g.bed) bed.push(v)
+      for (const v of g.steel) steel.push(v)
+    }
+    addMesh(bed, COLORS.ballast, { side: THREE.DoubleSide }, '철도 자갈 둑')
+    addMesh(steel, COLORS.railSteel, { side: THREE.DoubleSide }, '철도 레일')
+    const plat: number[] = []
+    for (const p of m.platforms) for (const v of slabTris(p.poly, p.bottom, p.top)) plat.push(v)
+    addMesh(plat, COLORS.platform, { side: THREE.DoubleSide }, '승강장')
+    const roof: number[] = []
+    for (const p of m.platformRoofs) for (const v of slabTris(p.poly, p.bottom, p.top)) roof.push(v)
+    addMesh(roof, COLORS.platformRoof, { side: THREE.DoubleSide }, '승강장 지붕')
   }
   // ── 거리 디테일 (2026-11-13): 인도·교통섬 단차, 횡단보도 줄무늬, 안전지대 빗금, 차선·연석 띠
   const R = m.dims.roadLift

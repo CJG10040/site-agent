@@ -1,4 +1,4 @@
-// 바탕도 (2026-12-03 사용자 결정 — 고라니 도판에서 배움): 주제 도판 밑에 가구(연회색)·도로(종이색)·물·녹지(연한 색)를 깐다.
+// 바탕도 (2026-12-03 사용자 결정 — 고라니 도판에서 배움): 주제 도판 밑에 가구(연회색)·도로(종이색)·물·녹지(연한 색)·철도 땅(회색)·선로(가는 선)를 깐다.
 // 예전엔 건물만 흰 종이 위에 떠 있어 비어 보였음. 주제 색이 먼저 읽히게 바탕은 종이색 쪽으로 많이 흐린 색.
 // 도판마다 켜고 끄기(settings.baseMap) — 처음 값은 BASE_ON(건물·점·선을 흰 바탕에 그리는 도판), 땅 전체를 칠하는 도판(항공사진·지형·환경 계산 등)과
 // 피겨-그라운드는 처음엔 끔.
@@ -69,6 +69,9 @@ export function baseMapSvg(d: DiagramData, f: Frame, pal: Palette): string {
   if (greens) parts.push(`<path d="${greens}" fill="${green}" fill-rule="evenodd"/>`)
   const waters = [...d.parks.filter((p) => p.extra.kind === 'river').map((p) => p.geom), ...(n?.water ?? []).filter((w) => w.kind !== 'bank').map((w) => w.geom)].map((g) => f.path(g)).join('')
   if (waters) parts.push(`<path d="${waters}" fill="${water}" fill-rule="evenodd"/>`)
+  // 철도 땅 (2026-12-03 사용자 결정: 모든 지도 도판 바탕도에 옅게) — 가구색보다 조금 짙은 회색, 건널목·고가 밑 길이 위로 지나가게 길보다 먼저
+  const railLand = (n?.railAreas ?? []).map((g) => f.path(g)).join('')
+  if (railLand) parts.push(`<path d="${railLand}" fill="${mix(pal.paper, pal.ink, 0.16)}" fill-rule="evenodd"/>`)
   const ra = roadAreas.map((g) => f.path(g)).join('')
   if (ra) parts.push(`<path d="${ra}" fill="${road}" fill-rule="nonzero"/>`)
   // 중심선은 폭만큼 종이색 띠 (도로 면 자료가 없거나 빈 곳을 메움). 폭 모르면 6m
@@ -79,5 +82,8 @@ export function baseMapSvg(d: DiagramData, f: Frame, pal: Palette): string {
     byW.set(k, (byW.get(k) ?? '') + f.path(l.geom))
   }
   for (const [w, dd] of byW) if (dd) parts.push(`<path d="${dd}" fill="none" stroke="${road}" stroke-width="${(w * f.s).toFixed(2)}" stroke-linecap="round" stroke-linejoin="round"/>`)
+  // 선로는 가는 선 (철도 땅이 없는 곳도 보이게, 길 위로 — 고가·지하차도 위 철교)
+  const tracks = (n?.rails ?? []).map((r) => f.path(r.geom)).join('')
+  if (tracks) parts.push(`<path d="${tracks}" fill="none" stroke="${mix(pal.paper, pal.ink, 0.38)}" stroke-width="0.7" stroke-linejoin="round"/>`)
   return parts.join('')
 }

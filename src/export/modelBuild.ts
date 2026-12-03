@@ -79,7 +79,7 @@ export function modelStats(m: SiteModel): ModelStats {
     1 + (m.terrain ? 1 : 0) + m.contours.length + bldParts + m.mapContours.length + m.spots.length + m.walls.length * 2 + m.cutfill.length + m.minor.length +
     draped.filter((ps) => ps.length).length + m.roadCenters.length + m.parcels.reduce((s, p) => s + p.polys.length, 0) +
     m.parks.reduce((s, a) => s + a.polys.length, 0) + m.rivers.reduce((s, a) => s + a.polys.length, 0) + m.site.length +
-    m.decks.length * 2 + m.roadsOnDeck.length + m.walksOnDeck.length + m.banks.reduce((s, a) => s + a.polys.length, 0) +
+    m.decks.length * 2 + m.rails.length * 2 + m.platforms.length + m.platformRoofs.length + m.roadsOnDeck.length + m.walksOnDeck.length + m.banks.reduce((s, a) => s + a.polys.length, 0) +
     (m.curbs.length ? 1 : 0) + new Set(m.lanes.map((l) => l.color)).size + m.fences.length + m.trees.length + m.stops.length * 3 + (m.lamps.length ? 1 : 0) +
     new Set(m.safety.map((s) => s.kind)).size + (m.poles.length ? 1 : 0) + (m.signals.length ? 1 : 0) + (m.signs.length ? 4 : 0) + (m.barriers.length ? 1 : 0) + (m.bumps.length ? 2 : 0) + (m.yellowMarks.length ? 1 : 0) + (m.envelope?.slabs.length ?? 0)
   // 크기: 지형 칸당 약 92B, 얹은 면 1㎡당 약 (2/드레이프 변²)개 삼각형 × 65B, 물체마다 약 420B (300·600·800m 실측에 맞춰 조금 넉넉히), 건물 꼭짓점·선 점은 물체 몫에 포함
@@ -89,6 +89,8 @@ export function modelStats(m: SiteModel): ModelStats {
     terrainCells * 92 + drapedArea * (2 / (drapeEdge * drapeEdge)) * 65 + objects * 420 + m.trees.length * 470 + (m.trees.length ? 20000 : 0) + ribbonLen * 45 + m.lamps.length * 900 + m.stops.length * 3000 +
     // 다리·고가: 상판 넓이 1㎡당 약 6B + 난간·교각 (2026-11-16 어림)
     m.decks.reduce((s, d) => s + d.L * d.W * 4 * 6 + d.L * 2 * 400 + d.piers.length * 600, 0) +
+    // 철도: 선로 2m마다 자갈 둑(꼭짓점 4·삼각형 6) + 레일(꼭짓점 8·삼각형 12) 약 1.2kB (2026-12-03 어림)
+    m.rails.reduce((s, r) => s + r.pts.length * 1200, 0) +
     m.poles.length * 400 + m.signals.length * 300 + m.signs.length * 1800 + m.barriers.reduce((s, b) => s + lenOf(b.pts), 0) * 180 + m.bumps.length * 9000 + m.arrows.length * 280 +
     // 15-D 지붕: 파라펫(꼭짓점마다 약 160B)·경사 지붕(벽 메시 + 지붕 면, 꼭짓점마다 약 260B)
     m.buildings.reduce((s, b) => s + (b.roof ? b.parts.reduce((t, p) => t + p.outer.length, 0) * (b.roof.kind === 'flat' ? 160 : 260) : 0), 0)
@@ -100,6 +102,7 @@ export function modelStats(m: SiteModel): ModelStats {
     { label: '등고선', n: m.contours.length + m.mapContours.length, unit: '줄' },
     { label: '도로·인도·공원·하천 면', n: Math.round(drapedArea / 100) * 100, unit: '㎡' },
     { label: '다리·고가', n: m.decks.length, unit: `곳 (교각 ${m.decks.reduce((s, d) => s + d.piers.length, 0)}개)` },
+    { label: '철도 선로', n: m.rails.length, unit: `줄 (승강장 ${m.platforms.length}·지붕 ${m.platformRoofs.length})` },
     { label: '옹벽·석축·제방', n: m.walls.length, unit: '곳' },
     { label: '지하주차장 출입구 표시', n: m.garages.length, unit: '곳' },
     { label: '나무 (블록)', n: m.trees.length, unit: '그루' },

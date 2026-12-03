@@ -5,7 +5,7 @@ import type { SymScale, SymStep, TypeScale } from './typeScale'
 import type { PastLayer } from '../past/georef'
 import { contours } from 'd3-contour'
 import { area, booleanPointInPolygon, feature, featureCollection, intersect, point } from '@turf/turf'
-import type { Position } from 'geojson'
+import type { LineString, MultiLineString, Position } from 'geojson'
 import { geometryToAreaDistanceM, lineToAreaDistanceM, overlapsSite, pointToAreaDistanceM, radiusCircle, type Areal } from '../lib/geo'
 import { wgs84ToUtmk } from '../lib/proj'
 import { sunAt, sunAtDate, sunPathFeatures, SUN_DAYS } from '../lib/sun'
@@ -36,6 +36,7 @@ import { MOVE_PANELS } from './panelsMove'
 import { SECTION_PANELS } from './panelsSection'
 import { SYNTH_PANEL, type SynthCtx } from './synth'
 import { terrainSourceNote } from '../lib/terrain'
+import { RAIL_KIND_LABEL, type RailKind } from '../lib/rail'
 
 export interface PanelCtx {
   d: DiagramData
@@ -151,6 +152,113 @@ function ptSvg(c: PanelCtx, p: { lon: number; lat: number }, r0: number, fill: s
   const [x, y] = c.f.pt(p.lon, p.lat)
   if (shape === 'square') return `<rect x="${(x - r).toFixed(1)}" y="${(y - r).toFixed(1)}" width="${(r * 2).toFixed(1)}" height="${(r * 2).toFixed(1)}" fill="${fill}" stroke="${c.pal.paper}" stroke-width="1.2"/>`
   return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="${fill}" stroke="${c.pal.paper}" stroke-width="1.2"/>`
+}
+
+/** 대지 중심에서 선까지 거리(m) */
+function lineDist(c: PanelCtx, g: LineString | MultiLineString): number {
+  const [cx, cy] = c.f.pt(c.d.center[0], c.d.center[1])
+  const ls = g.type === 'LineString' ? [g.coordinates] : g.coordinates
+  let best = Infinity
+  for (const l of ls) {
+    let prev: [number, number] | null = null
+    for (const q of l) {
+      const p = c.f.pt(q[0], q[1])
+      if (prev) {
+        const dx = p[0] - prev[0]
+        const dy = p[1] - prev[1]
+        const L = dx * dx + dy * dy
+        const t = L > 0 ? Math.max(0, Math.min(1, ((cx - prev[0]) * dx + (cy - prev[1]) * dy) / L)) : 0
+        best = Math.min(best, Math.hypot(prev[0] + t * dx - cx, prev[1] + t * dy - cy))
+      } else best = Math.min(best, Math.hypot(p[0] - cx, p[1] - cy))
+      prev = p
+    }
+  }
+  return best / c.f.s
+}
+
+/**
+ * 철도 (2026-12-03 사용자 결정 — 교통 도판에 선로·승강장을 또렷하게, 바탕도에는 철도 땅을 옅게):
+ * 선로는 지도 철도 기호(짙은 선 + 가운데 흰 끊은 선), 도시철도 지상 구간은 역 색, 승강장 면 + 지붕 테두리(점선), 역 이름은 승강장 가운데.
+ */
+function railLayers(c: PanelCtx): { any: boolean; layers: PanelLayer[]; legend: LegendItem[]; summary: string[]; stations: { name: string; lon: number; lat: number; d: number }[] } {
+  const n = c.d.ngii
+  const rails = n?.rails ?? []
+  const centers = n?.railCenters ?? []
+  const plats = n?.platforms ?? []
+  if (!rails.length && !plats.length) return { any: false, layers: [], legend: [], summary: [], stations: [] }
+  const mono = c.pal.kind === 'mono'
+  const railInk = mono ? c.pal.ink : mix(c.pal.ink, c.pal.base, 0.15)
+  const metroInk = mono ? mix(c.pal.paper, c.pal.ink, 0.6) : catColor(c.pal, 3)
+  const platFill = mono ? mix(c.pal.paper, c.pal.ink, 0.3) : mix(c.pal.paper, catColor(c.pal, 3), 0.45)
+  // 기호는 철도중심선(노선마다 한 줄)에 — 선로마다 그리면 역 구내(선로 20여 줄)가 바둑판처럼 뭉개짐. 선로는 가는 선.
+  // 중심선이 없는 도엽(자료가 빠진 곳)은 선로에 기호
+  const symSrc = centers.length ? centers : rails
+  const group = (src: { geom: LineString | MultiLineString; kind: RailKind }[], pred: (k: RailKind) => boolean) =>
+    src.filter((r) => pred(r.kind)).map((r) => c.f.path(r.geom)).join('')
+  const isMain = (k: RailKind) => k === 'high' || k === 'normal' || k === 'special'
+  const main = group(symSrc, isMain)
+  const metro = group(symSrc, (k) => k === 'metro')
+  const monoRail = group(rails, (k) => k === 'mono')
+  const tracks = centers.length ? group(rails, (k) => k !== 'mono') : ''
+  const sym = (d: string, ink: string) =>
+    d
+      ? `<path d="${d}" fill="none" stroke="${ink}" stroke-width="3.6" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="${c.pal.paper}" stroke-width="1.6" stroke-dasharray="8 8" stroke-linejoin="round"/>`
+      : ''
+  const platD = plats.filter((p) => !p.roof).map((p) => c.f.path(p.geom)).join('')
+  const roofD = plats.filter((p) => p.roof).map((p) => c.f.path(p.geom)).join('')
+  const layers: PanelLayer[] = [
+    ...(tracks ? [{ id: '선로', svg: `<path d="${tracks}" fill="none" stroke="${railInk}" stroke-width="0.8" stroke-linejoin="round"/>` }] : []),
+    ...(platD ? [{ id: '승강장', svg: `<path d="${platD}" fill="${platFill}" fill-rule="evenodd" stroke="${railInk}" stroke-width="0.6"/>` }] : []),
+    ...(main ? [{ id: '철도_선로', svg: sym(main, railInk) }] : []),
+    ...(metro ? [{ id: '도시철도_지상', svg: sym(metro, metroInk) }] : []),
+    ...(monoRail ? [{ id: '모노레일', svg: `<path d="${monoRail}" fill="none" stroke="${railInk}" stroke-width="1.6" stroke-dasharray="2 3"/>` }] : []),
+    ...(roofD ? [{ id: '승강장_지붕', svg: `<path d="${roofD}" fill="none" stroke="${railInk}" stroke-width="1" stroke-dasharray="4 3"/>` }] : []),
+  ]
+  const glyph = (ink: string) =>
+    `<line x1="1" y1="9" x2="25" y2="9" stroke="${ink}" stroke-width="3.6"/><line x1="1" y1="9" x2="25" y2="9" stroke="${c.pal.paper}" stroke-width="1.6" stroke-dasharray="5 5"/>`
+  const legend: LegendItem[] = [
+    ...(main ? [{ color: railInk, label: centers.length ? '철도 (철도중심선)' : '철도 선로 (수치지도)', glyph: glyph(railInk) }] : []),
+    ...(metro ? [{ color: metroInk, label: '도시철도 지상 구간', glyph: glyph(metroInk) }] : []),
+    ...(tracks ? [{ color: railInk, label: '선로 (한 줄마다)', shape: 'line' as const }] : []),
+    ...(monoRail ? [{ color: railInk, label: '모노레일', shape: 'line' as const }] : []),
+    ...(platD ? [{ color: platFill, label: '승강장' }] : []),
+    ...(roofD ? [{ color: railInk, label: '승강장 지붕 (점선)', shape: 'outline' as const }] : []),
+  ]
+  // 노선마다 대지 중심에서 가장 가까운 거리
+  const byLine = new Map<string, { d: number; kind: RailKind }>()
+  for (const r of rails) {
+    const d = lineDist(c, r.geom)
+    for (const name of r.lines.length ? r.lines : [RAIL_KIND_LABEL[r.kind]]) {
+      const prev = byLine.get(name)
+      if (!prev || d < prev.d) byLine.set(name, { d, kind: r.kind })
+    }
+  }
+  const linesNear = [...byLine.entries()].sort((a, b) => a[1].d - b[1].d)
+  // 역: 같은 이름 승강장을 묶어 가운데
+  const byName = new Map<string, number[][]>()
+  for (const p of plats) {
+    if (!p.name) continue
+    const ct = centroidOf(p.geom)
+    if (!ct) continue
+    byName.set(p.name, [...(byName.get(p.name) ?? []), ct])
+  }
+  const stations = [...byName.entries()]
+    .map(([name, cs]) => {
+      const lon = cs.reduce((s, q) => s + q[0], 0) / cs.length
+      const lat = cs.reduce((s, q) => s + q[1], 0) / cs.length
+      return { name, lon, lat, d: c.f.polar(lon, lat).d }
+    })
+    .sort((a, b) => a.d - b.d)
+  const summary = [
+    linesNear.length
+      ? `가까운 철도: ${linesNear
+          .slice(0, 3)
+          .map(([name, v]) => `${name}${v.kind === 'metro' ? '(지상 구간)' : ''} ${dist(v.d)}`)
+          .join(', ')} (대지 중심에서 선로까지)`
+      : '',
+    stations.length ? `가까운 철도역(승강장): ${stations[0].name} (${dist(stations[0].d)})` : '',
+  ].filter(Boolean)
+  return { any: true, layers, legend, summary, stations }
 }
 
 function where(c: PanelCtx, lon: number, lat: number): string {
@@ -828,42 +936,59 @@ export const PANELS: PanelDef[] = [
   },
   {
     id: 'transit',
-    title: '지하철·버스',
+    title: '철도·지하철·버스',
     group: '연계와 접근',
-    needs: "공간정보에서 '대중교통'·'주변 생활 시설'을 수집하세요.",
+    needs: "공간정보에서 '대중교통'·'주변 생활 시설'을 수집하거나, 철도가 지나는 곳이면 수치지도를 올리세요.",
     render: (c) => {
       const st = c.d.stations
       const sp = c.d.stops
-      if (!st.length && !sp.length) return { layers: [baseBuildings(c)], legend: [], summary: [], caption: '', empty: '정류소·역 자료가 없습니다' }
+      const rl = railLayers(c)
+      if (!st.length && !sp.length && !rl.any) return { layers: [baseBuildings(c)], legend: [], summary: [], caption: '', empty: '정류소·역·철도 자료가 없습니다' }
       const stationColor = c.pal.kind === 'mono' ? c.pal.ink : catColor(c.pal, 3)
       const stopColor = c.pal.kind === 'mono' ? mix(c.pal.paper, c.pal.ink, 0.55) : catColor(c.pal, 0)
       const near = (list: Pt[]) => list.map((p) => ({ p, d: c.f.polar(p.lon, p.lat).d })).sort((a, b) => a.d - b.d)
       const ns = near(st)
       const nb = near(sp)
-      const labels = ns
-        .filter((x) => c.f.inside(x.p.lon, x.p.lat))
-        .slice(0, 3)
-        .map((x) => {
-          const [px, py] = c.f.pt(x.p.lon, x.p.lat)
-          return `<text x="${(px + 10 * c.sy.k('icon') + 4).toFixed(1)}" y="${(py + 5 * c.ty.k('label')).toFixed(1)}" font-size="${c.ty.v('label', 16)}" font-weight="600" fill="${c.pal.ink}" stroke="${c.pal.paper}" stroke-width="${c.ty.v('label', 4)}" paint-order="stroke">${esc(x.p.name.replace(/\s.*$/, ''))}</text>`
-        })
+      const labelSvg = (lon: number, lat: number, text: string, off: number) => {
+        const [px, py] = c.f.pt(lon, lat)
+        return `<text x="${(px + off).toFixed(1)}" y="${(py + 5 * c.ty.k('label')).toFixed(1)}" font-size="${c.ty.v('label', 16)}" font-weight="600" fill="${c.pal.ink}" stroke="${c.pal.paper}" stroke-width="${c.ty.v('label', 4)}" paint-order="stroke">${esc(text)}</text>`
+      }
+      const shown = ns.filter((x) => c.f.inside(x.p.lon, x.p.lat)).slice(0, 3)
+      const labels = shown.map((x) => labelSvg(x.p.lon, x.p.lat, x.p.name.replace(/\s.*$/, ''), 10 * c.sy.k('icon') + 4)).join('')
+      // 기차역 이름 (승강장 가운데) — 카카오 지하철역과 이름이 같으면 한 번만
+      const have = new Set(shown.map((x) => x.p.name.replace(/\s.*$/, '')))
+      const stLabels = rl.stations
+        .filter((s) => c.f.inside(s.lon, s.lat) && !have.has(s.name))
+        .slice(0, 4)
+        .map((s) => labelSvg(s.lon, s.lat, s.name, 6))
         .join('')
       return {
         layers: [
           baseBuildings(c),
           baseRoads(c),
+          ...rl.layers,
           { id: '버스정류소', svg: sp.map((p) => ptSvg(c, p, 5, stopColor, 'square')).join('') },
           { id: '지하철역', svg: st.map((p) => ptSvg(c, p, 10, stationColor, 'dot', 'icon')).join('') + labels },
+          ...(stLabels ? [{ id: '기차역_이름', svg: stLabels }] : []),
         ],
         legend: [
-          { color: stationColor, label: '지하철역 (카카오)', shape: 'dot' },
-          { color: stopColor, label: '버스정류소 (TAGO)', shape: 'square' },
+          ...rl.legend,
+          ...(st.length ? [{ color: stationColor, label: '지하철역 (카카오)', shape: 'dot' as const }] : []),
+          ...(sp.length ? [{ color: stopColor, label: '버스정류소 (TAGO)', shape: 'square' as const }] : []),
         ],
         summary: [
-          ns.length ? `가장 가까운 지하철역: ${ns[0].p.name} (대지 중심에서 ${dist(ns[0].d)})` : '반경 안에 지하철역 없음',
-          `대지 중심 200m 안 버스정류소 ${nb.filter((x) => x.d <= 200).length}곳, 500m 안 ${nb.filter((x) => x.d <= 500).length}곳`,
+          ...rl.summary,
+          ...(ns.length || c.d.transitGot.stations ? [ns.length ? `가장 가까운 지하철역: ${ns[0].p.name} (대지 중심에서 ${dist(ns[0].d)})` : '반경 안에 지하철역 없음'] : []),
+          ...(nb.length || c.d.transitGot.stops ? [`대지 중심 200m 안 버스정류소 ${nb.filter((x) => x.d <= 200).length}곳, 500m 안 ${nb.filter((x) => x.d <= 500).length}곳`] : []),
         ],
-        caption: `지하철역: 카카오 로컬 · 버스정류소: 국토교통부 TAGO(대지 중심 약 500m, 정류소 번호 0·노선 없는 터미널 자체 기록은 뺌) · ${c.date} 수집 · 거리는 직선거리`,
+        caption: [
+          rl.any ? '철도 선로·승강장: 국토지리정보원 수치지도(올린 도엽, 지하 구간은 없음)' : '',
+          st.length ? '지하철역: 카카오 로컬' : '',
+          sp.length ? '버스정류소: 국토교통부 TAGO(대지 중심 약 500m, 정류소 번호 0·노선 없는 터미널 자체 기록은 뺌)' : '',
+          `${c.date} 수집 · 거리는 직선거리`,
+        ]
+          .filter(Boolean)
+          .join(' · '),
         basis: [
           ...(ns.length ? [{ title: '지하철역 (카카오)', items: ns.map((x) => basisItem(c.f, 'station', x.p, '지하철역')) }] : []),
           ...(nb.length ? [{ title: '버스정류소 (TAGO)', items: nb.map((x) => basisItem(c.f, 'stop', x.p, '버스정류소', routesNote(x.p.label))) }] : []),
