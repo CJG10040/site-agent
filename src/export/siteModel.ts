@@ -1388,11 +1388,15 @@ export async function buildSiteModel(
       }
       return null
     }
-    const rails: ModelRail[] = n.rails.flatMap((r) =>
+    // 레일 두 줄로 그린 선로는 한 줄로 (2026-12-04 사용자 지적: 선로 하나가 둘로 — 1:1,000·일부 1:5,000 도엽은 A015를 레일마다 1.5m 간격 두 줄로 그림)
+    const lines0 = n.rails.flatMap((r) =>
       linesOfGeom(r.geom)
         .flatMap((l) => clipLine(l, half))
-        .map((pts) => {
-          const d = densify(pts, 2, false)
+        .map((pts) => ({ pts: densify(pts, 2, false), kind: r.kind, name: r.lines.join('·') }))
+        .filter((r) => r.pts.length >= 2),
+    )
+    const rails: ModelRail[] = mergeRailPairs(lines0)
+        .map(({ pts: d, kind, name }) => {
           const dks = d.map(([x, y]) => deckOf(x, y))
           const dz = dks.map((dk, i) => (dk ? dk.zTop(d[i][0], d[i][1]) : null))
           // 철교 위 자갈 둑은 상판 폭(난간 안쪽 30cm씩)보다 넓지 않게 — 한 선로 철교는 약 4m라 5m 둑이 난간 밖으로 나왔음
@@ -1409,10 +1413,8 @@ export async function buildSiteModel(
             }
             return sum / k
           })
-          return { pts: d, z, zg: raw.map((v, i) => (dz[i] !== null ? v : zAt(d[i][0], d[i][1]))), bw, onDeck: dks.map((dk) => !!dk), kind: r.kind, name: r.lines.join('·') } as ModelRail
+          return { pts: d, z, zg: raw.map((v, i) => (dz[i] !== null ? v : zAt(d[i][0], d[i][1]))), bw, onDeck: dks.map((dk) => !!dk), kind, name } as ModelRail
         })
-        .filter((r) => r.pts.length >= 2),
-    )
     railNeighbors(rails)
     const lift = dm.railBedH + RAIL_HEAD
     /** 가까운 선로(25m 안)의 바닥 높이 */
@@ -1837,4 +1839,117 @@ function railNeighbors(rails: ModelRail[]) {
     r.nbZL = nbZL
     r.nbZR = nbZR
   })
+}
+
+/**
+ * 레일 두 줄 → 선로 한 줄 (2026-12-04 사용자 지적: 선로 하나가 둘로 인식됨).
+ * 수치지도 A015 '선로'는 도엽마다 그리는 법이 다름 — 1:1,000과 일부 1:5,000(35616047 등)은 레일마다 한 줄(두 줄 간격 약 1.5m),
+ * 광주역 1:5,000(35616037)은 선로마다 한 줄(가운데). 그래서 선마다 보고: 길이의 절반 넘게 1.1~1.9m 옆에 나란한 다른 선이 있으면
+ * 레일 한 줄로 보고 그 사이 가운데로 옮김. 짝도 같은 가운데 선을 만들므로 긴 것부터 두고, 이미 둔 가운데 선과 50cm 안에 겹치는 점은 뺌
+ * (4m 넘게 남는 토막만 둠). 짝이 없는 선(선로 가운데로 그린 도엽)은 그대로.
+ */
+export function mergeRailPairs<T extends { pts: XY[] }>(lines: T[]): T[] {
+  const CELL = 4
+  const PAIR_MIN = 1.1
+  const PAIR_MAX = 1.9
+  const grid = new Map<string, { l: number; i: number }[]>()
+  const key = (x: number, y: number) => `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`
+  lines.forEach((ln, l) =>
+    ln.pts.forEach(([x, y], i) => {
+      const k = key(x, y)
+      const a = grid.get(k)
+      if (a) a.push({ l, i })
+      else grid.set(k, [{ l, i }])
+    }),
+  )
+  const tan = (pts: XY[], i: number): XY => {
+    const a = pts[Math.max(0, i - 1)]
+    const b = pts[Math.min(pts.length - 1, i + 1)]
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+    return [(b[0] - a[0]) / d, (b[1] - a[1]) / d]
+  }
+  /** 점에서 다른 선(나란한 것)의 가장 가까운 점 — 선분에 내린 발 */
+  const partner = (l: number, i: number): { d: number; foot: XY } | null => {
+    const [x, y] = lines[l].pts[i]
+    const t = tan(lines[l].pts, i)
+    const cx = Math.floor(x / CELL)
+    const cy = Math.floor(y / CELL)
+    let best: { d: number; foot: XY } | null = null
+    for (let gx = cx - 1; gx <= cx + 1; gx++)
+      for (let gy = cy - 1; gy <= cy + 1; gy++)
+        for (const c of grid.get(`${gx},${gy}`) ?? []) {
+          if (c.l === l) continue
+          const o = lines[c.l].pts
+          for (const j of [c.i - 1, c.i]) {
+            if (j < 0 || j + 1 >= o.length) continue
+            const [ax, ay] = o[j]
+            const [bx, by] = o[j + 1]
+            const dx = bx - ax
+            const dy = by - ay
+            const L2 = dx * dx + dy * dy
+            if (!L2) continue
+            if (Math.abs((dx * t[0] + dy * t[1]) / Math.sqrt(L2)) < 0.9) continue
+            const u = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2))
+            const fx = ax + u * dx
+            const fy = ay + u * dy
+            const d = Math.hypot(x - fx, y - fy)
+            if (d >= PAIR_MIN && d <= PAIR_MAX && (!best || d < best.d)) best = { d, foot: [fx, fy] }
+          }
+        }
+    return best
+  }
+  // 선마다 레일인지 보고 가운데 선을 만듦
+  const centered: { src: T; pts: XY[]; paired: boolean; len: number }[] = lines.map((ln, l) => {
+    const hits = ln.pts.map((_, i) => partner(l, i))
+    const n = hits.filter(Boolean).length
+    const len = ln.pts.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - ln.pts[i - 1][0], p[1] - ln.pts[i - 1][1]) : 0), 0)
+    if (n < ln.pts.length * 0.5) return { src: ln, pts: ln.pts, paired: false, len }
+    // 짝이 없는 점(끝·이음매)은 가장 가까운 짝 있는 점의 옮김을 그대로
+    const shift: (XY | null)[] = hits.map((h, i) => (h ? [(h.foot[0] - ln.pts[i][0]) / 2, (h.foot[1] - ln.pts[i][1]) / 2] : null))
+    let last: XY | null = null
+    for (let i = 0; i < shift.length; i++) {
+      if (shift[i]) last = shift[i]
+      else if (last) shift[i] = last
+    }
+    // 앞쪽 짝 없는 점은 첫 짝 있는 점의 옮김
+    const first = shift.findIndex(Boolean)
+    for (let i = 0; i < first; i++) shift[i] = shift[first]
+    return { src: ln, pts: ln.pts.map((p, i) => [p[0] + (shift[i]?.[0] ?? 0), p[1] + (shift[i]?.[1] ?? 0)] as XY), paired: true, len }
+  })
+  // 짝끼리 같은 가운데 선 — 긴 것부터 두고 겹치는 점은 뺌
+  const out: T[] = []
+  const kept = new Map<string, XY[]>()
+  const near = ([x, y]: XY) => {
+    const cx = Math.floor(x / CELL)
+    const cy = Math.floor(y / CELL)
+    for (let gx = cx - 1; gx <= cx + 1; gx++)
+      for (let gy = cy - 1; gy <= cy + 1; gy++) for (const q of kept.get(`${gx},${gy}`) ?? []) if (Math.hypot(q[0] - x, q[1] - y) < 1.2) return true
+    return false
+  }
+  const keep = (pts: XY[]) =>
+    pts.forEach((p) => {
+      const k = key(p[0], p[1])
+      const a = kept.get(k)
+      if (a) a.push(p)
+      else kept.set(k, [p])
+    })
+  for (const c of centered.filter((c) => !c.paired)) out.push(c.src)
+  for (const c of centered.filter((c) => c.paired).sort((a, b) => b.len - a.len)) {
+    let run: XY[] = []
+    const flush = () => {
+      if (run.length >= 3) {
+        out.push({ ...c.src, pts: run })
+        keep(run)
+      }
+      run = []
+    }
+    // 겹침 검사는 이 선을 넣기 전에 둔 것들과만
+    const free = c.pts.map((p) => !near(p))
+    c.pts.forEach((p, i) => {
+      if (free[i]) run.push(p)
+      else flush()
+    })
+    flush()
+  }
+  return out
 }
