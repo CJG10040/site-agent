@@ -4,11 +4,12 @@
 // 여기 기본값(def)이 예전 코드의 고정 숫자와 같아야 함 — 기본값 그대로면 예전과 똑같은 모형.
 
 import type { Bld } from '../diagrams/data'
+import { FLOOR_RULES, heightOfFloors, type FloorRules, type UseClass } from '../lib/heightRule'
 
 export type DimGroup = 'bld' | 'road' | 'river' | 'rail' | 'street' | 'tree'
 
 export const DIM_GROUPS: { id: DimGroup; label: string; note?: string }[] = [
-  { id: 'bld', label: '건물·지붕', note: '층고는 실측 높이가 없는 건물에만 (층수 × 층고). 3D 모형에만 쓰고 도판·환경 계산은 그대로' },
+  { id: 'bld', label: '건물·지붕', note: '층고는 실측 높이가 없는 건물에만 — 높이 = 용도별 더하는 값(괄호) + 층고 × 층수, 층당 2.5~8m로 자름 (2026-12-03, 실측 2.3만 동에서 맞춘 값). 고친 값은 3D 모형에만 쓰고 도판·환경 계산은 기본값 그대로' },
   { id: 'road', label: '도로·바닥' },
   { id: 'river', label: '하천·다리', note: '하천 깊이 강조: 0% 자료 그대로(물 면 = 가까운 물가 땅 중 가장 낮은 높이) · 100% 처음 값 · 150% 더 깊게. 하천 치수는 콘타 모형의 땅 모양에도 들어감' },
   { id: 'rail', label: '철도', note: '선로는 수치지도 선로 한 줄마다 자갈 둑 + 레일 두 줄(표준궤 1.435m, 침목은 뺌). 승강장 높이는 레일 윗면에서' },
@@ -30,7 +31,13 @@ export interface DimDef {
 const D = (key: DimKey, group: DimGroup, label: string, unit: DimDef['unit'], def: number, min: number, max: number, step: number): DimDef => ({ key, group, label, unit, def, min, max, step })
 
 export type DimKey =
-  | 'floorHouse'
+  | 'floorDetached'
+  | 'floorApt'
+  | 'floorNbhd1'
+  | 'floorNbhd2'
+  | 'floorOffice'
+  | 'floorEdu'
+  | 'floorRelig'
   | 'floorOther'
   | 'floorFactory'
   | 'floorUnknown'
@@ -97,10 +104,17 @@ export type DimKey =
 
 export const DIM_DEFS: DimDef[] = [
   // 건물·지붕
-  D('floorHouse', 'bld', '주거 층고 (단독·공동주택)', 'm', 3.0, 2.2, 6, 0.1),
-  D('floorOther', 'bld', '비주거 층고', 'm', 4.0, 2.2, 8, 0.1),
+  // 층고 (2026-12-03 용도별 식: 높이 = a + 층고 × 층수 — a는 FLOOR_RULES, 라벨 괄호)
+  D('floorDetached', 'bld', '단독주택 층고 (+2.4m)', 'm', 2.4, 2.2, 6, 0.1),
+  D('floorApt', 'bld', '공동주택 층고 (+1.1m)', 'm', 2.8, 2.2, 6, 0.1),
+  D('floorNbhd1', 'bld', '1종 근린생활 층고', 'm', 3.3, 2.2, 8, 0.1),
+  D('floorNbhd2', 'bld', '2종 근린생활 층고 (+0.7m)', 'm', 3.1, 2.2, 8, 0.1),
+  D('floorOffice', 'bld', '업무 층고 (+1.0m)', 'm', 3.4, 2.2, 8, 0.1),
+  D('floorEdu', 'bld', '교육연구 층고 (+1.4m)', 'm', 3.7, 2.2, 8, 0.1),
+  D('floorRelig', 'bld', '종교 층고', 'm', 4.2, 2.2, 10, 0.1),
+  D('floorOther', 'bld', '그 밖 비주거 층고 (판매·의료·숙박 등)', 'm', 4.0, 2.2, 8, 0.1),
   D('floorFactory', 'bld', '공장·창고 층고', 'm', 5.0, 2.2, 12, 0.1),
-  D('floorUnknown', 'bld', '용도 모름 층고', 'm', 3.3, 2.2, 8, 0.1),
+  D('floorUnknown', 'bld', '용도 모름 층고 (+1.5m)', 'm', 2.8, 2.2, 8, 0.1),
   D('parapetH', 'bld', '파라펫 높이', 'm', 1.0, 0, 3, 0.05),
   D('parapetW', 'bld', '파라펫 두께', 'm', 0.2, 0.05, 1, 0.05),
   D('pitchGable', 'bld', '박공 지붕 경사', '°', 25, 5, 50, 1),
@@ -213,19 +227,27 @@ export const TREE_DIM: Record<string, DimKey> = {
   정원수: 'treeGarden',
 }
 
-/** 3D 모형 층고 (용도 코드 앞 두 자리: 01·02 주거, 17·18 공장·창고) — diagrams/data.ts floorHeightOf와 같은 나눔 */
-export function modelFloorHeight(use: string, d: ModelDims): number {
-  const u = use.trim()
-  if (!u) return d.floorUnknown
-  if (u.startsWith('01') || u.startsWith('02')) return d.floorHouse
-  if (u.startsWith('17') || u.startsWith('18')) return d.floorFactory
-  return d.floorOther
+/** 3D 모형 높이 식: 더하는 값 a는 diagrams/data.ts FLOOR_RULES, 층고 b는 어림 치수 */
+export function modelFloorRules(d: ModelDims): FloorRules {
+  const b: Record<UseClass, number> = {
+    detached: d.floorDetached,
+    apt: d.floorApt,
+    nbhd1: d.floorNbhd1,
+    nbhd2: d.floorNbhd2,
+    office: d.floorOffice,
+    edu: d.floorEdu,
+    relig: d.floorRelig,
+    factory: d.floorFactory,
+    other: d.floorOther,
+    unknown: d.floorUnknown,
+  }
+  return Object.fromEntries((Object.keys(FLOOR_RULES) as UseClass[]).map((k) => [k, { a: FLOOR_RULES[k].a, b: b[k] }])) as FloorRules
 }
 
-/** 3D 모형 건물 높이: 실측 높이, 없으면 층수 × 층고 (0.1m 단위), 둘 다 없으면 null */
+/** 3D 모형 건물 높이: 실측 높이, 없으면 용도별 식 (0.1m 단위), 둘 다 없으면 null */
 export function modelBldHeight(b: Pick<Bld, 'floors' | 'use' | 'heightM'>, d: ModelDims): number | null {
   if (b.heightM && b.heightM > 0) return b.heightM
-  if (b.floors && b.floors > 0) return Math.round(b.floors * modelFloorHeight(b.use, d) * 10) / 10
+  if (b.floors && b.floors > 0) return heightOfFloors(b.floors, b.use, modelFloorRules(d))
   return null
 }
 

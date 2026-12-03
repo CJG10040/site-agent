@@ -16,6 +16,7 @@ import { deckZ } from './bridges'
 import { deckTris } from './bridgeMesh'
 import { railTris, slabTris } from './railMesh'
 import { RAIL_KIND_LABEL } from '../lib/rail'
+import { HEIGHT_GRADE_LABEL, type HeightGrade } from '../lib/heightRule'
 import type { ModelDims } from './modelDims'
 import { aerialUv } from './samplers'
 
@@ -591,6 +592,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       const user: Record<string, string> = { 층수: b.floors ? String(b.floors) : '모름' }
       if (b.use) user['용도'] = b.use
       if (b.top !== null) user['높이(m, 어림)'] = (b.top - b.base).toFixed(1)
+      if (b.hGrade) user['높이 등급'] = `${b.hGrade} ${HEIGHT_GRADE_LABEL[b.hGrade as HeightGrade] ?? ''} — ${b.hNote ?? ''}`
       if (b.roof) user['지붕'] = `${b.roof.kind === 'flat' ? ROOF_LABEL.flat : b.roof.kind === 'gable' ? `박공 (경사 ${mStr(m.dims.pitchGable)}°)` : `낮은 경사 (금속, ${mStr(m.dims.pitchMetal)}°)`} — ${b.roof.source === 'register' ? `건축물대장 지붕 구조: ${b.roof.label}` : '규칙 (대장에서 찾지 못함)'}`
       for (const p of b.parts) {
         const ring = (r: XY[]) => [...r, r[0]].map(([x, y]) => [x, y, b.base])

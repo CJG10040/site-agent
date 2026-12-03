@@ -13,6 +13,8 @@ import type { SpeedSnapshot } from '../sources/its'
 import type { NetworkResult } from '../sources/network'
 import { laneStyle } from '../sources/hdMap'
 import type { NgiiKey } from '../sources/ngiiMap'
+import { heightOfFloors, WRONG_REG_RATIO, type HeightGrade } from '../lib/heightRule'
+export { FLOOR_RULES, HEIGHT_GRADE_LABEL, heightOfFloors, useClassOf, WRONG_REG_RATIO, type FloorRules, type HeightGrade, type UseClass } from '../lib/heightRule'
 import { railKind, railLines, railLinesFill, type RailKind } from '../lib/rail'
 import { pickSig, pickState, pickText, selectNgii, supplementBridges, supplementPlatforms, supplementSpots, type Picks } from '../model/sourcePick'
 import { checkSpots } from '../model/spotCheck'
@@ -39,25 +41,24 @@ export interface Bld {
   onSite: boolean
   /** GIS건물통합정보의 높이(m) — 값이 있고 층수와 어긋나지 않을 때만 */
   heightM?: number | null
+  /** 높이 출처 등급 (2026-12-03): A 실측 높이 · B 두 자료 층수가 같음 · C 층수 자료 하나 · D 층수 모름 */
+  hGrade?: HeightGrade
+  /** 등급 근거 (예: '수치지도·건물통합정보 층수 같음', '엉뚱한 대장 — 건축면적이 발자국의 31%라 층수 버림') */
+  hNote?: string
 }
+
 
 // ───────────────────────── 건물 높이 ─────────────────────────
 // 사용자 결정(2026-11-12): '실측 높이 우선 + 용도별 층고'. 단면·일조·하늘·가시권·바람·위요감·3D가 모두 이 값을 쓴다.
+// 2026-12-03 사용자 결정(고라니에서 배움): 층수 → 높이를 용도별 식 a + b × 층수로 (고라니가 실측 높이 2.3만 동에서 맞춘 값),
+// 층당 2.5~8m로 자름. 식이 없는 용도(판매·의료·숙박 등)는 예전 층고 그대로(비주거 4m·공장·창고 5m).
 
 /** 층수를 모를 때 (1층으로 봄) */
 export const UNKNOWN_H = 3
 
-/** 용도별 층고(m): 주거(단독·공동주택) 3.0, 공장·창고 5.0, 그 밖 비주거 4.0, 용도 모름 3.3 */
-export function floorHeightOf(use: string): number {
-  const u = use.trim()
-  if (!u) return 3.3
-  if (u.startsWith('01') || u.startsWith('02')) return 3.0
-  if (u.startsWith('17') || u.startsWith('18')) return 5.0
-  return 4.0
-}
-
-export const HEIGHT_RULE = '높이는 자료의 실측 높이가 있으면 그 값, 없으면 층수 × 용도별 층고(주거 3m·비주거 4m·공장·창고 5m·용도 모름 3.3m)'
-export const HEIGHT_SHORT = '실측 높이 또는 층수×용도별 층고'
+export const HEIGHT_RULE =
+  '높이는 자료의 실측 높이가 있으면 그 값, 없으면 용도별 식 a + b × 층수(단독 2.4+2.4n · 공동주택 1.1+2.8n · 1종 근생 3.3n · 2종 근생 0.7+3.1n · 업무 1.0+3.4n · 교육 1.4+3.7n · 종교 4.2n · 공장·창고 5n · 그 밖 4n · 용도 모름 1.5+2.8n)'
+export const HEIGHT_SHORT = '실측 높이 또는 용도별 식(a + b×층수)'
 
 /** 실측 높이가 층수와 어울리는지 (층당 2.2~8m) */
 export function plausibleHeight(h: number | null, floors: number | null): number | null {
@@ -72,9 +73,10 @@ export function plausibleHeight(h: number | null, floors: number | null): number
 /** 건물 높이(m). 층수도 높이도 모르면 null */
 export function bldHeight(b: Pick<Bld, 'floors' | 'use' | 'heightM'>): number | null {
   if (b.heightM && b.heightM > 0) return b.heightM
-  if (b.floors && b.floors > 0) return Math.round(b.floors * floorHeightOf(b.use) * 10) / 10
+  if (b.floors && b.floors > 0) return heightOfFloors(b.floors, b.use)
   return null
 }
+
 
 export interface Parcel {
   geom: Areal
@@ -588,17 +590,30 @@ export function buildDiagramData(project: Project): DiagramData | null {
   for (const f of feats('LT_C_BLDGINFO')) {
     if (!isAreal(f.geometry)) continue
     const p = f.properties
-    const floors = num(p.grnd_flr)
+    const foot = safeArea(f.geometry)
+    // 엉뚱한 대장 (2026-12-03): 대장 건축면적이 발자국의 절반도 안 되면 다른(작은) 건물의 대장이 붙은 것 — 층수·높이를 믿지 않음
+    const arch = num(p.archarea)
+    const wrongReg = arch !== null && arch > 0 && foot > 30 && arch < foot * WRONG_REG_RATIO
+    const floors = wrongReg ? null : num(p.grnd_flr)
     const yr = Number(str(p.useapr_day).slice(0, 4))
     const c = centroidOf(f.geometry)
+    const hM = wrongReg ? null : plausibleHeight(num(p.height), floors && floors > 0 ? floors : null)
     const b: Bld = {
       geom: f.geometry,
       floors: floors && floors > 0 ? floors : null,
-      heightM: plausibleHeight(num(p.height), floors && floors > 0 ? floors : null),
+      heightM: hM,
+      hGrade: hM ? 'A' : floors && floors > 0 ? 'C' : 'D',
+      hNote: wrongReg
+        ? `엉뚱한 대장 — 건축면적 ${Math.round(arch!)}㎡가 발자국 ${Math.round(foot)}㎡의 ${Math.round((arch! / foot) * 100)}%라 층수 버림`
+        : hM
+          ? '실측 높이 (건물통합정보)'
+          : floors && floors > 0
+            ? '건물통합정보 층수'
+            : '층수 모름',
       underground: isUnderground(floors, str(p.bld_nm), num(p.ugrnd_flr), num(p.archarea)),
       use: str(p.usability),
       year: Number.isInteger(yr) && yr >= 1900 && yr <= new Date().getFullYear() ? yr : null,
-      area: safeArea(f.geometry),
+      area: foot,
       name: str(p.bld_nm),
       src: 'bldg',
       floorsFromAddr: false,
@@ -619,6 +634,11 @@ export function buildDiagramData(project: Project): DiagramData | null {
       if (host.floors === null && floors && floors > 0) {
         host.floors = floors
         host.floorsFromAddr = true
+        host.hGrade = 'C'
+        host.hNote = `도로명주소 건물 층수${host.hNote?.startsWith('엉뚱한') ? ` (${host.hNote})` : ''}`
+      } else if (host.hGrade === 'C' && floors === host.floors) {
+        host.hGrade = 'B'
+        host.hNote = '건물통합정보·도로명주소 건물 층수 같음'
       }
       continue
     }
@@ -632,6 +652,8 @@ export function buildDiagramData(project: Project): DiagramData | null {
       name: str(f.properties.buld_nm),
       src: 'addr',
       floorsFromAddr: !!floors,
+      hGrade: floors && floors > 0 ? 'C' : 'D',
+      hNote: floors && floors > 0 ? '도로명주소 건물 층수' : '층수 모름',
       underground: isUnderground(floors, str(f.properties.buld_nm), null, null),
       onSite: inside(c[0], c[1], boundary),
     })
@@ -768,11 +790,25 @@ export function buildDiagramData(project: Project): DiagramData | null {
       const floors = num(f.properties.floors)
       const name = str(f.properties.name) || str(f.properties.note).replace(/^\d+동$/, '') || host?.name || ''
       const fl = floors && floors > 0 ? floors : (host?.floors ?? null)
+      // 브이월드 건물의 실측 높이는 층수가 같을 때만 (단지 전체 도형의 최고 높이를 동마다 씌우지 않게)
+      const hM = host?.heightM && host.floors === fl ? host.heightM : null
+      // 높이 등급: 층수는 수치지도가 먼저 (고라니 규칙 '아파트는 수치지도 층수 ≥ 대장 + 3이면 수치지도'보다 넓게 — 늘 수치지도)
+      const ngFl = !!(floors && floors > 0)
+      const [hGrade, hNote]: [HeightGrade, string] = hM
+        ? ['A', '실측 높이 (건물통합정보, 수치지도와 층수 같음)']
+        : ngFl && host?.floors === floors
+          ? ['B', `수치지도·${host.floorsFromAddr ? '도로명주소 건물' : '건물통합정보'} 층수 같음`]
+          : ngFl
+            ? ['C', `수치지도 층수${host?.floors ? ` (${host.floorsFromAddr ? '도로명주소 건물' : '건물통합정보'} ${host.floors}층과 다름)` : ''}${host?.hNote?.startsWith('엉뚱한') ? ` · ${host.hNote}` : ''}`]
+            : fl
+              ? ['C', host?.floorsFromAddr ? '도로명주소 건물 층수 (수치지도에 층수 없음)' : '건물통합정보 층수 (수치지도에 층수 없음)']
+              : ['D', '층수 모름']
       added.push({
         geom: f.geometry,
         floors: fl,
-        // 브이월드 건물의 실측 높이는 층수가 같을 때만 (단지 전체 도형의 최고 높이를 동마다 씌우지 않게)
-        heightM: host?.heightM && host.floors === fl ? host.heightM : null,
+        heightM: hM,
+        hGrade,
+        hNote,
         use: host?.use || ngiiUse(kind, str(f.properties.use)),
         year: host?.year ?? null,
         area: safeArea(f.geometry),
@@ -1115,6 +1151,8 @@ export function buildDiagramData(project: Project): DiagramData | null {
       name: a.name,
       src: 'user',
       floorsFromAddr: false,
+      hGrade: a.heightM && a.heightM > 0 ? 'A' : a.floors && a.floors > 0 ? 'C' : 'D',
+      hNote: a.heightM && a.heightM > 0 ? '직접 넣은 높이' : a.floors && a.floors > 0 ? '직접 넣은 층수' : '층수 모름',
       onSite: c ? inside(c[0], c[1], boundary) : false,
     })
   }

@@ -14,8 +14,8 @@ import type { DiagramSettings } from '../model/types'
 import { ALL_LAYERS } from '../sources/vworldLayers'
 import { aerialImage } from './aerial'
 import { basisItem, routesNote, storeBasis } from './basis'
-import { esc, type LegendItem, type PanelLayer, type PanelOutput } from './compose'
-import { bldHeight, bldSourceText, type Bld, type DiagramData, type Pt } from './data'
+import { esc, type BasisGroup, type LegendItem, type PanelLayer, type PanelOutput } from './compose'
+import { bldHeight, bldSourceText, HEIGHT_GRADE_LABEL, type Bld, type DiagramData, type HeightGrade, type Pt } from './data'
 import { centroidOf, dir8, MAP_CX, MAP_CY, MAP_R, type Frame } from './frame'
 import { isStock, mix, monoShades, steps, sunPathColors, themeColor, zoningColor, type Palette } from './palette'
 import { projOf, siteRingsXY } from './move'
@@ -259,6 +259,36 @@ function railLayers(c: PanelCtx): { any: boolean; layers: PanelLayer[]; legend: 
     stations.length ? `가까운 철도역(승강장): ${stations[0].name} (${dist(stations[0].d)})` : '',
   ].filter(Boolean)
   return { any: true, layers, legend, summary, stations }
+}
+
+/** 높이 출처 등급 한 줄 (2026-12-03 사용자 결정: 그림 색은 그대로, 주요 수치·근거 목록·3D 속성에만) */
+function gradeLine(bs: Bld[]): string[] {
+  const n = (g: HeightGrade) => bs.filter((b) => b.hGrade === g).length
+  const wrong = bs.filter((b) => b.hNote?.includes('엉뚱한 대장')).length
+  if (!bs.some((b) => b.hGrade)) return []
+  return [
+    `높이 근거: A 실측 ${fmt(n('A'))}동 · B 두 자료 층수 같음 ${fmt(n('B'))} · C 층수 자료 하나 ${fmt(n('C'))} · D 모름 ${fmt(n('D'))}${wrong ? ` — 엉뚱한 대장(건축면적이 발자국의 절반 미만) ${fmt(wrong)}동은 대장 층수를 버림` : ''}`,
+  ]
+}
+
+/** 높이 등급별 건물 목록 (근거 자료) */
+function gradeBasis(c: PanelCtx, bs: Bld[]): BasisGroup[] {
+  const out: BasisGroup[] = []
+  for (const g of ['A', 'B', 'C', 'D'] as HeightGrade[]) {
+    const items = bs
+      .filter((b) => b.hGrade === g)
+      .flatMap((b) => {
+        const ct = centroidOf(b.geom)
+        if (!ct) return []
+        const h = bldHeight(b)
+        return [
+          basisItem(c.f, 'building', { lon: ct[0], lat: ct[1], name: b.name, kind: '' }, `${b.floors ? `${b.floors}층` : '층수 모름'}${h ? ` · ${fmt(h, 1)}m` : ''}`, b.hNote),
+        ]
+      })
+      .sort((a, b) => a.distM - b.distM)
+    if (items.length) out.push({ title: `${g} ${HEIGHT_GRADE_LABEL[g]}`, items })
+  }
+  return out
 }
 
 function where(c: PanelCtx, lon: number, lat: number): string {
@@ -720,8 +750,11 @@ export const PANELS: PanelDef[] = [
               `층수 미상 ${pct(inside.length - fl.length, inside.length)}%`,
             ]
           : ['층수가 있는 건물이 없음']
-        ).concat(designLine(c) ? [`${designLine(c)} — 층수는 높이 ÷ 3.5m로 어림해 같은 색 단계로`] : []),
+        )
+          .concat(gradeLine(inside))
+          .concat(designLine(c) ? [`${designLine(c)} — 층수는 높이 ÷ 3.5m로 어림해 같은 색 단계로`] : []),
         caption: `${bldCaption(c)} · 지상층수 기준${fromAddr ? ` (${fmt(fromAddr)}동은 도로명주소 건물의 층수로 보강)` : ''}`,
+        basis: gradeBasis(c, inside),
       }
     },
   },

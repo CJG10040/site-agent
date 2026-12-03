@@ -49,6 +49,9 @@ export interface ModelBuilding {
   name: string
   use: string
   onSite: boolean
+  /** 높이 출처 등급 A~D와 근거 (diagrams/data.ts Bld.hGrade) */
+  hGrade?: string
+  hNote?: string
   /** 15-D 지붕 모양 (높이를 모르면 null) */
   roof: ModelRoof | null
 }
@@ -1179,6 +1182,7 @@ export async function buildSiteModel(
       name: b.name,
       use: b.use,
       onSite: b.onSite,
+      ...(b.hGrade ? { hGrade: b.hGrade, hNote: b.hNote ?? '' } : {}),
       roof: top === null ? null : fitRoof(roofFor(b), parts),
     })
   }
@@ -1639,7 +1643,7 @@ export function modelNotes(m: SiteModel, meta: { title: string; address: string;
     ['등고선', `${m.contourStep}m 간격, 굵은 선(계곡선) ${m.contourStep * 5}m 간격 — 10m 격자에서 다시 그린 선`],
     [
       '건물',
-      `${m.mapYear !== null || m.minor.length ? '국토지리정보원 수치지도(올린 도엽 안, 층수 포함) + ' : ''}브이월드 GIS건물통합정보 + 도로명주소 건물. 높이 = 실측 높이가 있으면 그 값, 없으면 층수 × 용도별 층고(주거 3m·비주거 4m·공장·창고 5m·용도 모름 3.3m, 발자국 평균 지면 기준), 층수 모르는 건물은 발자국만, 지하만 있는 시설은 뺌${m.minor.length ? ', 무벽건물·가건물은 따로' : ''}`,
+      `${m.mapYear !== null || m.minor.length ? '국토지리정보원 수치지도(올린 도엽 안, 층수 포함) + ' : ''}브이월드 GIS건물통합정보 + 도로명주소 건물. 높이 = 실측 높이가 있으면 그 값, 없으면 용도별 식 a + 층고 × 층수(단독 2.4+2.4n · 공동주택 1.1+2.8n · 근생·업무 약 3.1~3.4n · 공장·창고 5n 등, 층당 2.5~8m, 어림 치수에서 고친 층고는 그 값 — 발자국 평균 지면 기준), 층수 모르는 건물은 발자국만, 지하만 있는 시설은 뺌${m.minor.length ? ', 무벽건물·가건물은 따로' : ''}`,
     ],
     [
       '도로',
