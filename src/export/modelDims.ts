@@ -54,6 +54,7 @@ export type DimKey =
   | 'waterCarve'
   | 'bankStep'
   | 'bankSlope'
+  | 'groundSoft'
   | 'clearance'
   | 'thickRoad'
   | 'thickWalk'
@@ -118,6 +119,8 @@ export const DIM_DEFS: DimDef[] = [
   D('waterCarve', 'river', '물 밑 땅 파기 (물 면 아래)', 'm', 0.6, 0, 3, 0.1),
   D('bankStep', 'river', '둔치가 물보다 높은 만큼 (물가)', 'm', 0.4, 0, 3, 0.1),
   D('bankSlope', 'river', '둔치 비탈 (물가 → 둑)', '%', 30, 5, 100, 1),
+  // 2026-12-03 사용자 요청: 둔치·공원 땅이 울퉁불퉁(2m 삼각형 면·제방 단 선)해 부드러움을 조절 — 0이면 자료 그대로
+  D('groundSoft', 'river', '둔치·공원·녹지 땅 부드럽게 (평균 내는 반경)', 'm', 6, 0, 30, 1),
   D('clearance', 'river', '다리 밑과 물 사이 여유', 'm', 0.3, 0, 5, 0.1),
   D('thickRoad', 'river', '도로교 상판 두께', 'm', 1.2, 0.3, 4, 0.1),
   D('thickWalk', 'river', '보도교 상판 두께', 'm', 0.5, 0.2, 3, 0.1),

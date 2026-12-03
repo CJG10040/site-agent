@@ -33,6 +33,9 @@ export interface ShapeInput {
   waterCarve?: number
   bankStep?: number
   bankSlope?: number
+  /** 땅을 부드럽게 할 곳 (둔치·공원·녹지)과 평균 내는 반경(m) — 2026-12-03 사용자 요청, 0이면 그대로 */
+  soften?: Poly[]
+  softR?: number
 }
 
 export interface ShapeResult {
@@ -357,6 +360,24 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
         Z[i] = Math.min(Z[i], lv[i] + (inp.bankStep ?? 0.4) + dw[i] * cell * ((inp.bankSlope ?? 30) / 100))
       }
     }
+  }
+
+  // ── 둔치·공원·녹지 부드럽게 (2026-12-03 사용자 요청: 2m 삼각형 면·제방 단 선 때문에 울퉁불퉁): 반경 softR 안 땅 높이 평균.
+  //    물 칸은 평균에 넣지 않음(물가가 물 쪽으로 끌려 내려가지 않게), 도로는 아래에서 다시 고름
+  if ((inp.softR ?? 0) > 0 && inp.soften?.length) {
+    const mS = new Uint8Array(N)
+    raster(inp.soften, mS, 1)
+    const rr = Math.max(1, Math.round((inp.softR ?? 0) / cell / 2))
+    const w = new Float32Array(N)
+    const v = new Float32Array(N)
+    for (let i = 0; i < N; i++)
+      if (!mW[i] && Number.isFinite(Z[i])) {
+        w[i] = 1
+        v[i] = Z[i]
+      }
+    const bw = boxBlur(boxBlur(w, W, H, rr), W, H, rr)
+    const bv = boxBlur(boxBlur(v, W, H, rr), W, H, rr)
+    for (let i = 0; i < N; i++) if (mS[i] && !mW[i] && Number.isFinite(Z[i]) && bw[i] > 1e-6) Z[i] = bv[i] / bw[i]
   }
 
   // ── 도로

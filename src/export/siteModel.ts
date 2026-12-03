@@ -501,6 +501,38 @@ function bridgeJoins(
   }
 }
 
+/** 고가 가지 끝 너머 접속 경사로: 끝 높이 h에서 경사 g로 0까지, 상판 폭 + 양옆 1m 띠 안의 땅을 높임 (sg를 바로 고침) */
+function approachRamps(sg: TerrainGrid, decks: Deck[], X0: number, Y0: number, g: number): void {
+  for (const dk of decks)
+    for (const ap of dk.approaches ?? []) {
+      const L = ap.h / Math.max(0.02, g)
+      const hw = ap.width / 2 + 1
+      const [tx, ty] = ap.tip
+      const [ux, uy] = ap.dir
+      const px = -uy
+      const py = ux
+      // 띠를 덮는 칸 범위
+      const xs = [tx + px * hw, tx - px * hw, tx + ux * L + px * hw, tx + ux * L - px * hw]
+      const ys = [ty + py * hw, ty - py * hw, ty + uy * L + py * hw, ty + uy * L - py * hw]
+      const c0 = Math.max(0, Math.floor((Math.min(...xs) + X0 - sg.x0) / sg.cell) - 1)
+      const c1 = Math.min(sg.nx - 1, Math.ceil((Math.max(...xs) + X0 - sg.x0) / sg.cell) + 1)
+      const r0 = Math.max(0, Math.floor((sg.y0 - (Math.max(...ys) + Y0)) / sg.cell) - 1)
+      const r1 = Math.min(sg.ny - 1, Math.ceil((sg.y0 - (Math.min(...ys) + Y0)) / sg.cell) + 1)
+      for (let r = r0; r <= r1; r++)
+        for (let c = c0; c <= c1; c++) {
+          const x = sg.x0 + (c + 0.5) * sg.cell - X0
+          const y = sg.y0 - (r + 0.5) * sg.cell - Y0
+          const along = (x - tx) * ux + (y - ty) * uy
+          const cross = (x - tx) * px + (y - ty) * py
+          if (along < -sg.cell || along > L || Math.abs(cross) > hw) continue
+          if (deckAt(decks, x, y)) continue
+          const k = r * sg.nx + c
+          if (!Number.isFinite(sg.z[k])) continue
+          sg.z[k] += ap.h * (1 - Math.max(0, along) / L)
+        }
+    }
+}
+
 function terrainSubset(g: TerrainGrid, X0: number, Y0: number, z0: number, half: number): ModelTerrain | null {
   const c0 = Math.max(0, Math.ceil((X0 - half - g.x0) / g.cell - 0.5))
   const c1 = Math.min(g.nx - 1, Math.floor((X0 + half - g.x0) / g.cell - 0.5))
@@ -1013,6 +1045,8 @@ export async function buildSiteModel(
         waterCarve: dm.waterCarve,
         bankStep: dm.bankStep,
         bankSlope: dm.bankSlope,
+        soften: [...banks.flatMap((b) => b.polys), ...parks.flatMap((p) => p.polys)],
+        softR: dm.groundSoft,
       })
     : null
   const sg = shaped?.grid ?? null
@@ -1024,8 +1058,13 @@ export async function buildSiteModel(
   const roadBoxes = roads.map((p) => ({ p, b: bboxOf(p.outer) }))
   const onRoad = (x: number, y: number) => roadBoxes.some(({ p, b }) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && polyHas([x, y], p))
   const hdOff = shaped?.stats.hdOffset
+  // 고가 접속 경사로 알아보기용 옹벽 (모형 좌표)
+  const deckWalls = n
+    ? n.walls.flatMap((w) => (w.geom.type === 'LineString' ? [w.geom.coordinates] : w.geom.coordinates).map((l) => ({ pts: l.map((p) => f(p)), h: w.h, top: w.top })))
+    : []
   const decks = buildDecks(deckSrc, zAt, {
     onRoad,
+    walls: deckWalls,
     hd: hdOff === null || hdOff === undefined ? [] : hdPts.map((q) => ({ x: q.x, y: q.y, z: q.z - hdOff - z0 })),
     hdDeck:
       hdOff === null || hdOff === undefined
@@ -1062,6 +1101,8 @@ export async function buildSiteModel(
   // 하천 쪽으로 내려가는 원래 땅이 도로 밑에 남음) → 상판 둘레 중 도로로 이어지는 곳(상판과 3m 안 차이)을 이음점으로,
   // 그 앞 25m 안의 땅을 상판 높이에서 원래 땅 높이로 서서히(부드러운 곡선) 넘어가게. 원래 땅과 2.5m 넘게 다른 칸(밑을 지나는 둔치 길 등)은 그대로
   if (sg) bridgeJoins(sg, decks, X0, Y0, z0, zAt, onRoad, waterAt)
+  // 고가 접속 경사로 (2026-12-03): 옹벽 사이 흙 경사로를 가지 끝 높이에서 경사로 내려오게 땅을 높임
+  if (sg) approachRamps(sg, decks, X0, Y0, dm.overGrade / 100)
   const terrain = sg ? terrainSubset(sg, X0, Y0, z0, half) : null
   const { step, lines } = terrain ? contourLinesOf(terrain) : { step: 1, lines: [] }
   const roadAt = roadAtFn(decks, zAt)

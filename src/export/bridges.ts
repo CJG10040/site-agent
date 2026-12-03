@@ -7,6 +7,9 @@
 //  - 고가차도: 같은 이름 조각을 묶고(본선 + 연결로가 Y·L자로 갈라지기도 함 — 동운고가 11조각), 합친 바닥의 가지 끝(=램프 끝)에서
 //    길을 따라 잰 거리 × 경사 6%로 올라 (높이 속성 또는 5m 밑 높이) + 상판 1.4m까지. 교각은 조각마다 긴 축을 따라 약 30m 간격.
 //  - 지하차도는 그리지 않음 (땅 밑).
+//  - 접속 경사로 (2026-12-03 사용자 결정, 동운고가): 고가 면이 끝난 가지 끝 15m 안에 그 방향과 나란한 옹벽(높이 1m 넘음)이 있으면
+//    그 너머는 옹벽 사이 흙 경사로로 봄 — 가지 끝 높이 = 옹벽 높이(상판 최고 높이 − 1m까지), 모형 땅을 그 높이에서 경사 6%로
+//    내려오게 높임(siteModel.approachRamps). 예전엔 가지 끝을 땅 높이로 잡아 갈림목 쪽 상판이 일찍 낮아졌음(동운고가 3곳 옆 옹벽 3~3.5m).
 //  - 정밀도로지도 위 층 노면 높이(2026-12-03 — 한 칸에 고가 위·아래 차선이 겹칠 때 위 층)가 있으면: 교량은 그 높이를 먼저,
 //    고가는 상판 안에 3점 넘게 있으면 경사 규칙 대신 그 실측 높이 + 가지 끝(땅 높이)을 거리로 섞은 면.
 
@@ -51,6 +54,8 @@ export interface Deck {
   /** 난간을 세울 변 (긴 축과 나란하고 바깥이 도로가 아닌 바깥 변, 반시계 고리 순서) */
   railSegs: [XY, XY][]
   bbox: [number, number, number, number]
+  /** 접속 경사로 (고가 가지 끝 너머 옹벽 사이 흙 경사로): 가지 끝·바깥 방향·폭·끝 높이(땅 위 m) */
+  approaches?: { tip: XY; dir: XY; width: number; h: number }[]
 }
 
 function hull(pts: XY[]): XY[] {
@@ -159,6 +164,62 @@ export interface DeckOpts {
   half?: number
   /** 어림 치수 (없으면 기본값) */
   dims?: DeckDims
+  /** 옹벽 (모형 좌표, 상단 선·높이) — 고가 접속 경사로 알아보기 */
+  walls?: { pts: XY[]; h: number | null; top: boolean }[]
+}
+
+/** 가지 끝 k의 바깥 방향과 끝 가까이 폭: 길을 따라 12~24m 떨어진 칸들의 가운데 → 끝 방향, 8m 안 칸들의 옆 폭 */
+function approachOf(rd: RampData, k: number, tip: XY): { dir: XY; width: number } | null {
+  const E = rd.Es[k]
+  let sx = 0
+  let sy = 0
+  let n = 0
+  const near: XY[] = []
+  for (let r = 0; r < rd.H; r++)
+    for (let c = 0; c < rd.W; c++) {
+      const v = E[r * rd.W + c]
+      if (v < 0) continue
+      const d = (v / 2) * rd.cell
+      const p: XY = [rd.x0 + (c + 0.5) * rd.cell, rd.y0 + (r + 0.5) * rd.cell]
+      if (d >= 12 && d <= 24) {
+        sx += p[0]
+        sy += p[1]
+        n++
+      }
+      if (d < 8) near.push(p)
+    }
+  if (!n || near.length < 2) return null
+  const dx = tip[0] - sx / n
+  const dy = tip[1] - sy / n
+  const L = Math.hypot(dx, dy)
+  if (L < 1) return null
+  const dir: XY = [dx / L, dy / L]
+  let lo = Infinity
+  let hi = -Infinity
+  for (const [x, y] of near) {
+    const t = -(x - tip[0]) * dir[1] + (y - tip[1]) * dir[0]
+    lo = Math.min(lo, t)
+    hi = Math.max(hi, t)
+  }
+  return { dir, width: Math.max(4, hi - lo + rd.cell) }
+}
+
+/** 가지 끝 15m 안, 바깥 방향과 나란한(25° 안) 옹벽 상단 선의 높이 (가장 높은 것, 없으면 0) */
+function wallLiftAt(walls: NonNullable<DeckOpts['walls']>, tip: XY, dir: XY): number {
+  let best = 0
+  for (const w of walls) {
+    if (!w.top || !w.h || w.h < 1) continue
+    for (let i = 0; i + 1 < w.pts.length; i++) {
+      const [a, b] = [w.pts[i], w.pts[i + 1]]
+      const sx = b[0] - a[0]
+      const sy = b[1] - a[1]
+      const L = Math.hypot(sx, sy)
+      if (L < 1 || Math.abs((sx * dir[0] + sy * dir[1]) / L) < 0.9) continue
+      const t = Math.max(0, Math.min(1, ((tip[0] - a[0]) * sx + (tip[1] - a[1]) * sy) / (L * L)))
+      if (Math.hypot(a[0] + sx * t - tip[0], a[1] + sy * t - tip[1]) <= 15) best = Math.max(best, w.h)
+    }
+  }
+  return best
 }
 
 /** 점이 고리 변에서 r m 안인지 */
@@ -407,6 +468,7 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
     const inside = (x: number, y: number) => s.polys.some((p) => inPoly([x, y], p))
     const d = dims(s.kind, kind, dm)
     let zSpec: DeckZSpec
+    const approaches: NonNullable<Deck['approaches']> = []
     if (kind === 'bridge') {
       // 상판 높이 (2026-11-16 고침: 직선 하나 + 통째로 올리기 → 길거나 굽은 상판의 땅 위 부분이 도로보다 떠 있었음):
       //  - 이어지는 높이: 상판 위 정밀도로지도 노면 높이 + 상판 둘레 바로 밖(3m) 도로 높이 — 거리 4제곱에 반비례해 섞음
@@ -478,8 +540,17 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
         ramp.tips.forEach(([tx, ty], k) => {
           if (opts.half && (Math.abs(tx) > opts.half - 4 || Math.abs(ty) > opts.half - 4)) return
           const near = out.find((o) => o.kind === 'bridge' && o.polys.some((q) => inPoly([tx, ty], q) || nearRing([tx, ty], q.outer, 20)))
-          // 끝에서 땅 위 높이 (땅에 닿는 끝 0, 다리에 붙은 끝은 다리 상판이 땅에서 뜬 만큼)
-          ends.push({ k, z: near ? Math.max(0, near.zTop(tx, ty) - zAt(tx, ty)) : 0 })
+          // 끝에서 땅 위 높이 (땅에 닿는 끝 0, 다리에 붙은 끝은 다리 상판이 땅에서 뜬 만큼, 옹벽 사이 접속 경사로로 이어지면 옹벽 높이)
+          let z = near ? Math.max(0, near.zTop(tx, ty) - zAt(tx, ty)) : 0
+          if (!near && opts.walls?.length) {
+            const ap = approachOf(ramp, k, [tx, ty])
+            const h = ap ? Math.min(wallLiftAt(opts.walls, [tx, ty], ap.dir), hMax - 1) : 0
+            if (ap && h > 0.5) {
+              z = h
+              approaches.push({ tip: [tx, ty], dir: ap.dir, width: ap.width, h })
+            }
+          }
+          ends.push({ k, z })
         })
       zSpec = ramp ? { t: 'ramp', ramp, ends, hMax, g } : { t: 'line', c, u, L, hMax, g }
       // 정밀도로지도 위 층 노면 높이가 상판 안에 3점 넘게 있으면 실측 높이 + 가지 끝(땅 또는 붙은 다리 높이)을 거리로 섞음
@@ -534,7 +605,7 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
           railSegs.push([a, b])
         }
       }
-    out.push({ kind, sub: kind === 'overpass' ? s.kind || '고가차도' : s.kind || '교량', name: s.name, polys: s.polys, c, u, v, L, W, zTop, zSpec, thick: d.thick, rail: d.rail, piers, railSegs, bbox: bboxOf(s.polys) })
+    out.push({ kind, sub: kind === 'overpass' ? s.kind || '고가차도' : s.kind || '교량', name: s.name, polys: s.polys, c, u, v, L, W, zTop, zSpec, thick: d.thick, rail: d.rail, piers, railSegs, bbox: bboxOf(s.polys), ...(approaches.length ? { approaches } : {}) })
   }
   return out
 }
