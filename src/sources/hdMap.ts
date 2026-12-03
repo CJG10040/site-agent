@@ -26,8 +26,8 @@ import type { Position } from 'geojson'
 import { beltProjection, utmkToWgs84, wgs84ToUtmk } from '../lib/proj'
 import { epsgOf, readDbf, readShp, toGeometry, type Feat, type Rec, type ShpRec } from './ngiiMap'
 
-export type HdKey = 'lane' | 'mark' | 'border' | 'path' | 'light' | 'sign' | 'post' | 'barrier' | 'bump' | 'ground'
-export const HD_KEYS: HdKey[] = ['lane', 'mark', 'border', 'path', 'light', 'sign', 'post', 'barrier', 'bump', 'ground']
+export type HdKey = 'lane' | 'mark' | 'border' | 'path' | 'light' | 'sign' | 'post' | 'barrier' | 'bump' | 'ground' | 'deck'
+export const HD_KEYS: HdKey[] = ['lane', 'mark', 'border', 'path', 'light', 'sign', 'post', 'barrier', 'bump', 'ground', 'deck']
 export const HD_LABEL: Record<HdKey, string> = {
   lane: '차선',
   mark: '노면표시',
@@ -39,10 +39,14 @@ export const HD_LABEL: Record<HdKey, string> = {
   barrier: '방호시설',
   bump: '과속방지턱',
   ground: '노면 높이 (실측)',
+  deck: '고가·다리 위 노면 높이 (실측)',
 }
 export const hdLayer = (k: HdKey | 'files') => `hd:${k}`
-/** 읽기 방식 판 (2 = 2026-11-13: 신호등·표지판·지주·방호시설·과속방지턱, 화살표 방향, 3 = 2026-11-16: 노면 높이 — 차선·도로 경계 Z를 5m 칸 중앙값으로) */
-export const HD_READER_V = 3
+/** 읽기 방식 판 (2 = 2026-11-13: 신호등·표지판·지주·방호시설·과속방지턱, 화살표 방향, 3 = 2026-11-16: 노면 높이 — 차선·도로 경계 Z를 5m 칸 중앙값으로,
+ *  4 = 2026-12-03: 한 칸에 고가 위·아래 차선이 겹치면 높이를 두 층으로 나눔 — 아래 = 땅 노면, 위 = 고가·다리 위 노면) */
+export const HD_READER_V = 4
+/** 한 칸 안 차선 높이가 이만큼 넘게 벌어지면 다른 층(고가 위·아래)으로 봄 (m) */
+const LEVEL_GAP = 2.5
 
 const MARGIN = 80
 
@@ -360,6 +364,7 @@ export function readHdZip(name: string, data: Uint8Array, center: [number, numbe
     const [ccx, ccy] = wgs84ToUtmk(center[0], center[1])
     const R = radiusM + MARGIN
     const coords: number[][] = []
+    const deckCoords: number[][] = []
     for (const [k, zs] of ground) {
       const [ix, iy] = k.split(',').map(Number)
       const ux = (ix + 0.5) * 5
@@ -367,10 +372,24 @@ export function readHdZip(name: string, data: Uint8Array, center: [number, numbe
       if (Math.abs(ux - ccx) > R || Math.abs(uy - ccy) > R) continue
       const sorted = [...zs].sort((a, b) => a - b)
       const [lo, la] = utmkToWgs84(ux, uy)
-      coords.push([round8(lo), round8(la), round2(sorted[Math.floor(sorted.length / 2)])])
+      // 고가 위·아래 차선이 한 칸에 섞이면(2026-12-03 동운고가) 가장 큰 틈에서 나눠 아래 층 = 땅 노면, 위 층 = 고가·다리 위 노면
+      let cut = -1
+      let gap = LEVEL_GAP
+      for (let i = 1; i < sorted.length; i++)
+        if (sorted[i] - sorted[i - 1] > gap) {
+          gap = sorted[i] - sorted[i - 1]
+          cut = i
+        }
+      const low = cut < 0 ? sorted : sorted.slice(0, cut)
+      coords.push([round8(lo), round8(la), round2(low[Math.floor(low.length / 2)])])
+      if (cut >= 0) {
+        const high = sorted.slice(cut)
+        deckCoords.push([round8(lo), round8(la), round2(high[Math.floor(high.length / 2)])])
+      }
     }
     if (coords.length) out.features.ground = [{ type: 'Feature', geometry: { type: 'MultiPoint', coordinates: coords }, properties: { id: `ground@${name}`, n: coords.length } }]
+    if (deckCoords.length) out.features.deck = [{ type: 'Feature', geometry: { type: 'MultiPoint', coordinates: deckCoords }, properties: { id: `deck@${name}`, n: deckCoords.length } }]
   }
-  for (const k of Object.keys(out.features) as HdKey[]) out.counts[k] = k === 'ground' ? (out.features.ground?.[0]?.properties.n as number) ?? 0 : out.features[k]!.length
+  for (const k of Object.keys(out.features) as HdKey[]) out.counts[k] = k === 'ground' || k === 'deck' ? (out.features[k]?.[0]?.properties.n as number) ?? 0 : out.features[k]!.length
   return out
 }

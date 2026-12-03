@@ -33,8 +33,9 @@ const COLORS = {
   garage: '#3b3b3e',
   river: '#82b4d8',
   bank: '#a9c98f',
-  deck: '#c9c5bd',
-  rail: '#e2dfd8',
+  // 상판 옆·밑면과 교각은 도로보다 어둡게 (2026-12-03 — 동운고가처럼 겹친 고가가 땅 위 도로와 한 색이라 구분이 어려웠음), 난간은 밝게
+  deck: '#8f8b84',
+  rail: '#e4e1da',
   contour: '#a9865c',
   wall: '#6f6a64',
   fence: '#b9b1a5',

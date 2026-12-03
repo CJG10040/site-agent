@@ -7,6 +7,8 @@
 //  - 고가차도: 같은 이름 조각을 묶고(본선 + 연결로가 Y·L자로 갈라지기도 함 — 동운고가 11조각), 합친 바닥의 가지 끝(=램프 끝)에서
 //    길을 따라 잰 거리 × 경사 6%로 올라 (높이 속성 또는 5m 밑 높이) + 상판 1.4m까지. 교각은 조각마다 긴 축을 따라 약 30m 간격.
 //  - 지하차도는 그리지 않음 (땅 밑).
+//  - 정밀도로지도 위 층 노면 높이(2026-12-03 — 한 칸에 고가 위·아래 차선이 겹칠 때 위 층)가 있으면: 교량은 그 높이를 먼저,
+//    고가는 상판 안에 3점 넘게 있으면 경사 규칙 대신 그 실측 높이 + 가지 끝(땅 높이)을 거리로 섞은 면.
 
 import { DEFAULT_DIMS, type ModelDims } from './modelDims'
 
@@ -149,6 +151,8 @@ export interface DeckOpts {
   onRoad?: (x: number, y: number) => boolean
   /** 정밀도로지도 노면 높이 (모형 높이로 맞춘 것) */
   hd?: { x: number; y: number; z: number }[]
+  /** 정밀도로지도 고가·다리 위 층 노면 높이 (모형 높이로 맞춘 것, 2026-12-03) */
+  hdDeck?: { x: number; y: number; z: number }[]
   /** 물 높이 */
   waterAt?: (x: number, y: number) => number | null
   /** 모형 범위 반쪽 (잘린 끝 알아보기) */
@@ -391,7 +395,9 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
       //    (둘레 도로 중 위쪽 80%보다 3m 넘게 낮은 것은 밑을 지나는 길로 보고 뺌)
       //  - 물 위 여유: 상판 안에서 물 위인 점마다 물 높이 + 0.3m + 두께(상판 밑이 물에서 0.3m), 물에서 멀어지면 8%로 낮아짐 — 둘 중 높은 값
       const conn: { x: number; y: number; z: number }[] = []
-      for (const p of opts.hd ?? []) if (inside(p.x, p.y)) conn.push(p)
+      // 상판 위 실측: 위 층(고가·다리 위) 노면 높이가 있으면 그것, 없으면 한 층뿐인 노면 높이 (밑으로 길이 지나면 아래 층이라 쓰면 안 됨)
+      const upper = (opts.hdDeck ?? []).filter((p) => inside(p.x, p.y))
+      for (const p of upper.length ? upper : (opts.hd ?? []).filter((p) => inside(p.x, p.y))) conn.push(p)
       if (opts.onRoad) {
         const ring: { x: number; y: number; z: number }[] = []
         for (const p of s.polys) {
@@ -458,6 +464,17 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
           ends.push({ k, z: near ? Math.max(0, near.zTop(tx, ty) - zAt(tx, ty)) : 0 })
         })
       zSpec = ramp ? { t: 'ramp', ramp, ends, hMax, g } : { t: 'line', c, u, L, hMax, g }
+      // 정밀도로지도 위 층 노면 높이가 상판 안에 3점 넘게 있으면 실측 높이 + 가지 끝(땅 또는 붙은 다리 높이)을 거리로 섞음
+      const upper = (opts.hdDeck ?? []).filter((p) => inside(p.x, p.y))
+      if (upper.length > 3) {
+        const conn = [...upper]
+        if (ramp)
+          ramp.tips.forEach(([tx, ty], k) => {
+            if (opts.half && (Math.abs(tx) > opts.half - 4 || Math.abs(ty) > opts.half - 4)) return
+            conn.push({ x: tx, y: ty, z: zAt(tx, ty) + (ends.find((e) => e.k === k)?.z ?? 0) })
+          })
+        zSpec = { t: 'idw', conn, wet: [] }
+      }
     }
     const zTop = deckZFn(zSpec, zAt)
     // 교각: 조각마다 긴 축을 따라 (상판 밑이 땅에서 1.5m 넘게 뜬 곳만)

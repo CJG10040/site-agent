@@ -13,7 +13,7 @@ import type { SpeedSnapshot } from '../sources/its'
 import type { NetworkResult } from '../sources/network'
 import { laneStyle } from '../sources/hdMap'
 import type { NgiiKey } from '../sources/ngiiMap'
-import { pickSig, pickState, pickText, selectNgii, supplementSpots, type Picks } from '../model/sourcePick'
+import { pickSig, pickState, pickText, selectNgii, supplementBridges, supplementSpots, type Picks } from '../model/sourcePick'
 import { isPlaceholderStop } from '../sources/transit'
 import type { WindResult } from '../sources/wind'
 import { centroidOf } from './frame'
@@ -191,6 +191,8 @@ export interface HdData {
   bumps: Areal[]
   /** 노면 실측 높이 (2026-11-16, 5m 칸 중앙값, 해발이 아닐 수 있어 지형과 견줘 맞춤) — 3D 도로 면 기준점 */
   ground: { lon: number; lat: number; z: number }[]
+  /** 고가·다리 위 노면 실측 높이 (2026-12-03, 한 칸에 위·아래 차선이 겹칠 때 위 층) — 상판 높이 */
+  deck: { lon: number; lat: number; z: number }[]
 }
 
 /** 정밀도로지도 노면표시가 횡단보도인지: C-ITS 형식 종류 532x(5321 등), 2026 형식 유형 200 (2026-11-13, 도형 크기 약 9×4m로 확인) */
@@ -677,7 +679,8 @@ export function buildDiagramData(project: Project): DiagramData | null {
           const k = str(f.properties.wkind)
           return { geom: f.geometry as Areal, kind: (k === 'water' || k === 'bank' || k === 'lake' ? k : '') as 'water' | 'bank' | 'lake' | '' }
         }),
-      bridges: nfeats('ngii:bridge')
+      // 1:1,000을 골라도 겹치지 않는 1:5,000 교량·고가차도는 보탬 (2026-12-03)
+      bridges: [...nfeats('ngii:bridge'), ...supplementBridges(project, st, nfeats('ngii:bridge'))]
         .filter((f) => isAreal(f.geometry))
         .map((f) => {
           const deck = str(f.properties.deck)
@@ -798,6 +801,9 @@ export function buildDiagramData(project: Project): DiagramData | null {
         .map((f) => ({ geom: f.geometry as Lines, central: !!f.properties.central })),
       bumps: feats('hd:bump').filter((f) => isAreal(f.geometry)).map((f) => f.geometry as Areal),
       ground: feats('hd:ground').flatMap((f) =>
+        f.geometry?.type === 'MultiPoint' ? f.geometry.coordinates.filter((c) => c.length > 2 && Number.isFinite(c[2])).map((c) => ({ lon: c[0], lat: c[1], z: c[2] })) : [],
+      ),
+      deck: feats('hd:deck').flatMap((f) =>
         f.geometry?.type === 'MultiPoint' ? f.geometry.coordinates.filter((c) => c.length > 2 && Number.isFinite(c[2])).map((c) => ({ lon: c[0], lat: c[1], z: c[2] })) : [],
       ),
     }

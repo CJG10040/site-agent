@@ -1027,6 +1027,13 @@ export async function buildSiteModel(
   const decks = buildDecks(deckSrc, zAt, {
     onRoad,
     hd: hdOff === null || hdOff === undefined ? [] : hdPts.map((q) => ({ x: q.x, y: q.y, z: q.z - hdOff - z0 })),
+    hdDeck:
+      hdOff === null || hdOff === undefined
+        ? []
+        : (d.hd?.deck ?? []).map((g) => {
+            const [x, y] = f([g.lon, g.lat])
+            return { x, y, z: g.z - hdOff - z0 }
+          }),
     waterAt,
     half,
     dims: dm,

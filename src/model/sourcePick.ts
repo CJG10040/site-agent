@@ -317,6 +317,38 @@ export function supplementSpots(project: Project, st: PickState, chosen: { conto
   })
 }
 
+/** 고리 안 점 (경위도 그대로 — 작은 범위라 충분) */
+function inOuter(p: Position, g: Geometry): boolean {
+  const rings = g.type === 'Polygon' ? [g.coordinates[0]] : g.type === 'MultiPolygon' ? g.coordinates.map((q) => q[0]) : []
+  return rings.some((r) => {
+    let ins = false
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const [xi, yi] = r[i]
+      const [xj, yj] = r[j]
+      if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) ins = !ins
+    }
+    return ins
+  })
+}
+
+/**
+ * 다리·고가를 1:1,000으로 골라도, 고른 것과 겹치지 않는 1:5,000 교량·고가차도는 보탬 (2026-12-03 동운고가 —
+ * 1:1,000 도엽은 고가차도 조각이 빠지거나 아예 없는 곳이 있어, 연도를 모르는 묶음에서 기본이 1:1,000이 되면 고가가 통째로 빠졌음).
+ */
+export function supplementBridges(project: Project, st: PickState, chosen: Feat[]): Feat[] {
+  const { ctx, picks } = st
+  if (picks.bridge !== '1000' || !ctx.cover5000.length) return []
+  const have = new Set(chosen)
+  const reps = chosen.map((f) => ({ g: f.geometry as Geometry, p: f.geometry ? repPoint(f.geometry as Geometry) : null }))
+  return ((project.collected[ngiiLayer('bridge')]?.features ?? []) as Feat[]).filter((f) => {
+    if (!f.geometry || have.has(f) || (ctx.scaleOf.get(String(f.properties.sheet)) ?? 5000) === 1000) return false
+    const g = f.geometry as Geometry
+    const p = repPoint(g)
+    if (!p) return false
+    return !reps.some((r) => (r.g && inOuter(p, r.g)) || (r.p && inOuter(r.p, g)))
+  })
+}
+
 // ───────────────────────── 글 ─────────────────────────
 
 export const SOURCE_SHORT: Record<SourceId, string> = { '1000': '1:1,000', '5000': '1:5,000', hd: '정밀도로지도', vworld: '브이월드', off: '안 씀' }
