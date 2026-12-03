@@ -13,7 +13,7 @@ import type { SpeedSnapshot } from '../sources/its'
 import type { NetworkResult } from '../sources/network'
 import { laneStyle } from '../sources/hdMap'
 import type { NgiiKey } from '../sources/ngiiMap'
-import { pickSig, pickState, pickText, selectNgii, type Picks } from '../model/sourcePick'
+import { pickSig, pickState, pickText, selectNgii, supplementSpots, type Picks } from '../model/sourcePick'
 import { isPlaceholderStop } from '../sources/transit'
 import type { WindResult } from '../sources/wind'
 import { centroidOf } from './frame'
@@ -632,6 +632,9 @@ export function buildDiagramData(project: Project): DiagramData | null {
       nfeats(id)
         .filter((f) => f.geometry?.type === 'Point')
         .map((f) => ({ c: (f.geometry as { coordinates: number[] }).coordinates, p: f.properties }))
+    // 표고점: 1:1,000을 골라도 1:1,000 자료가 성긴 곳은 1:5,000 표고점을 보탬 (2026-12-03)
+    const spotFeats = nfeats('ngii:spot')
+    const spotAll = [...spotFeats, ...supplementSpots(project, st, { contour: nfeats('ngii:contour'), spot: spotFeats })]
     ngii = {
       sheets: sheetFeats.map((f) => ({
         code: str(f.properties.code),
@@ -646,7 +649,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
       walks: nfeats('ngii:walk').filter((f) => isAreal(f.geometry)).map((f) => f.geometry as Areal),
       walkLines: lines('ngii:walkline').map((f) => ({ geom: f.geometry as Lines, width: num(f.properties.width) })),
       contours: lines('ngii:contour').map((f) => ({ geom: f.geometry as Lines, z: Number(f.properties.z), major: !!f.properties.major })),
-      spots: nfeats('ngii:spot')
+      spots: spotAll
         .filter((f) => f.geometry?.type === 'Point')
         .map((f) => {
           const c = (f.geometry as { coordinates: number[] }).coordinates

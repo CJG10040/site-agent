@@ -6,6 +6,8 @@
 //  - 바뀐 곳 자동(기본 켬): 1:1,000을 고른 항목도 '바뀐 곳'(lib/sourceChange) 안은 1:1,000을 빼고 1:5,000으로 바꿔 넣는다(1:5,000에 없는 항목은 빼기만).
 //    선(등고선·옹벽·담장·도로중심선 등)은 바뀐 곳 경계에서 잘라 나눈다. 5,000m²가 넘는 면(도로경계처럼 큰 면)은 바꾸지 않는다.
 //  - 1:1,000 도엽 밖은 지금처럼 1:5,000 (안 씀을 고르면 빼기). 1:5,000 도엽이 없는 1:1,000 범위는 1:5,000을 골라도 1:1,000.
+//  - 표고점 보태기(2026-12-03 사용자 결정): 표고점을 1:1,000으로 골라도, 1:1,000 등고선·표고점이 40m 안에 없는 곳은 1:5,000 표고점을 더한다
+//    (평지 도엽은 1:1,000 등고선이 몇 개뿐이라 지형이 비었음 — 유스퀘어 동쪽 도엽 등고선 5개·표고점 3개, 같은 곳 1:5,000 표고점은 수십 개).
 
 import type { Geometry, Position } from 'geojson'
 import { findChanges, inChange, interiorPoint, splitByChange, type Bounds, type ChangeAreas } from '../lib/sourceChange'
@@ -257,6 +259,64 @@ export function selectNgii(project: Project, st: PickState, key: NgiiKey): Feat[
   return out
 }
 
+/** 1:1,000 등고선·표고점에서 이만큼 떨어진 1:5,000 표고점만 보탬(m) */
+export const SPOT_FILL_M = 40
+
+/**
+ * 표고점을 1:1,000으로 고른 경우 1:1,000 자료가 성긴 곳에 보탤 1:5,000 표고점 (고른 등고선·표고점에서 40m 넘게 떨어진 것만).
+ * @param chosen 이미 고른 등고선·표고점 (selectNgii 결과)
+ */
+export function supplementSpots(project: Project, st: PickState, chosen: { contour: Feat[]; spot: Feat[] }): Feat[] {
+  const { ctx, picks } = st
+  if (picks.spot !== '1000' || !ctx.cover5000.length || !ctx.cover1000.length) return []
+  const have = new Set(chosen.spot)
+  const cand = ((project.collected[ngiiLayer('spot')]?.features ?? []) as Feat[]).filter(
+    (f) => f.geometry?.type === 'Point' && (ctx.scaleOf.get(String(f.properties.sheet)) ?? 5000) !== 1000 && !have.has(f),
+  )
+  if (!cand.length) return []
+  const c0 = (cand[0].geometry as { coordinates: number[] }).coordinates
+  const kx = 111320 * Math.cos((c0[1] * Math.PI) / 180)
+  const ky = 110574
+  const D = SPOT_FILL_M
+  const grid = new Map<string, number[]>()
+  const key = (x: number, y: number) => `${Math.floor(x / D)},${Math.floor(y / D)}`
+  const put = (lon: number, lat: number) => {
+    const x = lon * kx
+    const y = lat * ky
+    const k = key(x, y)
+    const a = grid.get(k)
+    if (a) a.push(x, y)
+    else grid.set(k, [x, y])
+  }
+  for (const f of chosen.spot) if (f.geometry?.type === 'Point') put(f.geometry.coordinates[0], f.geometry.coordinates[1])
+  for (const f of chosen.contour) {
+    const ls = f.geometry ? linesOf(f.geometry as Geometry) : null
+    for (const l of ls ?? [])
+      for (let i = 0; i < l.length; i++) {
+        put(l[i][0], l[i][1])
+        if (i + 1 < l.length) {
+          // 긴 변은 10m마다
+          const n = Math.floor(Math.hypot((l[i + 1][0] - l[i][0]) * kx, (l[i + 1][1] - l[i][1]) * ky) / 10)
+          for (let j = 1; j <= n; j++) put(l[i][0] + ((l[i + 1][0] - l[i][0]) * j) / (n + 1), l[i][1] + ((l[i + 1][1] - l[i][1]) * j) / (n + 1))
+        }
+      }
+  }
+  return cand.filter((f) => {
+    const [lon, lat] = (f.geometry as { coordinates: number[] }).coordinates
+    const x = lon * kx
+    const y = lat * ky
+    const gx = Math.floor(x / D)
+    const gy = Math.floor(y / D)
+    for (let i = gx - 1; i <= gx + 1; i++)
+      for (let j = gy - 1; j <= gy + 1; j++) {
+        const a = grid.get(`${i},${j}`)
+        if (!a) continue
+        for (let k = 0; k < a.length; k += 2) if (Math.hypot(a[k] - x, a[k + 1] - y) < D) return false
+      }
+    return true
+  })
+}
+
 // ───────────────────────── 글 ─────────────────────────
 
 export const SOURCE_SHORT: Record<SourceId, string> = { '1000': '1:1,000', '5000': '1:5,000', hd: '정밀도로지도', vworld: '브이월드', off: '안 씀' }
@@ -271,7 +331,9 @@ export function pickText(st: PickState, key: PickKey): string {
   }
   if (p === '1000') {
     const swap = change && sourcesFor(key, ctx).includes('5000') ? `, 바뀐 곳은 1:5,000 ${y('5000')}` : change ? ', 바뀐 곳은 뺌' : ''
-    return `1:1,000(${y('1000')}${swap})`
+    const fill = key === 'spot' && ctx.cover5000.length ? `1:1,000 자료가 성긴 곳은 1:5,000 표고점을 보탬` : ''
+    const inner = [y('1000') + swap, fill].filter(Boolean).join(', ').replace(/^, /, '')
+    return inner ? `1:1,000(${inner})` : '1:1,000'
   }
   if (p === '5000') return `1:5,000(${y('5000')})`
   if (p === 'hd') return `정밀도로지도${ctx.cover1000.length ? ` + 정밀도로지도가 없는 곳은 1:1,000(${y('1000')})` : ''}`

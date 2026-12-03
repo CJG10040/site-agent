@@ -11,6 +11,9 @@
 //    (라플라스 방정식으로 메우는 방법을 먼저 써 봤으나 한 높이 등고선에 둘러싸이고 좁은 틈으로만 이어진 곳이 그대로 평평해 바꿈)
 //  - 한 높이 등고선에만 둘러싸인 곳(산꼭대기·움푹한 곳)은 바깥이 낮으면 올리고 높으면 내린다(가운데서 등고선 간격의 45%까지).
 //  - 더한 점은 원래 등고선 높이 ± 간격의 90% 안에서만 — 이웃 등고선을 넘지 않는다.
+// 빈 구멍·성긴 곳 메우기(2026-12-03 유스퀘어 확인): 평지 도엽은 등고선이 몇 개뿐이라 변이 300m 넘는 삼각형이 빠져 구멍이 나고,
+//  그 구멍을 바탕 공개 지형(건물·나무 높이가 섞임)이 메워 건물이 언덕처럼 보였다(터미널 동쪽, 실제 24~26m인데 32~38m).
+//  → 변이 100m 넘는 삼각형(빠진 것 포함) 안에도 같은 높이 면의 점을 더한다 — 올린 도엽 안만, 꼭짓점 높이 범위 ± 간격의 90% 안.
 
 import Delaunator from 'delaunator'
 import type { NgiiData } from '../diagrams/data'
@@ -25,6 +28,8 @@ const BREAK_OFFSET = 0.3
 const BREAK_STEP = 3
 /** 평평한 삼각형에 더하는 점 간격(m)과 높이 면 칸(m) */
 const FLAT_STEP = 6
+/** 변이 이보다 긴 삼각형은 성긴 곳으로 보고 점을 더함(m) */
+const SPARSE_EDGE = 100
 const LAP_CELL = 4
 
 type P = [number, number]
@@ -264,30 +269,45 @@ export function contourFill(nx: number, ny: number, fixed: Float32Array, spot: F
 }
 
 /**
- * 평평한 삼각형(세 꼭짓점이 모두 같은 높이의 등고선 점)에 더할 점: 거리 비율 높이 면으로 6m 간격.
+ * 평평한 삼각형(세 꼭짓점이 모두 같은 높이의 등고선 점)과 성긴 삼각형(변 100m 넘음 — 300m 넘어 빠지던 구멍 포함)에 더할 점:
+ * 거리 비율 높이 면으로 6m 간격 (세밀 격자 범위 + 60m 안, 올린 도엽 안만).
  * @param nContour xs·zs 앞쪽 몇 개가 등고선 점인지 (뒤는 표고점)
  */
-function flatFixPoints(xs: number[], zs: number[], nContour: number, del: Delaunator<ArrayLike<number>>, lines: { pts: P[]; z: number }[], spots: { x: number; y: number; z: number }[], g: Spec, inSheets: (x: number, y: number) => boolean): { xs: number[]; zs: number[]; flat: number; domes: number; same: number } {
+function flatFixPoints(xs: number[], zs: number[], nContour: number, del: Delaunator<ArrayLike<number>>, lines: { pts: P[]; z: number }[], spots: { x: number; y: number; z: number }[], g: Spec, inSheets: (x: number, y: number) => boolean): { xs: number[]; zs: number[]; flat: number; sparse: number; domes: number; same: number } {
   const tri = del.triangles
   const flatTris: number[] = []
+  let nFlat = 0
+  let nSparse = 0
+  // 격자점을 둘 범위: 세밀 격자 + 60m
+  const bx0 = g.x0 - 60
+  const bx1 = g.x0 + g.nx * g.cell + 60
+  const by1 = g.y0 + 60
+  const by0 = g.y0 - g.ny * g.cell - 60
   for (let t = 0; t < tri.length; t += 3) {
     const a = tri[t]
     const b = tri[t + 1]
     const c = tri[t + 2]
-    if (a >= nContour || b >= nContour || c >= nContour) continue
-    if (zs[a] !== zs[b] || zs[a] !== zs[c]) continue
     const ax = xs[2 * a]
     const ay = xs[2 * a + 1]
     const bx = xs[2 * b]
     const by = xs[2 * b + 1]
     const qx = xs[2 * c]
     const qy = xs[2 * c + 1]
-    if (Math.max(Math.hypot(bx - ax, by - ay), Math.hypot(qx - bx, qy - by), Math.hypot(ax - qx, ay - qy)) > MAX_EDGE) continue
+    if (Math.max(ax, bx, qx) < bx0 || Math.min(ax, bx, qx) > bx1 || Math.max(ay, by, qy) < by0 || Math.min(ay, by, qy) > by1) continue
+    const edge = Math.max(Math.hypot(bx - ax, by - ay), Math.hypot(qx - bx, qy - by), Math.hypot(ax - qx, ay - qy))
+    if (edge > SPARSE_EDGE) {
+      flatTris.push(t)
+      nSparse++
+      continue
+    }
+    if (a >= nContour || b >= nContour || c >= nContour) continue
+    if (zs[a] !== zs[b] || zs[a] !== zs[c]) continue
     // 아주 작은 삼각형(넓이 18㎡ 미만)은 둠
     if (Math.abs((bx - ax) * (qy - ay) - (qx - ax) * (by - ay)) / 2 < FLAT_STEP * FLAT_STEP / 2) continue
     flatTris.push(t)
+    nFlat++
   }
-  if (!flatTris.length) return { xs: [], zs: [], flat: 0, domes: 0, same: 0 }
+  if (!flatTris.length) return { xs: [], zs: [], flat: 0, sparse: 0, domes: 0, same: 0 }
   const step = contourStep(lines.map((l) => l.z))
   // ── 높이 면 (4m 칸, 등고선을 읽는 범위만큼 넓게 — 가장자리에서 끊긴 곳도 이웃 높이의 등고선과 이어지게)
   const M = PAD
@@ -340,7 +360,7 @@ function flatFixPoints(xs: number[], zs: number[], nContour: number, del: Delaun
     const k = j * lnx + i
     return (S[k] * (1 - u) + S[k + 1] * u) * (1 - v) + (S[k + lnx] * (1 - u) + S[k + lnx + 1] * u) * v
   }
-  // ── 평평한 삼각형 안 6m 격자점
+  // ── 평평한·성긴 삼각형 안 6m 격자점
   const ox: number[] = []
   const oz: number[] = []
   let same = 0
@@ -354,17 +374,19 @@ function flatFixPoints(xs: number[], zs: number[], nContour: number, del: Delaun
     const by = xs[2 * b + 1]
     const qx = xs[2 * c]
     const qy = xs[2 * c + 1]
-    const L = zs[a]
+    const zlo = Math.min(zs[a], zs[b], zs[c])
+    const zhi = Math.max(zs[a], zs[b], zs[c])
+    const flat = zlo === zhi
     const det = (by - qy) * (ax - qx) + (qx - bx) * (ay - qy)
     if (Math.abs(det) < 1e-9) continue
-    for (let x = Math.ceil(Math.min(ax, bx, qx) / FLAT_STEP) * FLAT_STEP; x <= Math.max(ax, bx, qx); x += FLAT_STEP)
-      for (let y = Math.ceil(Math.min(ay, by, qy) / FLAT_STEP) * FLAT_STEP; y <= Math.max(ay, by, qy); y += FLAT_STEP) {
+    for (let x = Math.ceil(Math.max(bx0, Math.min(ax, bx, qx)) / FLAT_STEP) * FLAT_STEP; x <= Math.min(bx1, Math.max(ax, bx, qx)); x += FLAT_STEP)
+      for (let y = Math.ceil(Math.max(by0, Math.min(ay, by, qy)) / FLAT_STEP) * FLAT_STEP; y <= Math.min(by1, Math.max(ay, by, qy)); y += FLAT_STEP) {
         const l1 = ((by - qy) * (x - qx) + (qx - bx) * (y - qy)) / det
         const l2 = ((qy - ay) * (x - qx) + (ax - qx) * (y - qy)) / det
         const l3 = 1 - l1 - l2
         if (l1 < 0.02 || l2 < 0.02 || l3 < 0.02) continue
-        const h = Math.max(L - 0.9 * step, Math.min(L + 0.9 * step, sampleS(x, y)))
-        if (!Number.isFinite(h) || Math.abs(h - L) < 0.02) {
+        const h = Math.max(zlo - 0.9 * step, Math.min(zhi + 0.9 * step, sampleS(x, y)))
+        if (!Number.isFinite(h) || (flat && Math.abs(h - zlo) < 0.02)) {
           same++
           continue
         }
@@ -372,7 +394,7 @@ function flatFixPoints(xs: number[], zs: number[], nContour: number, del: Delaun
         oz.push(h)
       }
   }
-  return { xs: ox, zs: oz, flat: flatTris.length, domes, same }
+  return { xs: ox, zs: oz, flat: nFlat, sparse: nSparse, domes, same }
 }
 
 /** 점에서 꺾은선까지 가장 가까운 거리와 어느 쪽인지 (+ = 왼쪽) */
@@ -400,7 +422,7 @@ function nearestOnLine(pts: P[], px: number, py: number): { d: number; side: num
 }
 
 /** 마지막 평평한 삼각형 보정 결과 (시험·확인용) */
-export let lastFlatFix: { flat: number; added: number; domes: number; same: number } | null = null
+export let lastFlatFix: { flat: number; sparse: number; added: number; domes: number; same: number } | null = null
 
 /** 대지 중심 ±half 범위의 2m 격자. 수치지도가 없거나 점이 모자라면 null */
 export function fineTerrain(n: NgiiData, center: [number, number], half: number): TerrainGrid | null {
@@ -475,7 +497,7 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
   {
     const del0 = new Delaunator(Float64Array.from(xs))
     const add2 = flatFixPoints(xs, zs, nContour, del0, lines5179, spots, spec, inSheets)
-    lastFlatFix = { flat: add2.flat, added: add2.zs.length, domes: add2.domes, same: add2.same }
+    lastFlatFix = { flat: add2.flat, sparse: add2.sparse, added: add2.zs.length, domes: add2.domes, same: add2.same }
     for (let i = 0; i < add2.zs.length; i++) {
       xs.push(add2.xs[2 * i], add2.xs[2 * i + 1])
       zs.push(add2.zs[i])

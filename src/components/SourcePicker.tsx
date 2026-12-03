@@ -8,7 +8,7 @@ import { siteBoundary } from '../lib/geo'
 import { CHANGE_DZ, type ChangeAreas } from '../lib/sourceChange'
 import { applyEnv } from '../model/applyEnv'
 import { refreshNgiiFacts } from '../model/applyNgii'
-import { autoAvailable, defaultPick, NEW5000, PICK_GROUPS, PICK_KEYS, PICK_LABEL, pickState, repPoint, selectNgii, sourcesFor, type PickKey } from '../model/sourcePick'
+import { autoAvailable, defaultPick, NEW5000, PICK_GROUPS, PICK_KEYS, PICK_LABEL, pickState, repPoint, selectNgii, sourcesFor, supplementSpots, type PickKey } from '../model/sourcePick'
 import type { Project, SourceId } from '../model/types'
 import { computeEnv } from '../sources/env'
 import { ngiiLayer, type NgiiKey } from '../sources/ngiiMap'
@@ -82,6 +82,8 @@ export default function SourcePicker({ project, update, config }: Props) {
         }
       out[k] = { n1, n5 }
     }
+    // 1:1,000 자료가 성긴 곳에 보태는 1:5,000 표고점 (2026-12-03)
+    out.spot.n5 += supplementSpots(draftProject, st, { contour: selectNgii(draftProject, st, 'contour'), spot: selectNgii(draftProject, st, 'spot') }).length
     return out
   }, [draftProject, st, ctx])
 
