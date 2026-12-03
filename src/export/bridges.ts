@@ -345,15 +345,33 @@ export function deckZFn(s: DeckZSpec, zAt: (x: number, y: number) => number): (x
 export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number, opts: DeckOpts = {}): Deck[] {
   const dm: DeckDims = opts.dims ?? DEFAULT_DIMS
   const out: Deck[] = []
-  // 고가차도는 같은 이름끼리 한 줄로
-  const groups = new Map<string, DeckSrc[]>()
+  // 고가차도는 한 줄로 묶음: 이름이 같거나(끝의 '도로'·'차도'와 띄어쓰기는 무시 — 2026-12-03 동운고가: 1:1,000 '동운고가도로'와
+  // 1:5,000 '동운고가'가 따로 묶여 만나는 곳을 각자 '땅에 닿는 가지 끝'으로 보고 꺼졌음) 조각끼리 2m 안으로 닿으면 한 묶음
   const singles: DeckSrc[] = []
+  const ovs: DeckSrc[] = []
   for (const s of src) {
     if (s.deck === 'underpass' || !s.polys.length) continue
-    if (s.deck === 'overpass' && s.name) groups.set(s.name, [...(groups.get(s.name) ?? []), s])
+    if (s.deck === 'overpass') ovs.push(s)
     else singles.push(s)
   }
-  const items: DeckSrc[] = [...singles, ...[...groups.values()].map((g) => ({ ...g[0], polys: g.flatMap((s) => s.polys), length: Math.max(...g.map((s) => s.length ?? 0)) || null }))].sort(
+  const nameKey = (n: string) => n.replace(/\s/g, '').replace(/(도로|차도)$/, '')
+  const parent = ovs.map((_, i) => i)
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])))
+  const touch = (a: DeckSrc, b: DeckSrc) =>
+    a.polys.some((p) => b.polys.some((q) => p.outer.some((v) => inPoly(v, q) || nearRing(v, q.outer, 2)) || q.outer.some((v) => inPoly(v, p) || nearRing(v, p.outer, 2))))
+  for (let i = 0; i < ovs.length; i++)
+    for (let j = i + 1; j < ovs.length; j++) {
+      const same = !!ovs[i].name && nameKey(ovs[i].name) === nameKey(ovs[j].name)
+      if (find(i) !== find(j) && (same || touch(ovs[i], ovs[j]))) parent[find(i)] = find(j)
+    }
+  const groups = new Map<number, DeckSrc[]>()
+  ovs.forEach((s, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), s]))
+  const merged = [...groups.values()].map((g) => {
+    // 이름은 가장 짧은 것(공통 이름), 없으면 빈 이름
+    const name = g.map((s) => s.name).filter(Boolean).sort((a, b) => a.length - b.length)[0] ?? ''
+    return { ...g[0], name, polys: g.flatMap((s) => s.polys), length: Math.max(...g.map((s) => s.length ?? 0)) || null }
+  })
+  const items: DeckSrc[] = [...singles, ...merged].sort(
     (a, b) => (a.deck === 'bridge' ? 0 : 1) - (b.deck === 'bridge' ? 0 : 1),
   )
   for (const s of items) {
