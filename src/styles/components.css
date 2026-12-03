@@ -627,6 +627,20 @@ details > summary {
   padding: 0 4px;
 }
 
+/* 암호로 키 한꺼번에 넣기 (깃허브 비밀 값에서 잠가 실은 키) */
+.sealed-unlock {
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.sealed-unlock .help {
+  margin: 0;
+}
+
+.help.error-text {
+  color: var(--err);
+}
+
 .url-box {
   flex: 1;
   min-width: 0;

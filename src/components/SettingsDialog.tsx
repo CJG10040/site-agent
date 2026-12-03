@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ApiKeys } from '../sources/keys'
+import { fetchSealed, unseal } from '../sources/sealedKeys'
 import type { VWorldConfig } from '../sources/vworld'
 
 interface Props {
@@ -48,8 +49,47 @@ export default function SettingsDialog({ initial, initialKeys, onSave, onClose }
   const [keys, setKeys] = useState<ApiKeys>(initialKeys)
   const [copied, setCopied] = useState(false)
   const firstFieldRef = useRef<HTMLInputElement>(null)
+  const pwRef = useRef<HTMLInputElement>(null)
+  // 깃허브 비밀 값에서 암호로 잠가 실은 키 (있을 때만 맨 위에 암호 칸)
+  const [sealed, setSealed] = useState<Awaited<ReturnType<typeof fetchSealed>>>(null)
+  const [pw, setPw] = useState('')
+  const [unlock, setUnlock] = useState<'idle' | 'busy' | 'wrong'>('idle')
   const pageUrl = `${window.location.origin}${window.location.pathname}`
   const setK = (k: keyof ApiKeys, v: string) => setKeys((x) => ({ ...x, [k]: v }))
+
+  useEffect(() => {
+    let alive = true
+    void fetchSealed().then((f) => {
+      if (!alive) return
+      setSealed(f)
+      // 키가 비어 있으면 암호 칸부터
+      if (f && !initial.key) window.setTimeout(() => pwRef.current?.focus(), 0)
+    })
+    return () => {
+      alive = false
+    }
+  }, [initial.key])
+
+  const doUnlock = async () => {
+    if (!sealed || !pw || unlock === 'busy') return
+    setUnlock('busy')
+    const k = await unseal(sealed, pw)
+    if (!k) {
+      setUnlock('wrong')
+      return
+    }
+    setUnlock('idle')
+    // 잠긴 파일에 있는 키만 바꾸고 나머지는 지금 칸 그대로, 곧바로 저장
+    const nextConfig = { key: k.vworldKey ?? key, domain: k.vworldDomain ?? domain }
+    const nextKeys: ApiKeys = {
+      sgisKey: k.sgisKey ?? keys.sgisKey,
+      sgisSecret: k.sgisSecret ?? keys.sgisSecret,
+      dataGoKr: k.dataGoKr ?? keys.dataGoKr,
+      kakaoRest: k.kakaoRest ?? keys.kakaoRest,
+      itsKey: k.itsKey ?? keys.itsKey,
+    }
+    onSave(nextConfig, nextKeys)
+  }
 
   useEffect(() => {
     firstFieldRef.current?.focus()
@@ -75,9 +115,43 @@ export default function SettingsDialog({ initial, initialKeys, onSave, onClose }
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={(e) => e.stopPropagation()}>
         <h2 id="settings-title">설정</h2>
         <p className="help">
-          모든 키는 <strong>이 브라우저에만</strong> 저장되고 GitHub 저장소에는 올라가지 않습니다. 칸을 비우고 저장하면 그 키가
+          모든 키는 <strong>이 브라우저에만</strong> 저장되고 GitHub 저장소에는 그대로 올라가지 않습니다. 칸을 비우고 저장하면 그 키가
           지워집니다.
         </p>
+
+        {sealed && (
+          <form
+            className="settings-group sealed-unlock"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void doUnlock()
+            }}
+          >
+            <label htmlFor="sealed-pw" className="label">
+              암호로 키 한꺼번에 넣기
+            </label>
+            <p className="help">깃허브 저장소 비밀 값에 넣어 둔 키를 암호로 잠가 실어 두었습니다. 암호를 넣으면 아래 칸이 모두 채워지고 저장됩니다.</p>
+            <div className="input-row">
+              <input
+                id="sealed-pw"
+                ref={pwRef}
+                type="password"
+                value={pw}
+                onChange={(e) => {
+                  setPw(e.target.value)
+                  if (unlock === 'wrong') setUnlock('idle')
+                }}
+                autoComplete="current-password"
+                spellCheck={false}
+                placeholder="SITE_KEYS_PASSWORD 에 넣은 암호"
+              />
+              <button type="submit" className="btn primary" disabled={!pw || unlock === 'busy'}>
+                {unlock === 'busy' ? '푸는 중…' : '키 넣기'}
+              </button>
+            </div>
+            {unlock === 'wrong' && <p className="help error-text">암호가 맞지 않습니다.</p>}
+          </form>
+        )}
 
         <form
           onSubmit={(e) => {

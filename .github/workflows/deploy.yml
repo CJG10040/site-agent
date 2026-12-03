@@ -54,6 +54,18 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # 인증키 (2026-12-03): 저장소 비밀 값의 키를 SITE_KEYS_PASSWORD 로 잠가 public/keys.sealed.json 으로 (없으면 건너뜀)
+      - name: 인증키를 암호로 잠가 싣기
+        env:
+          SITE_KEYS_PASSWORD: ${{ secrets.SITE_KEYS_PASSWORD }}
+          VWORLD_KEY: ${{ secrets.VWORLD_KEY }}
+          VWORLD_DOMAIN: ${{ secrets.VWORLD_DOMAIN }}
+          SGIS_KEY: ${{ secrets.SGIS_KEY }}
+          SGIS_SECRET: ${{ secrets.SGIS_SECRET }}
+          DATAGOKR_KEY: ${{ secrets.DATAGOKR_KEY }}
+          KAKAO_REST_KEY: ${{ secrets.KAKAO_REST_KEY }}
+          ITS_KEY: ${{ secrets.ITS_KEY }}
+        run: node tools/keys/seal_keys.mjs public/keys.sealed.json
       - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4

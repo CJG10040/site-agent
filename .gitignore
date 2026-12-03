@@ -25,3 +25,6 @@ tools/terrain/reports/*.png
 
 # 조례 표 — 배포할 때 만들어 넣음 (2026-11-21 묶음 E2), 저장소에 올리지 않음
 public/law/
+
+# 암호로 잠근 인증키 — 배포할 때 저장소 비밀 값으로 만들어 넣음, 저장소에 올리지 않음
+public/keys.sealed.json
