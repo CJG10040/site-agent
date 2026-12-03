@@ -3,11 +3,11 @@
 
 import { RotateCcw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { EDIT_FIELDS, EDIT_LISTS, PALETTE_GROUPS, PALETTES, boardBase, paletteFor, paletteOf, type Palette } from '../diagrams/palette'
+import { EDIT_FIELDS, EDIT_LISTS, LEGACY_GROUPS, PALETTE_GROUPS, PALETTES, RAMP_LABEL, boardBase, isLegacy, paletteFor, paletteOf, withRamp, type Palette } from '../diagrams/palette'
 import { ORDERED_PANELS } from '../diagrams/panels'
 import { panelLabel } from '../diagrams/render'
 import { THEME_PAIRS, TONE_LABEL, themePalette } from '../diagrams/themePalette'
-import type { DiagramSettings, PaletteEdit, PaletteId, PanelStyle, ThemeSpec } from '../model/types'
+import type { DiagramSettings, PaletteEdit, PaletteId, PanelStyle, RampId, ThemeSpec } from '../model/types'
 
 interface Props {
   settings: DiagramSettings
@@ -80,11 +80,18 @@ export default function StylePanel({ settings, setSettings }: Props) {
   const styles = settings.panelStyles ?? {}
   const ps: PanelStyle | undefined = target === 'all' ? undefined : styles[target]
   const ownPalette = target !== 'all' && !!(ps?.palette || ps?.theme)
-  const boardOnly = { palette: settings.palette, colors: settings.colors, theme: settings.theme }
+  const ramp = settings.ramp ?? 'auto'
+  const boardOnly = { palette: settings.palette, colors: settings.colors, theme: settings.theme, ramp }
 
-  // 지금 고치는 대상의 '고치기 전' 묶음과 고친 값
+  // 지금 고치는 대상의 '고치기 전' 묶음과 고친 값 (따로 고른 단계색은 고치기 전 묶음에 들어감)
   const basePal: Palette =
-    target === 'all' ? boardBase(settings) : ps?.theme ? themePalette(ps.theme) : ps?.palette ? paletteOf(ps.palette) : paletteFor(boardOnly)
+    target === 'all'
+      ? withRamp(boardBase(settings), ramp)
+      : ps?.theme
+        ? withRamp(themePalette(ps.theme), ramp)
+        : ps?.palette
+          ? withRamp(paletteOf(ps.palette), ramp)
+          : paletteFor(boardOnly)
   const edit: PaletteEdit = (target === 'all' ? settings.colors : ps?.colors) ?? {}
   const eff = target === 'all' ? paletteFor(boardOnly) : paletteFor(settings, target)
   const currentTheme = target === 'all' ? settings.theme : ps?.theme
@@ -129,6 +136,20 @@ export default function StylePanel({ settings, setSettings }: Props) {
   const overridden = Object.keys(styles).filter((id) => ORDERED_PANELS.some((p) => p.id === id))
   const editedCount = EDIT_FIELDS.filter((f) => !!edit[f.key]).length + EDIT_LISTS.reduce((n, l) => n + (edit[l.key]?.filter(Boolean).length ?? 0), 0)
   const activeId: PaletteId | null = target === 'all' ? (settings.theme ? 'theme' : settings.palette) : ps?.theme ? 'theme' : (ps?.palette ?? null)
+  const legacyOn = !!activeId && activeId !== 'theme' && isLegacy(activeId)
+  // 단계색 표본은 지금 보드 바탕(묶음·테마색)에 맞춰 보임
+  const rampBase = boardBase(settings)
+  const pickRamp = (r: RampId) => {
+    // 단계색을 바꾸면 전체에서 고친 단계색은 비움 (새 띠 위에 예전 칸이 섞이지 않게)
+    const c = settings.colors
+    setSettings({ ramp: r, colors: c?.seq ? (isEmptyEdit({ ...c, seq: undefined }) ? undefined : { ...c, seq: undefined }) : c })
+  }
+  const palButton = (p: Palette) => (
+    <button key={p.id} type="button" role="radio" aria-checked={activeId === p.id} className={`pal-btn${activeId === p.id ? ' on' : ''}`} onClick={() => pickPalette(p.id)}>
+      <Strip pal={withRamp(p, ramp)} />
+      <span>{p.label}</span>
+    </button>
+  )
 
   return (
     <section className="block style-panel" aria-label="도판 색">
@@ -170,15 +191,38 @@ export default function StylePanel({ settings, setSettings }: Props) {
         )}
         {PALETTE_GROUPS.map((g) => (
           <div key={g} className="pal-group" role="radiogroup" aria-label={`${g} 묶음`}>
-            <span className="pal-group-label">{g}</span>
-            {PALETTES.filter((p) => p.group === g).map((p) => (
-              <button key={p.id} type="button" role="radio" aria-checked={activeId === p.id} className={`pal-btn${activeId === p.id ? ' on' : ''}`} onClick={() => pickPalette(p.id)}>
-                <Strip pal={p} />
-                <span>{p.label}</span>
-              </button>
-            ))}
+            <span className="pal-group-label">묶음</span>
+            {PALETTES.filter((p) => p.group === g).map(palButton)}
           </div>
         ))}
+        {target === 'all' && (
+          <div className="pal-group" role="radiogroup" aria-label="단계색">
+            <span className="pal-group-label">단계색</span>
+            {(Object.keys(RAMP_LABEL) as RampId[]).map((r) => {
+              const seq = withRamp(rampBase, r).seq
+              return (
+                <button key={r} type="button" role="radio" aria-checked={ramp === r} className={`pal-btn${ramp === r ? ' on' : ''}`} onClick={() => pickRamp(r)} title={r === 'auto' ? '묶음에 딸린 단계색' : undefined}>
+                  <span className="pal-strip ramp" aria-hidden="true">
+                    {seq.map((c, i) => (
+                      <i key={i} style={{ background: c }} />
+                    ))}
+                  </span>
+                  <span>{RAMP_LABEL[r]}</span>
+                </button>
+              )
+            })}
+            <span className="muted small pal-note">층수·연대·밀도처럼 약함 → 강함을 칠하는 색. 묶음을 바꿔도 그대로입니다{rampBase.kind === 'mono' ? ' (흑백 묶음은 명도로만 구분해 단계색을 쓰지 않음)' : ''}.</span>
+          </div>
+        )}
+        <details className="pal-legacy" open={legacyOn || undefined}>
+          <summary className="small">예전 묶음 (2026-11 판 {PALETTES.filter((p) => LEGACY_GROUPS.includes(p.group)).length}개){legacyOn ? ' — 쓰는 중' : ''}</summary>
+          {LEGACY_GROUPS.map((g) => (
+            <div key={g} className="pal-group" role="radiogroup" aria-label={`${g} 묶음`}>
+              <span className="pal-group-label">{g}</span>
+              {PALETTES.filter((p) => p.group === g).map(palButton)}
+            </div>
+          ))}
+        </details>
         <div className={`theme-maker${activeId === 'theme' ? ' on' : ''}`} aria-label="테마색 + 포인트색으로 만들기">
           <span className="pal-group-label">테마색 + 포인트색</span>
           <div className="theme-pairs" role="group" aria-label="추천 짝">

@@ -25,7 +25,9 @@ export function can3d(id: string): boolean {
 
 export const DEFAULT_SETTINGS: DiagramSettings = {
   frame: 'fill',
-  palette: 'default',
+  // 처음 색 = 5판 '표준' (2026-12-03). 예전 'default'를 저장한 프로젝트는 그대로
+  palette: 'std',
+  ramp: 'auto',
   background: 'white',
   siteMark: 'outline',
   highFloors: 10,

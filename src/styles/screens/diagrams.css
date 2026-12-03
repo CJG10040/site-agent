@@ -1113,3 +1113,40 @@
   align-items: center;
   gap: 4px 8px;
 }
+
+/* 단계색 고르기 · 예전 묶음 접기 (2026-12-03 색 5판) */
+.pal-strip.ramp i {
+  width: 11px;
+}
+
+.pal-note {
+  flex: 1 1 100%;
+  padding-left: 92px;
+}
+
+.pal-legacy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 0 2px;
+  border-top: 1px dashed var(--line);
+}
+
+.pal-legacy > summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.pal-legacy[open] > summary {
+  margin-bottom: 8px;
+}
+
+.pal-legacy .pal-group + .pal-group {
+  margin-top: 8px;
+}
+
+@media (max-width: 720px) {
+  .pal-note {
+    padding-left: 0;
+  }
+}

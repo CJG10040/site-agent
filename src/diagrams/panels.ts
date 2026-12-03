@@ -222,9 +222,10 @@ function useClass(code: string): string {
 
 function useColor(pal: Palette, id: string): string {
   if (id === 'unknown') return pal.unknown
-  if (id === 'other') return isStock(pal, 'default') ? '#7a8b99' : catColor(pal, 6)
+  // 묶음에 용도 7색(관례색을 지킨 것)이 있으면 그것 (2026-12-03 새 묶음)
+  if (id === 'other') return pal.use?.[6] ?? (isStock(pal, 'default') ? '#7a8b99' : catColor(pal, 6))
   const i = USE_CLASSES.findIndex((u) => u.id === id)
-  return isStock(pal, 'default') ? USE_CLASSES[i].color : catColor(pal, i)
+  return pal.use?.[i] ?? (isStock(pal, 'default') ? USE_CLASSES[i].color : catColor(pal, i))
 }
 
 // ───────────────────────── 층수 ─────────────────────────

@@ -354,7 +354,9 @@ export interface AddEdit {
 
 /** circle 원형 / square 사각형 / fill 칸 채움 + 분석 범위 점선·바깥 흐림 (2026-12-03 사용자 결정 — 고라니 도판처럼) */
 export type FrameShape = 'circle' | 'square' | 'fill'
-export type PaletteId = 'default' | 'cvd' | 'mono' | 'paperSage' | 'paperNavy' | 'pastelBloom' | 'pastelSky' | 'pastelMint' | 'concrete' | 'brick' | 'wood' | 'metal' | 'night' | 'navy' | 'vividRed' | 'vividTeal' | 'theme'
+export type PaletteId = 'std' | 'vivid' | 'cream' | 'dark' | 'default' | 'cvd' | 'mono' | 'paperSage' | 'paperNavy' | 'pastelBloom' | 'pastelSky' | 'pastelMint' | 'concrete' | 'brick' | 'wood' | 'metal' | 'night' | 'navy' | 'vividRed' | 'vividTeal' | 'theme'
+/** 단계색 따로 고르기 (2026-12-03 사용자 결정 — 고라니처럼 묶음과 따로). auto = 묶음에 딸린 단계색 */
+export type RampId = 'auto' | 'warm' | 'cool' | 'green' | 'plum' | 'mono'
 export type SiteMark = 'outline' | 'fill' | 'dot'
 
 /** 학생이 고친 색 (빈 칸 = 묶음 색 그대로). 줄 색은 자리별, 빈 문자열 = 그대로 */
@@ -412,6 +414,8 @@ export interface DiagramSettings {
   palette: PaletteId
   /** 보드 전체를 테마색 조합으로 (있으면 palette 대신) */
   theme?: ThemeSpec
+  /** 단계색 (없거나 auto = 묶음에 딸린 것). 묶음·테마색 다음, 학생이 고친 색 전에 덮음 */
+  ramp?: RampId
   /** 보드 전체 묶음에서 학생이 고친 색 */
   colors?: PaletteEdit
   /** 도판별 덮어쓰기 (도판 id → 묶음·색) */
