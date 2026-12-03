@@ -87,6 +87,8 @@ export interface Parcel {
   onSite: boolean
   hg: string
   road: string
+  /** 토지이용상황 (토지특성 — 공시지가 조사 때 본 실제 이용, 예: 단독·아파트·상업용·전·임야·주거나지) */
+  use: string
 }
 
 export interface Road {
@@ -438,6 +440,8 @@ export interface DiagramData {
   /** 건물 자료에서 보강한 건물 수 */
   addedFromAddr: number
   parcels: Parcel[]
+  /** 토지이용상황 기준 연도 (가장 최근) */
+  landUseYear: string | null
   roads: Road[]
   zoning: Area[]
   districts: Area[]
@@ -916,6 +920,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
       onSite: sitePnus.has(pnu),
       hg: str(lc?.hg),
       road: str(lc?.road),
+      use: str(lc?.use),
     })
   }
 
@@ -1105,6 +1110,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
     buildings,
     addedFromAddr,
     parcels,
+    landUseYear: [...landChar.values()].map((r) => str(r.year)).filter(Boolean).sort().at(-1) ?? null,
     roads,
     zoning,
     districts,

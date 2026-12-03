@@ -10,6 +10,7 @@ import { geometryToAreaDistanceM, lineToAreaDistanceM, overlapsSite, pointToArea
 import { wgs84ToUtmk } from '../lib/proj'
 import { sunAt, sunAtDate, sunPathFeatures, SUN_DAYS } from '../lib/sun'
 import { contourInterval, contourLines, rangeText, SLOPE_BINS, type TerrainAnalysis } from '../lib/terrainSite'
+import { jimokName } from '../model/codes'
 import type { DiagramSettings } from '../model/types'
 import { ALL_LAYERS } from '../sources/vworldLayers'
 import { aerialImage } from './aerial'
@@ -366,6 +367,101 @@ function useColor(pal: Palette, id: string): string {
   return pal.use?.[i] ?? (isStock(pal, 'default') ? USE_CLASSES[i].color : catColor(pal, i))
 }
 
+// ───────────────────────── 토지이용·지목·향 (2026-12-03 고라니 #5) ─────────────────────────
+
+/** 토지이용상황(토지특성 ladUseSittnNm) 묶음 — 위에서부터 먼저 맞는 것 */
+const LANDUSE: { id: string; label: string; re: RegExp }[] = [
+  { id: 'vacant', label: '빈 땅 (나지)', re: /나지/ },
+  { id: 'mixed', label: '주상복합', re: /^주상/ },
+  { id: 'house', label: '단독주택', re: /^단독/ },
+  { id: 'apt', label: '공동주택', re: /아파트|연립|다세대/ },
+  { id: 'resEtc', label: '주거 기타', re: /^주거/ },
+  { id: 'com', label: '상업·업무', re: /^(상업|업무)/ },
+  { id: 'ind', label: '공업', re: /^공업/ },
+  { id: 'traffic', label: '도로·철도', re: /도로|철도|주차/ },
+  { id: 'water', label: '하천·구거', re: /하천|구거|유지|저수/ },
+  { id: 'park', label: '공원·체육', re: /공원(?!묘지)|운동장|체육|골프|스키|유원지|휴양|콘도/ },
+  { id: 'farm', label: '농지', re: /^(전|답|과수원|목장|농)/ },
+  { id: 'forest', label: '임야', re: /임야|자연림|조림/ },
+]
+
+function landuseOf(use: string): string {
+  if (!use.trim()) return 'unknown'
+  return LANDUSE.find((u) => u.re.test(use.trim()))?.id ?? 'other'
+}
+
+function landuseLabel(id: string): string {
+  if (id === 'other') return '그 밖'
+  if (id === 'unknown') return '미상'
+  return LANDUSE.find((u) => u.id === id)!.label
+}
+
+/** 건축물 용도 도판과 같은 집 색(단독·공동·근생·상업·공업) + 땅 색(녹지·물·회색) */
+function landuseColor(pal: Palette, id: string): string {
+  const infra = mix(pal.paper, pal.unknown, 0.6)
+  switch (id) {
+    case 'house': return useColor(pal, 'house')
+    case 'apt': return useColor(pal, 'apt')
+    case 'resEtc': return mix(useColor(pal, 'house'), pal.paper, 0.45)
+    case 'mixed': return useColor(pal, 'nbhd')
+    case 'com': return useColor(pal, 'biz')
+    case 'ind': return useColor(pal, 'industry')
+    case 'vacant': return mix(pal.paper, pal.ink, 0.1)
+    case 'traffic': return infra
+    case 'water': return pal.water
+    case 'park': return pal.green
+    case 'farm': return mix(pal.green, pal.paper, 0.55)
+    case 'forest': return mix(pal.green, pal.ink, 0.3)
+    case 'other': return useColor(pal, 'public')
+    default: return pal.unknown
+  }
+}
+
+/** 지목 28가지 → 10묶음 */
+const JIMOK_GROUPS: { id: string; label: string; codes: string[] }[] = [
+  { id: 'dae', label: '대 (집 지을 땅)', codes: ['대'] },
+  { id: 'factory', label: '공장·창고용지', codes: ['장', '창'] },
+  { id: 'civic', label: '학교·종교·사적지', codes: ['학', '종', '사'] },
+  { id: 'traffic', label: '도로·철도·주차장·주유소', codes: ['도', '철', '차', '주'] },
+  { id: 'water', label: '하천·구거·유지·제방·양어장', codes: ['천', '구', '유', '제', '양'] },
+  { id: 'park', label: '공원·체육·유원지', codes: ['공', '체', '원'] },
+  { id: 'farm', label: '전·답·과수원·목장', codes: ['전', '답', '과', '목'] },
+  { id: 'forest', label: '임야', codes: ['임'] },
+  { id: 'grave', label: '묘지', codes: ['묘'] },
+  { id: 'misc', label: '잡종지·그 밖 (수도·광천·염전)', codes: ['잡', '수', '광', '염'] },
+]
+
+function jimokGroupOf(j: string): string {
+  return JIMOK_GROUPS.find((g) => g.codes.includes(j))?.id ?? 'unknown'
+}
+
+function jimokColor(pal: Palette, id: string): string {
+  switch (id) {
+    case 'dae': return useColor(pal, 'house')
+    case 'factory': return useColor(pal, 'industry')
+    case 'civic': return useColor(pal, 'public')
+    case 'traffic': return mix(pal.paper, pal.unknown, 0.6)
+    case 'water': return pal.water
+    case 'park': return pal.green
+    case 'farm': return mix(pal.green, pal.paper, 0.55)
+    case 'forest': return mix(pal.green, pal.ink, 0.3)
+    case 'grave': return mix(pal.unknown, pal.ink, 0.25)
+    case 'misc': return mix(pal.paper, pal.ink, 0.12)
+    default: return pal.unknown
+  }
+}
+
+/** 향: 이보다 완만하면 평지 (°) */
+const ASPECT_FLAT = 3
+const ASPECT_LABELS = ['북', '북동', '동', '남동', '남', '남서', '서', '북서']
+
+/** 8방위 색 — 북(차가움) → 남(뜨거움), 볕과 맞춤. 동쪽 반은 옅게 해서 동·서를 가름 */
+function aspectColors(pal: Palette): string[] {
+  const div = pal.kind === 'mono' ? monoShades(pal, 5) : pal.div
+  const sun = [0, 1, 2, 3, 4, 3, 2, 1]
+  return sun.map((s, i) => (i > 0 && i < 4 ? mix(div[s], pal.paper, 0.4) : div[s]))
+}
+
 // ───────────────────────── 층수 ─────────────────────────
 
 const FLOOR_BINS = [
@@ -595,6 +691,91 @@ export const PANELS: PanelDef[] = [
           siteArea ? `대지 필지 합계 약 ${fmt(siteArea)}㎡ — 반경 안 필지 중 이보다 큰 것 ${pct(bigger, lots.length)}%` : '',
         ].filter(Boolean),
         caption: `연속지적도(브이월드) 도형으로 계산한 면적 · ${c.date} 수집 · 도로·하천·구거 등 지목은 회색`,
+      }
+    },
+  },
+  // 토지이용현황도 (2026-12-03 사용자 결정 — 고라니에서 배움 #5): 토지특성의 토지이용상황(공시지가 조사 때 본 실제 이용)
+  {
+    id: 'landuse',
+    title: '토지이용 현황',
+    group: '땅의 조건',
+    needs: "공간정보에서 '토지'를 수집하세요.",
+    render: (c) => {
+      const ps = c.d.parcels
+      if (!ps.length) return { layers: [], legend: [], summary: [], caption: '', empty: '반경 안 지적 자료가 없습니다' }
+      if (!ps.some((p) => p.use)) return { layers: [], legend: [], summary: [], caption: '', empty: "토지이용상황 자료가 없습니다 — ④에서 '토지'를 다시 수집하세요" }
+      const ids = [...LANDUSE.map((u) => u.id), 'other', 'unknown']
+      const styles: Record<string, { fill: string; stroke: string; width: number; label: string }> = {}
+      for (const id of ids) styles[id] = { fill: landuseColor(c.pal, id), stroke: c.pal.paper, width: 0.5, label: landuseLabel(id) }
+      const items = ps.map((p) => ({ d: c.f.path(p.geom, false), key: landuseOf(p.use) }))
+      const inside = ps.filter((p) => inFrame(c, p.geom))
+      const total = inside.reduce((a, p) => a + p.area, 0)
+      const byArea = new Map<string, number>()
+      const byCount = new Map<string, number>()
+      for (const p of inside) {
+        const k = landuseOf(p.use)
+        byArea.set(k, (byArea.get(k) ?? 0) + p.area)
+        byCount.set(k, (byCount.get(k) ?? 0) + 1)
+      }
+      const ranked = ids.filter((id) => id !== 'unknown' && byArea.get(id)).sort((a, b) => (byArea.get(b) ?? 0) - (byArea.get(a) ?? 0))
+      const site = ps.filter((p) => p.onSite)
+      const siteUses = [...new Set(site.map((p) => p.use || '미상'))]
+      const near = ps.filter((p) => !p.onSite && p.use && (geometryToAreaDistanceM(p.geom, c.d.boundary) ?? 99) <= 20)
+      const nearCount = new Map<string, number>()
+      for (const p of near) nearCount.set(p.use, (nearCount.get(p.use) ?? 0) + 1)
+      const nearRank = [...nearCount.entries()].sort((a, b) => b[1] - a[1])
+      const vacant = inside.filter((p) => landuseOf(p.use) === 'vacant')
+      return {
+        layers: [{ id: '토지이용', svg: grouped(items, styles) }],
+        legendTitle: '토지이용상황 (면적 비율)',
+        legend: ids.filter((id) => byCount.get(id)).map((id) => ({ color: styles[id].fill, label: styles[id].label, value: `${fmt(byCount.get(id) ?? 0)}필지 · ${pct(byArea.get(id) ?? 0, total)}%` })),
+        summary: [
+          site.length ? `대지 ${site.length}필지: ${siteUses.join(', ')}` : '',
+          ranked.length ? `반경 안 필지 면적 중 ${ranked.slice(0, 3).map((id) => `${landuseLabel(id).replace(/ \(.*\)$/, '')} ${pct(byArea.get(id) ?? 0, total)}%`).join(', ')}` : '',
+          vacant.length ? `빈 땅(나지) ${fmt(vacant.length)}필지 · 약 ${fmt(vacant.reduce((a, p) => a + p.area, 0))}㎡ — 개발이 예정됐거나 비어 있는 땅일 수 있음` : '반경 안 빈 땅(나지) 없음',
+          nearRank.length ? `대지 경계 20m 안 필지: ${nearRank.slice(0, 3).map(([u, n]) => `${u} ${n}필지`).join(', ')}` : '',
+        ].filter(Boolean),
+        caption: `토지특성(브이월드 부동산 개방데이터)의 토지이용상황 — 공시지가를 매길 때 조사한 실제 이용${c.d.landUseYear ? ` (${c.d.landUseYear}년 기준)` : ''} · 공동주택 = 아파트·연립·다세대, 도로·철도에 주차장, 공원·체육에 유원지·골프장, 농지 = 전·답·과수원·목장, 그 밖 = 묘지·위험·혐오시설 등 · 필지 도형은 연속지적도 · ${c.date} 수집 · 지목(서류상 용도)과 다를 수 있음`,
+      }
+    },
+  },
+  // 지목 현황도 (2026-12-03 사용자 결정 — 고라니 #5): 지번 끝 글자(28가지)를 10묶음으로
+  {
+    id: 'jimok',
+    title: '지목 현황',
+    group: '땅의 조건',
+    needs: "공간정보에서 '토지'를 수집하세요.",
+    render: (c) => {
+      const ps = c.d.parcels
+      if (!ps.length) return { layers: [], legend: [], summary: [], caption: '', empty: '반경 안 지적 자료가 없습니다' }
+      const ids = [...JIMOK_GROUPS.map((g) => g.id), 'unknown']
+      const styles: Record<string, { fill: string; stroke: string; width: number; label: string }> = {}
+      for (const id of ids) styles[id] = { fill: jimokColor(c.pal, id), stroke: c.pal.paper, width: 0.5, label: id === 'unknown' ? '미상' : JIMOK_GROUPS.find((g) => g.id === id)!.label }
+      const items = ps.map((p) => ({ d: c.f.path(p.geom, false), key: jimokGroupOf(p.jimok) }))
+      const inside = ps.filter((p) => inFrame(c, p.geom))
+      const total = inside.reduce((a, p) => a + p.area, 0)
+      const byArea = new Map<string, number>()
+      const byCount = new Map<string, number>()
+      for (const p of inside) {
+        const k = jimokGroupOf(p.jimok)
+        byArea.set(k, (byArea.get(k) ?? 0) + p.area)
+        byCount.set(k, (byCount.get(k) ?? 0) + 1)
+      }
+      const ranked = ids.filter((id) => id !== 'unknown' && byArea.get(id)).sort((a, b) => (byArea.get(b) ?? 0) - (byArea.get(a) ?? 0))
+      const short = (id: string) => styles[id].label.replace(/ \(.*\)$/, '')
+      const site = ps.filter((p) => p.onSite)
+      const siteJ = new Map<string, number>()
+      for (const p of site) siteJ.set(jimokName(p.jimok), (siteJ.get(jimokName(p.jimok)) ?? 0) + 1)
+      return {
+        layers: [{ id: '지목', svg: grouped(items, styles) }],
+        legendTitle: '지목 (면적 비율)',
+        legend: ids.filter((id) => byCount.get(id)).map((id) => ({ color: styles[id].fill, label: styles[id].label, value: `${fmt(byCount.get(id) ?? 0)}필지 · ${pct(byArea.get(id) ?? 0, total)}%` })),
+        summary: [
+          site.length ? `대지 ${site.length}필지: ${[...siteJ.entries()].map(([j, n]) => `${j} ${n}`).join(', ')}` : '',
+          ranked.length ? `반경 안 필지 면적 중 ${ranked.slice(0, 3).map((id) => `${short(id)} ${pct(byArea.get(id) ?? 0, total)}%`).join(', ')}` : '',
+          `도로 지목 면적 비율 ${pct(inside.filter((p) => p.jimok === '도').reduce((a, p) => a + p.area, 0), total)}% (지적상 도로 — 실제 도로 폭과 다를 수 있음)`,
+        ].filter(Boolean),
+        caption: `연속지적도(브이월드) 지번의 지목 · ${c.date} 수집 · 지목은 서류상 용도라 실제 이용(토지이용 현황 도판)과 다를 수 있음`,
       }
     },
   },
@@ -1301,7 +1482,7 @@ function frameAffine(c: PanelCtx) {
 
 /** 격자 값마다 색을 칠한 그림 (도판 틀 크기) */
 /** 지형 높이 단계 그림. 14-B: 매끄럽게(보간한 높이로 단계) + 음영 기복(북서쪽 빛) */
-function terrainRaster(c: PanelCtx, t: TerrainAnalysis, colorOf: (v: number) => string | null, values: ArrayLike<number> = t.rel): string {
+function terrainRaster(c: PanelCtx, t: TerrainAnalysis, colorOf: (v: number) => string | null, values: ArrayLike<number> = t.rel, nearest = false): string {
   const S = MAP_R * 2
   const canvas = document.createElement('canvas')
   canvas.width = S
@@ -1311,7 +1492,8 @@ function terrainRaster(c: PanelCtx, t: TerrainAnalysis, colorOf: (v: number) => 
   const img = g.createImageData(S, S)
   const A = frameAffine(c)
   const grid = t.grid
-  const smooth = c.st.fieldStyle !== 'cells'
+  // 범주 값(향 방위 등)은 섞으면 뜻이 없어 늘 칸 그대로
+  const smooth = !nearest && c.st.fieldStyle !== 'cells'
   const zg = { nx: grid.nx, ny: grid.ny, at: (k: number) => values[k] }
   const shade = c.st.terrainShade ? hillshade(t.rel, grid.nx, grid.ny, grid.cell) : null
   const sg = shade ? { nx: grid.nx, ny: grid.ny, at: (k: number) => shade[k] } : null
@@ -1584,6 +1766,60 @@ export const TERRAIN_PANELS: PanelDef[] = [
           pondCells ? `둘레보다 0.3m 이상 낮아 물이 고일 수 있는 곳 약 ${ha(pondCells * cellA)}${pondNear ? ' — 대지 15m 안에도 있음' : ''}` : '',
         ].filter(Boolean),
         caption: `${terrainCaption(t, '', c.d)} · 경사는 50m로 평활한 값(옹벽 같은 작은 단차는 경사로 잡히지 않음) · 물길은 지형만으로 계산(웅덩이는 채워 흘려보냄, 8방향 가장 가파른 쪽) — 하수관·도로 배수·건물은 반영 안 함 · 침수 흔적은 생활안전지도에서 확인`,
+      }
+    },
+  },
+  // 향(사면 방향) 분석도 (2026-12-03 사용자 결정 — 고라니 #5): 50m 평활 지형에서 비탈이 내려가는 방향 8방위 + 평지
+  {
+    id: 'aspect',
+    title: '사면 방향(향)',
+    group: '지형',
+    needs: "공간정보에서 '지형'을 수집하거나 대지를 정하면 그려집니다.",
+    render: (c) => {
+      const t = c.t
+      if (!t) return { layers: [], legend: [], summary: [], caption: '', empty: '지형 자료를 받지 못했습니다' }
+      const colors = aspectColors(c.pal)
+      const flatColor = mix(c.pal.paper, c.pal.unknown, 0.35)
+      const g = t.grid
+      const cls = new Float32Array(t.aspect.length)
+      for (let k = 0; k < cls.length; k++) {
+        const s = t.slope[k]
+        const a = t.aspect[k]
+        cls[k] = !Number.isFinite(s) || Number.isNaN(t.rel[k]) ? NaN : s < ASPECT_FLAT || !Number.isFinite(a) ? 8 : Math.round(a / 45) % 8
+      }
+      const raster = terrainRaster(c, t, (v) => (v === 8 ? flatColor : colors[v] ?? null), cls, true)
+      // 반경 안 방향별 칸 수
+      const [cx, cy] = wgs84ToUtmk(c.d.center[0], c.d.center[1])
+      const n = new Array(9).fill(0)
+      for (let r = 0; r < g.ny; r++)
+        for (let col = 0; col < g.nx; col++) {
+          const x = g.x0 + (col + 0.5) * g.cell
+          const y = g.y0 - (r + 0.5) * g.cell
+          if (Math.hypot(x - cx, y - cy) > t.radiusM) continue
+          const v = cls[r * g.nx + col]
+          if (!Number.isNaN(v)) n[v]++
+        }
+      const all = n.reduce((a, b) => a + b, 0)
+      const south = n[3] + n[4] + n[5]
+      const north = n[7] + n[0] + n[1]
+      const top = [0, 1, 2, 3, 4, 5, 6, 7].sort((a, b) => n[b] - n[a])[0]
+      const flatSite = t.site.aspect === null || t.site.meanSlope < ASPECT_FLAT
+      return {
+        layers: [
+          { id: '사면_방향', svg: raster },
+          { id: '바탕_건물', svg: `<path d="${c.d.buildings.map((b) => c.f.path(b.geom, false)).join('')}" fill="none" stroke="${c.pal.ink}" stroke-opacity="0.18" stroke-width="0.5"/>` },
+        ],
+        legendTitle: '비탈이 향한 방향 (반경 안 비율)',
+        legend: [
+          ...ASPECT_LABELS.map((l, i) => ({ color: colors[i], label: `${l}향`, value: `${pct(n[i], all)}%` })),
+          { color: flatColor, label: `평지 (경사 ${ASPECT_FLAT}° 미만)`, value: `${pct(n[8], all)}%` },
+        ],
+        summary: [
+          flatSite ? `대지: 평지 (평균 경사 ${fmt(t.site.meanSlope, 1)}° — 향이 거의 없음)` : `대지: ${dir8(t.site.aspect!)}향 비탈 (평균 경사 ${fmt(t.site.meanSlope, 1)}°)`,
+          all ? `반경 안: 평지 ${pct(n[8], all)}% · 남향(남동~남서) ${pct(south, all)}% · 북향(북서~북동) ${pct(north, all)}%` : '',
+          all && n[top] ? `비탈 중 가장 많은 방향: ${ASPECT_LABELS[top]}향 ${pct(n[top], all)}%` : '',
+        ].filter(Boolean),
+        caption: `${terrainCaption(t, '', c.d)} · 향은 50m로 평활한 지형에서 비탈이 내려가는 방향(남향 = 남쪽으로 낮아짐, 볕이 잘 듦) · 경사 ${ASPECT_FLAT}° 미만은 평지 · 동쪽 방향은 옅은 색 · 건물·옹벽은 반영 안 함`,
       }
     },
   },

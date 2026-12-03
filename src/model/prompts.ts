@@ -71,6 +71,8 @@ const PANEL_TITLES: Record<string, string> = {
   facilities: '도시계획시설',
   cadastral: '지적',
   plotsize: '필지 규모',
+  landuse: '토지이용 현황',
+  jimok: '지목 현황',
   terrain: '지형·등고선',
   sectionA: '단면 1 (남북)',
   sectionB: '단면 2 (동서)',

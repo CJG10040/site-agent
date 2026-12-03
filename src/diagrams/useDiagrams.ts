@@ -59,7 +59,7 @@ function hashOf(s: string): string {
   }
   return (h >>> 0).toString(36) + s.length.toString(36)
 }
-const TERRAIN_IDS = new Set(['terrain', 'slopeWater', 'sectionA', 'sectionB'])
+const TERRAIN_IDS = new Set(['terrain', 'slopeWater', 'aspect', 'sectionA', 'sectionB'])
 /** 화면에 걸려 있지 않은(latest가 아닌) 그림을 이만큼만 메모리에 둠 */
 const MAX_LOOSE = 60
 
@@ -126,6 +126,7 @@ function flatKey(id: string, s: DiagramSettings): string {
   if (id === 'heat') return `${common}|${s.fieldStyle}`
   if (id === 'windSummer' || id === 'windWinter') return `${common}|${s.fieldStyle}|${s.windStyle}`
   if (id === 'terrain' || id === 'slopeWater') return `${common}|${s.fieldStyle}|${s.terrainShade}`
+  if (id === 'aspect') return `${common}|${s.terrainShade}`
   if (id === 'svfMap' || id === 'noise') return `${common}|${s.fieldStyle}`
   if (id === EXPLODED_ID) {
     const ls = explodedLayers(s)

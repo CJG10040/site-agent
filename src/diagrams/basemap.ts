@@ -15,6 +15,8 @@ export const BASE_ON = new Set([
   'facilities',
   'cadastral',
   'plotsize',
+  'landuse',
+  'jimok',
   'law',
   'envelope',
   'blocks',
@@ -43,7 +45,7 @@ export const BASE_ON = new Set([
 ])
 
 /** 바탕도를 고를 수 있는 도판 (지도 도판 — 단면·그래프·하늘 그림·3D 전용 등은 뺌) */
-export const BASE_CHOOSABLE = new Set([...BASE_ON, 'aerial', 'terrain', 'slopeWater', 'figure', 'sun', 'sunSite', 'sunWide', 'svfMap', 'windSummer', 'windWinter', 'heat', 'noise'])
+export const BASE_CHOOSABLE = new Set([...BASE_ON, 'aerial', 'terrain', 'slopeWater', 'aspect', 'figure', 'sun', 'sunSite', 'sunWide', 'svfMap', 'windSummer', 'windWinter', 'heat', 'noise'])
 
 export function baseOn(settings: DiagramSettings, id: string): boolean {
   if (!BASE_CHOOSABLE.has(id)) return false
