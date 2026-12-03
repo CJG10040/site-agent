@@ -36,6 +36,8 @@ const COLORS = {
   // 상판 옆·밑면과 교각은 도로보다 어둡게 (2026-12-03 — 동운고가처럼 겹친 고가가 땅 위 도로와 한 색이라 구분이 어려웠음), 난간은 밝게
   deck: '#8f8b84',
   rail: '#e4e1da',
+  /** 다리·고가 위 도로 면 — 땅 위 도로보다 조금 밝게 (위에서 볼 때 고가가 땅 도로와 한 면으로 보이지 않게) */
+  deckRoad: '#bdbab3',
   contour: '#a9865c',
   wall: '#6f6a64',
   fence: '#b9b1a5',
@@ -60,6 +62,9 @@ const COLORS = {
 }
 const SIGN_HEX: Record<SignColor, string> = { red: '#c8322a', yellow: '#f2c230', white: '#f4f4f2', blue: '#2a5bb0' }
 
+/** 그림자를 드리우는 면 이름 */
+const CASTS = /건물|층수 모름|지붕|파라펫|다리·고가|교각|난간|정류장 쉘터/
+
 export function buildPreview(m: SiteModel): PreviewParts {
   const group = new THREE.Group()
   const disposables: { dispose: () => void }[] = []
@@ -77,6 +82,9 @@ export function buildPreview(m: SiteModel): PreviewParts {
     disposables.push(g)
     const mesh = new THREE.Mesh(g, mat(color, extra))
     mesh.name = name
+    // 그림자 (2026-12-03): 모든 면이 받고, 서 있는 것(건물·지붕·다리·고가·교각·난간)만 드리움 — 그림자가 없으면 고가가 땅 위 도로와 한 덩어리로 보였음
+    mesh.receiveShadow = true
+    mesh.castShadow = CASTS.test(name)
     group.add(mesh)
     triangles += positions.length / 9
   }
@@ -160,7 +168,7 @@ export function buildPreview(m: SiteModel): PreviewParts {
       drapedPolys([o.poly], 0.08, edge, out)
     }
     Z = m.zAt
-    addMesh(out, COLORS.road, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, '도로 면 (다리·고가 위)')
+    addMesh(out, COLORS.deckRoad, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, '도로 면 (다리·고가 위)')
     // 상판·교각·난간
     const slab: number[] = []
     const rail: number[] = []
@@ -461,6 +469,8 @@ export function buildPreview(m: SiteModel): PreviewParts {
       trunks.setMatrixAt(i, dummy.matrix)
     })
     crowns.name = `나무 (${SHAPE_LABEL[shape]})`
+    crowns.castShadow = true
+    trunks.castShadow = true
     group.add(crowns, trunks)
     triangles += list.length * (crown.length / 9 + trunk.length / 9)
   }

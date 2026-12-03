@@ -69,7 +69,22 @@ export default function ModelPreview({ model, plan, paper = '#f5f5f4', onReady }
         scene.add(new THREE.HemisphereLight(0xffffff, 0xb8b0a0, 1.6))
         const sun = new THREE.DirectionalLight(0xffffff, 1.8)
         sun.position.set(-half, half * 0.8, half * 1.6)
+        // 그림자 (2026-12-03): 고가·건물이 땅에 그림자를 드리워 높이가 읽히게 — 범위 전체를 한 장(4096칸)으로
+        renderer.shadowMap.enabled = true
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap
+        sun.castShadow = true
+        sun.shadow.mapSize.set(4096, 4096)
+        const sc = sun.shadow.camera
+        sc.left = -half * 1.25
+        sc.right = half * 1.25
+        sc.top = half * 1.25
+        sc.bottom = -half * 1.25
+        sc.near = 1
+        sc.far = half * 6
+        sun.shadow.bias = -0.0004
+        sun.shadow.normalBias = 0.6
         scene.add(sun)
+        scene.add(sun.target)
         const setView = (v: View) => {
           // 세로로 긴 창이면 가로 화각이 좁으니 더 멀리서
           const d = (half * 2.4) / Math.min(1, camera.aspect)
@@ -83,6 +98,14 @@ export default function ModelPreview({ model, plan, paper = '#f5f5f4', onReady }
           dirty = true
         }
         setViewRef.current = setView
+        // 개발 중 시험용: 카메라를 숫자로 맞춤 (배포본에는 없음)
+        if (import.meta.env.DEV)
+          (window as unknown as { __previewCam?: unknown }).__previewCam = (pos: [number, number, number], target: [number, number, number]) => {
+            camera.position.set(...pos)
+            controls.target.set(...target)
+            controls.update()
+            dirty = true
+          }
         envRef.current = {
           set: (on) => {
             for (const o of envMeshes) o.visible = on

@@ -9,7 +9,8 @@
 //  - 표고점 보태기(2026-12-03 사용자 결정): 표고점을 1:1,000으로 골라도, 1:1,000 등고선·표고점이 40m 안에 없는 곳은 1:5,000 표고점을 더한다
 //    (평지 도엽은 1:1,000 등고선이 몇 개뿐이라 지형이 비었음 — 유스퀘어 동쪽 도엽 등고선 5개·표고점 3개, 같은 곳 1:5,000 표고점은 수십 개).
 
-import type { Geometry, Position } from 'geojson'
+import { area as turfArea, difference, feature as turfFeature, featureCollection } from '@turf/turf'
+import type { Geometry, MultiPolygon, Polygon, Position } from 'geojson'
 import { findChanges, inChange, interiorPoint, splitByChange, type Bounds, type ChangeAreas } from '../lib/sourceChange'
 import { NGII5_READER_V, NGII_LABEL, ngiiLayer, type Feat, type NgiiKey } from '../sources/ngiiMap'
 import type { Project, SourceId } from './types'
@@ -332,21 +333,66 @@ function inOuter(p: Position, g: Geometry): boolean {
 }
 
 /**
- * 다리·고가를 1:1,000으로 골라도, 고른 것과 겹치지 않는 1:5,000 교량·고가차도는 보탬 (2026-12-03 동운고가 —
- * 1:1,000 도엽은 고가차도 조각이 빠지거나 아예 없는 곳이 있어, 연도를 모르는 묶음에서 기본이 1:1,000이 되면 고가가 통째로 빠졌음).
+ * 다리·고가를 1:1,000으로 골라도, 1:1,000이 덮지 않는 1:5,000 교량·고가차도는 보탬 (2026-12-03 동운고가 —
+ * 1:1,000 도엽은 고가 조각이 빠지거나 없는 곳이 있어, 연도를 모르는 묶음에서 기본이 1:1,000이 되면 고가가 빠졌음).
+ * 넓이로 판단: 1:1,000에 20% 안 덮이면 통째로, 80% 넘게 덮이면 뺌, 그 사이면 덮이지 않은 부분만(20㎡ 넘는 조각)
+ * — 처음엔 대표점 하나로 판단해 58%만 덮인 북서 갈래가 통째로 빠지고 96% 덮인 조각이 겹쳐 들어갔음.
  */
 export function supplementBridges(project: Project, st: PickState, chosen: Feat[]): Feat[] {
   const { ctx, picks } = st
   if (picks.bridge !== '1000' || !ctx.cover5000.length) return []
   const have = new Set(chosen)
-  const reps = chosen.map((f) => ({ g: f.geometry as Geometry, p: f.geometry ? repPoint(f.geometry as Geometry) : null }))
-  return ((project.collected[ngiiLayer('bridge')]?.features ?? []) as Feat[]).filter((f) => {
-    if (!f.geometry || have.has(f) || (ctx.scaleOf.get(String(f.properties.sheet)) ?? 5000) === 1000) return false
+  const chosenPolys = chosen.filter((f) => f.geometry && /Polygon/.test(f.geometry.type)).map((f) => ({ f, b: bboxOf(f.geometry as Geometry) }))
+  const out: Feat[] = []
+  for (const f of (project.collected[ngiiLayer('bridge')]?.features ?? []) as Feat[]) {
+    if (!f.geometry || !/Polygon/.test(f.geometry.type) || have.has(f) || (ctx.scaleOf.get(String(f.properties.sheet)) ?? 5000) === 1000) continue
     const g = f.geometry as Geometry
-    const p = repPoint(g)
-    if (!p) return false
-    return !reps.some((r) => (r.g && inOuter(p, r.g)) || (r.p && inOuter(r.p, g)))
-  })
+    const bb = bboxOf(g)
+    const over = chosenPolys.filter(({ b }) => !(b[2] < bb[0] || b[0] > bb[2] || b[3] < bb[1] || b[1] > bb[3]))
+    if (!over.length) {
+      out.push(f)
+      continue
+    }
+    // 2m 칸으로 덮인 비율
+    const ky = 1 / 110574
+    const kx = 1 / (111320 * Math.cos((((bb[1] + bb[3]) / 2) * Math.PI) / 180))
+    let n = 0
+    let cov = 0
+    for (let x = bb[0]; x <= bb[2]; x += 2 * kx)
+      for (let y = bb[1]; y <= bb[3]; y += 2 * ky) {
+        if (!inOuter([x, y], g)) continue
+        n++
+        if (over.some(({ f: o }) => inOuter([x, y], o.geometry as Geometry))) cov++
+      }
+    const r = n ? cov / n : 1
+    if (r < 0.2) out.push(f)
+    else if (r <= 0.8) {
+      try {
+        const diff = difference(featureCollection([turfFeature(g as Polygon | MultiPolygon), ...over.map(({ f: o }) => turfFeature(o.geometry as Polygon | MultiPolygon))]))
+        if (diff && turfArea(diff) > 20) out.push({ ...f, geometry: diff.geometry as Geometry })
+      } catch {
+        // 도형 계산이 실패하면 통째로
+        out.push(f)
+      }
+    }
+  }
+  return out
+}
+
+function bboxOf(g: Geometry): [number, number, number, number] {
+  let x0 = Infinity
+  let y0 = Infinity
+  let x1 = -Infinity
+  let y1 = -Infinity
+  const rings = g.type === 'Polygon' ? g.coordinates : g.type === 'MultiPolygon' ? g.coordinates.flat() : []
+  for (const r of rings)
+    for (const [x, y] of r) {
+      x0 = Math.min(x0, x)
+      y0 = Math.min(y0, y)
+      x1 = Math.max(x1, x)
+      y1 = Math.max(y1, y)
+    }
+  return [x0, y0, x1, y1]
 }
 
 // ───────────────────────── 글 ─────────────────────────
