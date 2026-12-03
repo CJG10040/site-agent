@@ -1,6 +1,6 @@
 // 15-D 지붕 구조 조회 (2026-11-12 인터뷰: 건축물대장 지붕 구조로 어림, 조회 범위는 학생이 정함, 한 번 받으면 저장해 다시 쓰기).
 // 건물 → 그 건물이 놓인 필지(연속지적도 PNU) → 건축HUB 표제부(getBrTitleInfo)의 지붕 구조(roofCdNm).
-// 반경 밖·대장에 없는 건물은 규칙(1~2층 단독주택 박공, 그 밖 평지붕 + 파라펫)으로 — siteModel이 정함.
+// 반경 밖·대장에 없는 건물은 규칙(1층 단독주택 박공, 그 밖 평지붕 + 파라펫)으로 — siteModel이 정함. 2층 이상은 대장이 기와라도 평지붕 + 파라펫 (2026-12-04).
 
 import type { DiagramData } from '../diagrams/data'
 import { centroidOf } from '../diagrams/frame'
@@ -86,7 +86,7 @@ export function applyRoofs(project: Project, results: { pnu: string; titles: Roo
     retrieved_at: t,
     geometry: `대지 중심 반경 ${radiusM}m 안 건물이 놓인 필지`,
     spatial_scale: '건물',
-    limitations: '건축물대장의 지붕 구조(roofCdNm)로 박공·평지붕을 어림한다. 필지에 건물이 여럿이면 층수가 가까운 동으로 맞춘다. 대장에 없거나 반경 밖 건물은 규칙(1~2층 단독주택 박공, 그 밖 평지붕 + 파라펫).',
+    limitations: '건축물대장의 지붕 구조(roofCdNm)로 박공·평지붕을 어림한다. 필지에 건물이 여럿이면 층수가 가까운 동으로 맞춘다. 대장에 없거나 반경 밖 건물은 규칙(1층 단독주택 박공, 그 밖 평지붕 + 파라펫). 2층 이상은 박공이 드물어 대장에 기와·슬레이트로 적혀 있어도 평지붕 + 파라펫.',
     original_url: sample ? publicHubUrl('getBrTitleInfo', pnuToParams(sample)) : '',
     feature_count: all.length,
     status: results.length && !ok.length ? 'error' : 'ok',

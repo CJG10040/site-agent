@@ -1,9 +1,9 @@
 // 15-D 지붕 구조 조회 (⑩ 3D 모형 '모형에 쓰는 자료'): 학생이 고른 반경 안 건물이 놓인 필지의 건축물대장 표제부에서 지붕 구조를 받아 저장.
-// 받은 필지는 다시 조회하지 않음 (한 번 받으면 다시 쓰기). 반경 밖·대장에 없는 건물은 규칙(1~2층 단독주택 박공, 그 밖 평지붕 + 파라펫).
+// 받은 필지는 다시 조회하지 않음 (한 번 받으면 다시 쓰기). 반경 밖·대장에 없는 건물은 규칙(1층 단독주택 박공, 그 밖 평지붕 + 파라펫). 2층 이상은 대장에 기와라도 평지붕 + 파라펫 (2026-12-04).
 
 import { useMemo, useRef, useState } from 'react'
 import type { DiagramData } from '../diagrams/data'
-import { roofKindOf, ROOF_LABEL, type RoofKind } from '../export/roofs'
+import { roofKindFor, ROOF_LABEL, type RoofKind } from '../export/roofs'
 import { applyRoofs, DEFAULT_ROOF_R, fetchRoofs, roofData, roofParcels, ROOF_RADII } from '../model/applyRoofs'
 import type { Project } from '../model/types'
 import type { ApiKeys } from '../sources/keys'
@@ -29,7 +29,7 @@ export default function RoofLookup({ project, update, keys, data }: Props) {
   // 받은 필지의 지붕 구조 → 모양별 동 수 (주건축물)
   const kinds = useMemo(() => {
     const c: Record<RoofKind | 'unknown', number> = { flat: 0, gable: 0, metal: 0, unknown: 0 }
-    for (const p of inRange) for (const t of stored[p.pnu] ?? []) if (t.main) c[roofKindOf(t.roof, t.strct) ?? 'unknown']++
+    for (const p of inRange) for (const t of stored[p.pnu] ?? []) if (t.main) c[roofKindFor(t.roof, t.strct, t.floors) ?? 'unknown']++
     return c
   }, [inRange, stored])
   const noKey = !keys.dataGoKr.trim()
@@ -64,8 +64,8 @@ export default function RoofLookup({ project, update, keys, data }: Props) {
     <div className="roof-lookup">
       <h4>지붕 모양 (건축물대장 지붕 구조)</h4>
       <p className="muted small">
-        반경 안 건물은 건축물대장 표제부의 지붕 구조로 정하고(콘크리트 → 평지붕 + 파라펫, 기와·슬레이트 → 박공, 판넬·강판 → 낮은 경사), 그 밖은 규칙(1~2층 단독주택 박공, 나머지 평지붕 +
-        파라펫). 받은 것은 저장해 다시 씁니다.
+        반경 안 건물은 건축물대장 표제부의 지붕 구조로 정하고(콘크리트 → 평지붕 + 파라펫, 기와·슬레이트 → 박공, 판넬·강판 → 낮은 경사), 그 밖은 규칙(1층 단독주택 박공, 나머지 평지붕 +
+        파라펫). 2층 이상은 박공이 드물어 대장에 기와·슬레이트로 적혀 있어도 평지붕 + 파라펫으로 합니다. 받은 것은 저장해 다시 씁니다.
       </p>
       <div className="row">
         <span className="small">조회 반경</span>

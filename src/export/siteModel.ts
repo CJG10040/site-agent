@@ -17,7 +17,7 @@ import { densifyLine, hatchStripes, markGlyph, ribbon, roadDirs, zebraStripes } 
 import { centroidOf } from '../diagrams/frame'
 import { parcelFinder } from '../lib/parcelFind'
 import type { RoofTitle } from '../sources/buildingRegister'
-import { pitchedFits, roofKindOf, ruleRoof, type ModelRoof } from './roofs'
+import { gableFloorRule, pitchedFits, roofKindOf, ruleRoof, type ModelRoof } from './roofs'
 import { buildDecks, deckAt, inPoly as polyHas, roadAtFn, type Deck, type DeckSrc } from './bridges'
 import type { RailKind } from '../lib/rail'
 
@@ -1157,8 +1157,13 @@ export async function buildSiteModel(
         const pool = titles.some((t) => t.main) ? titles.filter((t) => t.main) : titles
         const score = (t: RoofTitle) => Math.abs((t.floors ?? 0) - (b.floors ?? 0)) * 10 + (t.archArea ? Math.abs(Math.log(t.archArea / Math.max(1, b.area))) : 1)
         const t = pool.reduce((s, q) => (score(q) < score(s) ? q : s))
-        const kind = roofKindOf(t.roof, t.strct)
-        if (kind) return { kind, source: 'register', label: t.roof || t.strct }
+        const reg = roofKindOf(t.roof, t.strct)
+        if (reg) {
+          // 2층 이상은 박공 대신 평지붕 + 파라펫 (2026-12-04 사용자 결정)
+          const fl = b.floors ?? t.floors
+          const kind = gableFloorRule(reg, fl)
+          return { kind, source: 'register', label: `${t.roof || t.strct}${kind !== reg ? ` → ${fl}층이라 평지붕` : ''}` }
+        }
       }
     }
     return { kind: ruleRoof(b.use, b.floors, b.area), source: 'rule', label: '' }

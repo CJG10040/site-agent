@@ -1,4 +1,5 @@
 // 15-D 지붕 모양 (2026-11-12 인터뷰: 건축물대장 지붕 구조로 어림 — 기와·슬레이트 → 경사, 콘크리트 → 평지붕 + 파라펫; 대장이 없으면 규칙).
+// 2026-12-04 사용자 결정: 2층 이상은 박공 대신 평지붕 + 파라펫 (대장에 기와로 적혀 있어도).
 // 라이노 파일과 3D 미리보기가 같은 모양을 쓰게 삼각형(x, y, z × 3)으로 만든다. 치수는 어림.
 
 import earcut from 'earcut'
@@ -34,10 +35,25 @@ export function roofKindOf(roof: string, strct = ''): RoofKind | null {
   return null
 }
 
-/** 규칙 (대장이 없거나 지붕 구조를 모를 때): 1~2층 단독주택(바닥 300㎡ 미만) 박공, 그 밖 평지붕 + 파라펫 */
+/** 박공을 얹는 가장 높은 층수 (2026-12-04 사용자 결정: 2층 이상은 박공인 경우가 거의 없음 → 평지붕 + 파라펫) */
+export const GABLE_MAX_FLOORS = 1
+
+/** 2층 이상이면 박공 대신 평지붕 + 파라펫 (대장에 기와·슬레이트로 적혀 있어도). 층수를 모르면 그대로. 금속 낮은 경사는 그대로 */
+export function gableFloorRule(kind: RoofKind, floors: number | null | undefined): RoofKind {
+  return kind === 'gable' && floors != null && floors > GABLE_MAX_FLOORS ? 'flat' : kind
+}
+
+/** 건축물대장 지붕 구조 + 층수 → 모양 (모르면 null → 규칙) */
+export function roofKindFor(roof: string, strct: string, floors: number | null | undefined): RoofKind | null {
+  const k = roofKindOf(roof, strct)
+  return k ? gableFloorRule(k, floors) : null
+}
+
+/** 규칙 (대장이 없거나 지붕 구조를 모를 때): 1층(층수 모르면 1층으로) 단독주택(바닥 300㎡ 미만) 박공, 그 밖 평지붕 + 파라펫
+ *  (2026-12-04: 예전엔 1~2층 단독주택 박공) */
 export function ruleRoof(use: string, floors: number | null, area: number): RoofKind {
   const house = /^01/.test(use) || /단독|다가구|다중주택/.test(use)
-  return house && (floors ?? 1) <= 2 && area < 300 ? 'gable' : 'flat'
+  return house && (floors ?? 1) <= GABLE_MAX_FLOORS && area < 300 ? 'gable' : 'flat'
 }
 
 const dot = (a: XY, b: XY) => a[0] * b[0] + a[1] * b[1]
