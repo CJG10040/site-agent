@@ -23,6 +23,7 @@ import OverlayControls from '../components/OverlayControls'
 import ExplodedControls from '../components/ExplodedControls'
 import { EXPLODED_ID } from '../diagrams/exploded'
 import { can3d } from '../diagrams/render'
+import { BASE_CHOOSABLE, baseOn } from '../diagrams/basemap'
 import { isOverlayId, OVERLAY_IDS } from '../diagrams/overlay'
 import { upsertDrafts } from '../model/applyCollection'
 import { FB_STATUS_LABEL, feedbackForPanel } from '../model/feedback'
@@ -396,7 +397,35 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
       <StylePanel settings={settings} setSettings={setSettings} />
 
       <section className="diagram-settings">
-        <Seg label="틀" value={settings.frame} options={[{ v: 'circle', label: '원형' }, { v: 'square', label: '사각형' }]} onChange={(v) => setSettings({ frame: v })} />
+        {/* 판형·틀·영문 부제 (2026-12-03 사용자 결정 — 고라니 도판에서 배움) */}
+        <Seg
+          label="판형"
+          value={settings.sheetLayout ?? 'side'}
+          options={[
+            { v: 'side', label: 'A3 가로 (오른쪽 정보 열)' },
+            { v: 'bottom', label: '세로 (아래 정보)' },
+          ]}
+          onChange={(v) => setSettings({ sheetLayout: v })}
+        />
+        <Seg
+          label="틀"
+          value={settings.frame}
+          options={[
+            { v: 'fill', label: '칸 채움 + 범위 점선' },
+            { v: 'circle', label: '원형' },
+            { v: 'square', label: '사각형' },
+          ]}
+          onChange={(v) => setSettings({ frame: v })}
+        />
+        <Seg
+          label="영문 부제"
+          value={settings.subtitleEn === false ? 'off' : 'on'}
+          options={[
+            { v: 'on', label: '넣기' },
+            { v: 'off', label: '빼기' },
+          ]}
+          onChange={(v) => setSettings({ subtitleEn: v === 'on' })}
+        />
         <Seg label="바탕" value={settings.background} options={[{ v: 'white', label: '종이색 칠함' }, { v: 'none', label: '투명' }]} onChange={(v) => setSettings({ background: v })} />
         <Seg
           label="대지 표시"
@@ -726,6 +755,16 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
                               리포트에 넣기
                             </label>
                             <span className="spacer" />
+                            {BASE_CHOOSABLE.has(def.id) && (
+                              <label className="check-row small" title="가구·도로·물·녹지를 그림 밑에 연하게 (2026-12-03)">
+                                <input
+                                  type="checkbox"
+                                  checked={baseOn(settings, def.id)}
+                                  onChange={(e) => setSettings({ baseMap: { ...(settings.baseMap ?? {}), [def.id]: e.target.checked } })}
+                                />
+                                바탕도
+                              </label>
+                            )}
                             {can3d(def.id) && (
                               <div className="segmented small view3d-toggle" role="radiogroup" aria-label={`${def.title} 보기`}>
                                 {(

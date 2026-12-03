@@ -13,6 +13,8 @@ export interface LegendItem {
   shape?: 'box' | 'dot' | 'square' | 'line' | 'outline'
   /** 직접 그린 작은 그림 (26×18, 원점 0,0) — 있으면 shape 대신 (종합 다이어그램 기호) */
   glyph?: string
+  /** 범례 줄 오른쪽 수치 (예: '312동 · 27%') — 2026-12-03, 있으면 */
+  value?: string
 }
 
 export interface PanelLayer {
@@ -114,6 +116,8 @@ export interface ComposeMeta {
   number: number
   title: string
   subtitle: string
+  /** 영문 부제 (titlesEn) */
+  en?: string
 }
 
 /** k = 대지 경계 선 배율 (패널 규칙, 보통 도판은 1) */
@@ -126,86 +130,212 @@ export function siteMarkSvg(frame: Frame, boundaryPath: string, center: [number,
   if (settings.siteMark === 'fill') {
     return `<path d="${boundaryPath}" fill="${pal.accent}" fill-opacity="0.85" stroke="${pal.accent}" stroke-width="${w(2)}" stroke-linejoin="round"/>`
   }
-  // 대지가 너무 작게 보이면 점을 함께
+  // 경계선 (2026-12-03 다듬음): 채움 없이 또렷한 선 + 종이색 테두리 — 예전엔 옅은 분홍 채움이 주제 색을 흐렸음
   const tiny = boundaryPath.length < 400 && frame.R >= 800
-  return `<path d="${boundaryPath}" fill="none" stroke="${pal.paper}" stroke-width="${w(6)}" stroke-linejoin="round"/><path d="${boundaryPath}" fill="${pal.accent}" fill-opacity="0.12" stroke="${pal.accent}" stroke-width="${w(3)}" stroke-linejoin="round"/>${
+  return `<path d="${boundaryPath}" fill="none" stroke="${pal.paper}" stroke-width="${w(5)}" stroke-linejoin="round"/><path d="${boundaryPath}" fill="none" stroke="${pal.accent}" stroke-width="${w(2.6)}" stroke-linejoin="round"/>${
     tiny ? `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5" fill="${pal.accent}"/>` : ''
   }`
 }
 
+const r1 = (x: number) => String(Math.round(x * 10) / 10)
+
+/** 방위표 (위 꼭짓점 x·y, 배율 k) */
+export function northSvg(x: number, y: number, pal: Palette, k = 1, fs = 16): string {
+  const P = (dx: number, dy: number) => `${r1(x + dx * k)} ${r1(y + dy * k)}`
+  return `<g id="방위표"><path d="M${P(0, 0)} L${P(11, 32)} L${P(0, 25)} L${P(-11, 32)} Z" fill="${pal.ink}"/><text x="${r1(x)}" y="${r1(y + 50 * k)}" font-size="${r1(fs)}" font-weight="600" text-anchor="middle" fill="${pal.ink}">N</text></g>`
+}
+
+/**
+ * 축척 막대 (2026-12-03 다듬음 — 고라니처럼 네 칸 번갈아 칠하고 0 · 절반 · 끝 눈금 글자).
+ * x·y = 막대 왼쪽 위, maxPx = 막대가 넘지 않을 길이(도판 단위)
+ */
+export function scaleBarSvg(x: number, y: number, frame: Frame, pal: Palette, maxPx: number, k = 1, fs = 13): string {
+  const len = niceLength(Math.min(frame.R * 0.45, maxPx / frame.s))
+  const L = len * frame.s
+  const h = 5 * k
+  const seg = L / 4
+  const cells = [0, 1, 2, 3]
+    .map((i) => `<rect x="${r1(x + i * seg)}" y="${r1(y)}" width="${r1(seg)}" height="${r1(h)}" fill="${i % 2 ? pal.paper : pal.ink}" stroke="${pal.ink}" stroke-width="${r1(0.8 * k)}"/>`)
+    .join('')
+  const lab = (m: number) => (m >= 1000 ? `${m / 1000}km` : `${m}`)
+  const ty = y + h + fs * 1.05
+  const t = (px: number, s: string, anchor: string) => `<text x="${r1(px)}" y="${r1(ty)}" font-size="${r1(fs)}" text-anchor="${anchor}" fill="${pal.ink}">${s}</text>`
+  return `<g id="축척">${cells}${t(x, '0', 'start')}${t(x + L / 2, lab(len / 2), 'middle')}${t(x + L, `${lab(len)}${len >= 1000 ? '' : 'm'}`, 'end')}</g>`
+}
+
+/** 칸 채움 틀(fill): 분석 범위(원) 바깥을 종이색으로 흐리고 범위를 점선으로 (2026-12-03 사용자 결정 — 고라니 도판처럼) */
+export function rangeMarkSvg(frame: Frame, pal: Palette, k = 1): string {
+  if (frame.shape !== 'fill') return ''
+  const sq = `M${MAP_CX - frame.hx} ${MAP_CY - frame.hy}h${frame.hx * 2}v${frame.hy * 2}h${-frame.hx * 2}Z`
+  const R = MAP_R
+  const circ = `M${MAP_CX + R} ${MAP_CY}A${R} ${R} 0 1 0 ${MAP_CX - R} ${MAP_CY}A${R} ${R} 0 1 0 ${MAP_CX + R} ${MAP_CY}Z`
+  return `<g id="분석_범위"><path d="${sq}${circ}" fill="${pal.paper}" fill-opacity="0.55" fill-rule="evenodd"/><circle cx="${MAP_CX}" cy="${MAP_CY}" r="${R}" fill="none" stroke="${pal.ink}" stroke-opacity="0.75" stroke-width="${r1(1.4 * k)}" stroke-dasharray="${r1(7 * k)} ${r1(5 * k)}"/></g>`
+}
+
+/** 범례 한 줄: 견본 + 이름 (+ 오른쪽 수치) */
+function legendRow(item: LegendItem, x: number, y: number, w: number, fs: number, pal: Palette, sw = 1): string {
+  let label = item.label
+  const valW = item.value ? textWidth(item.value, fs * 0.92) + 8 : 0
+  while (textWidth(label, fs) > w - 30 * sw - valW && label.length > 2) label = label.slice(0, -2) + '…'
+  return `<g transform="translate(${r1(x)} ${r1(y)}) scale(${sw})">${swatch(item, 0, 0, pal)}</g><text x="${r1(x + 28 * sw)}" y="${r1(y + 14 * sw)}" font-size="${r1(fs)}" fill="${pal.ink}">${esc(label)}</text>${
+    item.value ? `<text x="${r1(x + w)}" y="${r1(y + 14 * sw)}" font-size="${r1(fs * 0.92)}" text-anchor="end" fill="${pal.subtle}">${esc(item.value)}</text>` : ''
+  }`
+}
+
+/** 지도 칸 (틀 바탕·그림·범위 표시·대지·틀 선) — 두 판형이 함께 씀 */
+function mapBlock(meta: ComposeMeta, out: PanelOutput, frame: Frame, pal: Palette, siteSvg: string, clipId: string, extraTop = ''): string {
+  const nf = !!out.noFrame
+  const layers = out.layers
+    .map((l) => `<g id="${esc(l.id.replace(/\s+/g, '_'))}"${l.noClip || nf ? '' : ` clip-path="url(#${clipId})"`}>${l.svg}</g>`)
+    .join('')
+  // 자료 없음 안내: 대지 표시와 겹치지 않게 중심보다 아래, 종이색 테두리로 바탕 위에서도 읽히게
+  const emptyNote = out.empty
+    ? `<text x="${MAP_CX}" y="${r1(MAP_CY + MAP_R * 0.32)}" font-size="22" text-anchor="middle" fill="${pal.ink}" fill-opacity="0.7" stroke="${pal.paper}" stroke-width="8" stroke-linejoin="round" paint-order="stroke">${esc(out.empty)}</text>`
+    : ''
+  return [
+    nf ? '' : frameShapeSvg(frame, ` id="틀_바탕" fill="${pal.paper}"`),
+    layers,
+    nf ? '' : `<g clip-path="url(#${clipId})">${rangeMarkSvg(frame, pal)}</g>`,
+    out.hideBase || nf ? '' : `<g id="대지" clip-path="url(#${clipId})">${siteSvg}</g>`,
+    nf ? '' : frameShapeSvg(frame, ` id="틀" fill="none" stroke="${pal.ink}" stroke-opacity="0.45" stroke-width="1.5"`),
+    emptyNote,
+    extraTop,
+  ].join('')
+  void meta
+}
+
+/** 세로 판형 (bottom): 지도 아래 번호·제목·영문 부제·범례·출처 */
 export function composePanel(meta: ComposeMeta, out: PanelOutput, frame: Frame, settings: DiagramSettings, pal: Palette, siteSvg: string, ty: TypeScale = UNIT_TYPE): string {
   const clipId = `clip-${meta.id}`
-  const frameShape =
-    frame.shape === 'circle'
-      ? `<circle cx="${MAP_CX}" cy="${MAP_CY}" r="${MAP_R}"/>`
-      : `<rect x="${MAP_CX - MAP_R}" y="${MAP_CY - MAP_R}" width="${MAP_R * 2}" height="${MAP_R * 2}"/>`
-
-  // 범례 배치: 3열
-  const colW = (SHEET_W - 80) / 3
-  const legendTop = 1080 + (out.legendTitle ? 26 : 0)
-  const rows = Math.ceil(out.legend.length / 3)
-  const legendSvg = out.legend
-    .map((item, i) => {
-      const col = i % 3
-      const row = Math.floor(i / 3)
-      const x = 40 + col * colW
-      const y = legendTop + row * 32
-      let label = item.label
-      while (textWidth(label, 17 * ty.k('legend')) > colW - 40 && label.length > 2) label = label.slice(0, -2) + '…'
-      return `${swatch(item, x, y, pal)}<text x="${x + 30}" y="${y + 15}" font-size="${ty.v('legend', 17)}" fill="${pal.ink}">${esc(label)}</text>`
-    })
-    .join('')
-  const captionTop = legendTop + rows * 32 + (rows ? 18 : 0)
-  const captionLines = wrap(out.caption, 13, SHEET_W - 80)
-  const height = Math.ceil(captionTop + captionLines.length * 19 + 28)
-
-  // 방위표·축척 (사각 틀은 모서리에서 조금 안쪽으로)
-  const sq = frame.shape !== 'circle'
-  const nx = MAP_CX + MAP_R - (sq ? 40 : 10)
-  const ny = MAP_CY - MAP_R + (sq ? 30 : 14)
-  const north = `<g id="방위표"><path d="M${nx} ${ny} L${nx + 11} ${ny + 32} L${nx} ${ny + 25} L${nx - 11} ${ny + 32} Z" fill="${pal.ink}"/><text x="${nx}" y="${ny + 52}" font-size="${ty.v('mark', 16)}" font-weight="600" text-anchor="middle" fill="${pal.ink}">N</text></g>`
-  const len = niceLength(frame.R * 0.45)
-  const lenPx = len * frame.s
-  const sx = MAP_CX - MAP_R + (sq ? 30 : 40)
-  const sy = MAP_CY + MAP_R - (sq ? 30 : 18)
-  const scale = `<g id="축척"><rect x="${sx}" y="${sy}" width="${lenPx.toFixed(1)}" height="6" fill="${pal.ink}"/><rect x="${sx}" y="${sy - 6}" width="2" height="12" fill="${pal.ink}"/><rect x="${(sx + lenPx - 2).toFixed(1)}" y="${sy - 6}" width="2" height="12" fill="${pal.ink}"/><text x="${(sx + lenPx + 10).toFixed(1)}" y="${sy + 7}" font-size="${ty.v('mark', 15)}" fill="${pal.ink}">${len >= 1000 ? `${len / 1000}km` : `${len}m`}</text></g>`
-
-  const layers = out.layers
-    .map((l) => `<g id="${esc(l.id.replace(/\s+/g, '_'))}"${l.noClip || out.noFrame ? '' : ` clip-path="url(#${clipId})"`}>${l.svg}</g>`)
-    .join('')
   const nf = !!out.noFrame
+  const en = settings.subtitleEn !== false && meta.en ? meta.en : ''
 
+  // 제목 줄: 큰 번호(강조색) + 제목, 아래 영문 부제·반경·수집일
+  const titleY = 1018
+  const numW = meta.number > 0 ? textWidth(String(meta.number).padStart(2, '0'), 40) + 14 : 0
+  const head = [
+    meta.number > 0 ? `<text x="40" y="${titleY + 6}" font-size="40" font-weight="700" fill="${pal.accent}">${String(meta.number).padStart(2, '0')}</text>` : '',
+    `<text x="${40 + numW}" y="${titleY - (en ? 6 : 0)}" font-size="30" font-weight="700" fill="${pal.ink}">${esc(meta.title)}</text>`,
+    en ? `<text x="${40 + numW}" y="${titleY + 14}" font-size="12.5" letter-spacing="0.6" fill="${pal.subtle}">${esc(en.toUpperCase())}</text>` : '',
+    `<text x="40" y="${titleY + 42}" font-size="15" fill="${pal.subtle}">${esc(meta.subtitle)}</text>`,
+    `<rect x="40" y="${titleY + 54}" width="${SHEET_W - 80}" height="1.4" fill="${pal.ink}"/>`,
+  ].join('')
+
+  // 범례: 3열 (수치가 있으면 칸 오른쪽에)
+  const colW = (SHEET_W - 80) / 3
+  const legendTop = titleY + 72 + (out.legendTitle ? 26 : 0)
+  const rows = Math.ceil(out.legend.length / 3)
+  const L = 16 * ty.k('legend')
+  const legendSvg = out.legend.map((item, i) => legendRow(item, 40 + (i % 3) * colW, legendTop + Math.floor(i / 3) * 30, colW - 16, L, pal, 0.9)).join('')
+  const captionTop = legendTop + rows * 30 + (rows ? 16 : 0)
+  const captionLines = wrap(out.caption, 12.5, SHEET_W - 80)
+  const height = Math.ceil(captionTop + captionLines.length * 18 + 28)
+
+  const sq = frame.shape !== 'circle'
+  const north = northSvg(MAP_CX + MAP_R - (sq ? 40 : 10), MAP_CY - MAP_R + (sq ? 30 : 14), pal, ty.k('mark'), 16 * ty.k('mark'))
+  const scale = scaleBarSvg(MAP_CX - MAP_R + (sq ? 30 : 46), MAP_CY + MAP_R - (sq ? 46 : 40), frame, pal, MAP_R * 0.6, ty.k('mark'), 13 * ty.k('mark'))
   const bg = settings.background === 'white' ? `<rect id="바탕색" width="${SHEET_W}" height="${height}" fill="${pal.paper}"/>` : ''
-  const emptyNote = out.empty
-    ? `<text x="${MAP_CX}" y="${MAP_CY}" font-size="${ty.v('label', 22)}" text-anchor="middle" fill="${pal.subtle}">${esc(out.empty)}</text>`
-    : ''
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${SHEET_W}" height="${height}" viewBox="0 0 ${SHEET_W} ${height}" font-family="${esc(FONT)}">`,
     `<title>${esc(meta.title)}</title>`,
-    `<defs><clipPath id="${clipId}">${frameShape}</clipPath></defs>`,
+    `<defs><clipPath id="${clipId}">${frameShapeSvg(frame)}</clipPath></defs>`,
     bg,
     `<g id="도판_${meta.number}_${esc(meta.title.replace(/[\s·()]+/g, '_'))}">`,
-    nf
-      ? ''
-      : frame.shape === 'circle'
-        ? `<circle id="틀_바탕" cx="${MAP_CX}" cy="${MAP_CY}" r="${MAP_R}" fill="${pal.paper}"/>`
-        : `<rect id="틀_바탕" x="${MAP_CX - MAP_R}" y="${MAP_CY - MAP_R}" width="${MAP_R * 2}" height="${MAP_R * 2}" fill="${pal.paper}"/>`,
-    layers,
-    out.hideBase || nf ? '' : `<g id="대지" clip-path="url(#${clipId})">${siteSvg}</g>`,
-    nf
-      ? ''
-      : frame.shape === 'circle'
-        ? `<circle id="틀" cx="${MAP_CX}" cy="${MAP_CY}" r="${MAP_R}" fill="none" stroke="${pal.ink}" stroke-opacity="0.45" stroke-width="1.5"/>`
-        : `<rect id="틀" x="${MAP_CX - MAP_R}" y="${MAP_CY - MAP_R}" width="${MAP_R * 2}" height="${MAP_R * 2}" fill="none" stroke="${pal.ink}" stroke-opacity="0.45" stroke-width="1.5"/>`,
-    emptyNote,
+    mapBlock(meta, out, frame, pal, siteSvg, clipId),
     nf ? '' : north,
     out.noScale || nf ? '' : scale,
-    // 제목·부제·출처는 보통 도판에만 (패널 모드는 다이어그램만 — 2026-11-21) — 글자 단계 밖
-    `<g id="제목"><text x="40" y="1012" font-size="34" font-weight="600" fill="${pal.ink}">${meta.number > 0 ? `<tspan fill="${pal.subtle}" font-weight="400">${String(meta.number).padStart(2, '0')}  </tspan>` : ''}${esc(meta.title)}</text>`,
-    `<text x="40" y="1046" font-size="17" fill="${pal.subtle}">${esc(meta.subtitle)}</text></g>`,
-    `<g id="범례">${out.legendTitle ? `<text x="40" y="${legendTop - 10}" font-size="${ty.v('legend', 16)}" font-weight="600" fill="${pal.ink}">${esc(out.legendTitle)}</text>` : ''}${legendSvg}</g>`,
-    `<g id="출처">${captionLines.map((l, i) => `<text x="40" y="${captionTop + 14 + i * 19}" font-size="13" fill="${pal.subtle}">${esc(l)}</text>`).join('')}</g>`,
+    `<g id="제목">${head}</g>`,
+    `<g id="범례">${out.legendTitle ? `<text x="40" y="${legendTop - 10}" font-size="${ty.v('legend', 15)}" font-weight="700" fill="${pal.ink}">${esc(out.legendTitle)}</text>` : ''}${legendSvg}</g>`,
+    `<g id="출처">${captionLines.map((l, i) => `<text x="40" y="${captionTop + 14 + i * 18}" font-size="12.5" fill="${pal.subtle}">${esc(l)}</text>`).join('')}</g>`,
+    `</g></svg>`,
+  ].join('')
+}
+
+/** A3 가로 판형 (side, 2026-12-03 사용자 결정 기본): 왼쪽 정사각 지도 칸 + 오른쪽 정보 열 (번호·제목·영문 부제·범례·주요 수치·축척·방위·출처) */
+export const SIDE_W = 1414
+export function composeSheetSide(meta: ComposeMeta, out: PanelOutput, frame: Frame, settings: DiagramSettings, pal: Palette, siteSvg: string, ty: TypeScale = UNIT_TYPE): string {
+  const clipId = `clip-${meta.id}`
+  const nf = !!out.noFrame
+  const H = 1000
+  const X0 = 1004
+  const CW = SIDE_W - 40 - X0
+  const en = settings.subtitleEn !== false && meta.en ? meta.en : ''
+  const parts: string[] = []
+
+  // 머리: 큰 번호(강조색) + 제목 + 영문 부제, 아래 반경·수집일, 굵은 선
+  const num = meta.number > 0 ? String(meta.number).padStart(2, '0') : ''
+  const numW = num ? textWidth(num, 46) + 12 : 0
+  let titleSize = 25
+  while (textWidth(meta.title, titleSize) > CW - numW && titleSize > 15) titleSize -= 1
+  const titleLines = textWidth(meta.title, titleSize) > CW - numW ? wrap(meta.title, titleSize, CW - numW).slice(0, 2) : [meta.title]
+  if (num) parts.push(`<text x="${X0}" y="84" font-size="46" font-weight="700" fill="${pal.accent}">${num}</text>`)
+  titleLines.forEach((l, i) => parts.push(`<text x="${X0 + numW}" y="${(titleLines.length > 1 ? 62 : 70) + i * (titleSize + 4)}" font-size="${titleSize}" font-weight="700" fill="${pal.ink}">${esc(l)}</text>`))
+  let y = (titleLines.length > 1 ? 62 : 70) + (titleLines.length - 1) * (titleSize + 4)
+  if (en) {
+    y += 18
+    parts.push(`<text x="${X0 + numW}" y="${y}" font-size="10.5" letter-spacing="0.5" fill="${pal.subtle}">${esc(en.toUpperCase())}</text>`)
+  }
+  y = Math.max(y, 84) + 26
+  parts.push(`<text x="${X0}" y="${y}" font-size="12" fill="${pal.subtle}">${esc(meta.subtitle)}</text>`)
+  y += 12
+  parts.push(`<rect x="${X0}" y="${y}" width="${CW}" height="1.6" fill="${pal.ink}"/>`)
+  y += 28
+
+  // 아래쪽부터 자리 잡기: 출처(작은 글자) → 축척·방위
+  const capFs = 9
+  const captionLines = wrap(out.caption, capFs, CW)
+  const capTop = H - 40 - captionLines.length * (capFs + 3.5)
+  const caption = captionLines.map((l, i) => `<text x="${X0}" y="${r1(capTop + capFs + i * (capFs + 3.5))}" font-size="${capFs}" fill="${pal.subtle}">${esc(l)}</text>`).join('')
+  const barY = capTop - 46
+  const tools = nf
+    ? ''
+    : [
+        `<rect x="${X0}" y="${r1(capTop - 12)}" width="${CW}" height="0.8" fill="${pal.ink}" fill-opacity="0.5"/>`,
+        out.noScale ? '' : scaleBarSvg(X0, barY, frame, pal, CW - 60, 1, 11),
+        northSvg(X0 + CW - 12, barY - 18, pal, 0.8, 12),
+      ].join('')
+  const limit = barY - 30
+
+  // 범례 (한 줄, 많으면 두 칸)
+  const items = out.legend
+  const L = 12.5 * ty.k('legend')
+  const rowH = 22
+  if (items.length && y + 20 < limit) {
+    parts.push(`<text x="${X0}" y="${y}" font-size="12.5" font-weight="700" fill="${pal.ink}">${esc(out.legendTitle || '범례')}</text>`)
+    y += 12
+    const cols = items.length > 10 ? 2 : 1
+    const colW = cols === 2 ? (CW - 14) / 2 : CW
+    const fit = Math.max(1, Math.floor((limit - y) / rowH) * cols)
+    items.slice(0, fit).forEach((it, i) => parts.push(legendRow(it, X0 + (i % cols) * (colW + 14), y + Math.floor(i / cols) * rowH, colW, L, pal, 0.72)))
+    y += Math.ceil(Math.min(items.length, fit) / cols) * rowH + 18
+  }
+
+  // 주요 수치 (도판에서 읽은 것) — 남은 자리만큼
+  const bodyFs = 11
+  if (out.summary.length && y + 30 < limit) {
+    parts.push(`<text x="${X0}" y="${y}" font-size="12.5" font-weight="700" fill="${pal.ink}">주요 수치</text>`)
+    y += 20
+    for (const s of out.summary) {
+      const lines = wrap(s, bodyFs, CW - 12)
+      if (y + lines.length * 15 > limit) break
+      parts.push(`<circle cx="${X0 + 3}" cy="${y - 4}" r="1.8" fill="${pal.subtle}"/>`)
+      lines.forEach((l, i) => parts.push(`<text x="${X0 + 12}" y="${y + i * 15}" font-size="${bodyFs}" fill="${pal.ink}">${esc(l)}</text>`))
+      y += lines.length * 15 + 5
+    }
+  }
+
+  const bg = settings.background === 'white' ? `<rect id="바탕색" width="${SIDE_W}" height="${H}" fill="${pal.paper}"/>` : ''
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${SIDE_W}" height="${H}" viewBox="0 0 ${SIDE_W} ${H}" font-family="${esc(FONT)}">`,
+    `<title>${esc(meta.title)}</title>`,
+    `<defs><clipPath id="${clipId}">${frameShapeSvg(frame)}</clipPath></defs>`,
+    bg,
+    `<g id="도판_${meta.number}_${esc(meta.title.replace(/[\s·()]+/g, '_'))}">`,
+    mapBlock(meta, out, frame, pal, siteSvg, clipId),
+    `<g id="정보">${parts.join('')}</g>`,
+    `<g id="축척_방위">${tools}</g>`,
+    `<g id="출처">${caption}</g>`,
     `</g></svg>`,
   ].join('')
 }
@@ -296,7 +426,9 @@ export function composePanelMode(meta: ComposeMeta, out: PanelOutput, frame: Fra
   const frameW = f2(rules.line.frame / unit)
   const font = rules.font ? `'${rules.font.replace(/['"<>&]/g, '')}', ${FONT}` : FONT
   const bg = settings.background === 'white' ? `<rect id="바탕색" x="${box.x}" y="${box.y}" width="${f1(W)}" height="${f1(H)}" fill="${pal.paper}"/>` : ''
-  const emptyNote = out.empty ? `<text x="${MAP_CX}" y="${MAP_CY}" font-size="${ty.v('label', 22)}" text-anchor="middle" fill="${pal.subtle}">${esc(out.empty)}</text>` : ''
+  const emptyNote = out.empty
+    ? `<text x="${MAP_CX}" y="${f1(MAP_CY + MAP_R * 0.32)}" font-size="${ty.v('label', 22)}" text-anchor="middle" fill="${pal.ink}" fill-opacity="0.7" stroke="${pal.paper}" stroke-width="8" stroke-linejoin="round" paint-order="stroke">${esc(out.empty)}</text>`
+    : ''
   const mm = (x: number) => f2(x * unit)
 
   return [
@@ -306,6 +438,7 @@ export function composePanelMode(meta: ComposeMeta, out: PanelOutput, frame: Fra
     `<g id="도판_${meta.number}_${esc(meta.title.replace(/[\s·()]+/g, '_'))}">`,
     nf ? '' : sq ? `<rect id="틀_바탕" x="${MAP_CX - hx}" y="${MAP_CY - hy}" width="${hx * 2}" height="${hy * 2}" fill="${pal.paper}"/>` : `<circle id="틀_바탕" cx="${MAP_CX}" cy="${MAP_CY}" r="${MAP_R}" fill="${pal.paper}"/>`,
     layers,
+    nf ? '' : `<g clip-path="url(#${clipId})">${rangeMarkSvg(frame, pal)}</g>`,
     out.hideBase || nf ? '' : `<g id="대지" clip-path="url(#${clipId})">${siteSvg}</g>`,
     nf
       ? ''

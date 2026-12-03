@@ -352,7 +352,8 @@ export interface AddEdit {
 
 // ───────────────────────── Phase 7 도판 ─────────────────────────
 
-export type FrameShape = 'circle' | 'square'
+/** circle 원형 / square 사각형 / fill 칸 채움 + 분석 범위 점선·바깥 흐림 (2026-12-03 사용자 결정 — 고라니 도판처럼) */
+export type FrameShape = 'circle' | 'square' | 'fill'
 export type PaletteId = 'default' | 'cvd' | 'mono' | 'paperSage' | 'paperNavy' | 'pastelBloom' | 'pastelSky' | 'pastelMint' | 'concrete' | 'brick' | 'wood' | 'metal' | 'night' | 'navy' | 'vividRed' | 'vividTeal' | 'theme'
 export type SiteMark = 'outline' | 'fill' | 'dot'
 
@@ -457,6 +458,12 @@ export interface DiagramSettings {
   compare?: string[]
   /** ⑥ 보기: 패널 모드 (2026-11-21 묶음 D2) — 제목·출처 없이 다이어그램만, 규칙대로. ⑥ 화면에만 (보드·리포트는 늘 보통 도판) */
   panelView?: boolean
+  /** 판형 (2026-12-03 사용자 결정: 고를 수 있게, 기본 A3 가로) — side A3 가로(왼쪽 지도 + 오른쪽 정보 열) / bottom 세로(지도 아래 제목·범례) */
+  sheetLayout?: 'side' | 'bottom'
+  /** 제목 아래 영문 부제 (처음엔 켬) */
+  subtitleEn?: boolean
+  /** 바탕도(가구·도로·물·녹지) 도판마다 켜고 끄기 (2026-12-03 사용자 결정) — 도판 id → 켬/끔, 없으면 도판 기본값(diagrams/basemap) */
+  baseMap?: Record<string, boolean>
   /** 패널 규칙 (프로젝트에 하나, 비운 칸은 처음 값) */
   panelRules?: PanelRulesEdit
   /** 도판 하나만 따로 (도판 id → 바꾼 칸만) */

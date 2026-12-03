@@ -98,7 +98,8 @@ function median(values: number[]): number {
 }
 
 function frameArea(f: Frame): number {
-  return f.shape === 'circle' ? Math.PI * f.R * f.R : 4 * f.R * f.R * (f.hx / MAP_R) * (f.hy / MAP_R)
+  // 칸 채움(fill)은 분석 범위가 원이라 원 넓이로 (바깥은 흐리게만 보임)
+  return f.shape === 'circle' || f.shape === 'fill' ? Math.PI * f.R * f.R : 4 * f.R * f.R * (f.hx / MAP_R) * (f.hy / MAP_R)
 }
 
 /**
@@ -510,7 +511,8 @@ export const PANELS: PanelDef[] = [
       const nearRank = [...nearCounts.entries()].sort((a, b) => b[1] - a[1])
       return {
         layers: [{ id: '건축물_용도', svg: grouped(bs.map((b) => ({ d: c.f.path(b.geom, false), key: useClass(b.use) })), styles) }, ...marks.layers],
-        legend: [...ids.filter((id) => counts.get(id)).map((id) => ({ color: styles[id].fill, label: `${styles[id].label}` })), ...marks.legend],
+        // 범례 수치 (2026-12-03 — 고라니 도판처럼 칸마다 동 수·비율)
+        legend: [...ids.filter((id) => counts.get(id)).map((id) => ({ color: styles[id].fill, label: `${styles[id].label}`, value: `${fmt(counts.get(id) ?? 0)}동 · ${pct(counts.get(id) ?? 0, inside.length)}%` })), ...marks.legend],
         summary: [
           `용도가 확인되는 ${fmt(known)}동 중 ${ranked.slice(0, 3).map((id) => `${label(id)} ${pct(counts.get(id) ?? 0, known)}%`).join(', ')}`,
           `용도 미상 ${pct(counts.get('unknown') ?? 0, inside.length)}% (최근 건물·미등재 건물일 수 있어 현장 확인 대상)`,
@@ -549,7 +551,14 @@ export const PANELS: PanelDef[] = [
       const decade = bins.map((b) => [b.label, years.filter(b.test).length] as const).sort((a, b) => b[1] - a[1])[0]
       return {
         layers: [{ id: '준공_연대', svg: grouped(bs.map((b) => ({ d: c.f.path(b.geom, false), key: keyOf(b) })), styles) }, ...marks.layers],
-        legend: [...bins.map((b, i) => ({ color: colors[i], label: b.label })), { color: c.pal.unknown, label: '미상' }, ...marks.legend],
+        legend: [
+          ...bins.map((b, i) => {
+            const n = years.filter(b.test).length
+            return { color: colors[i], label: b.label, value: `${fmt(n)}동 · ${pct(n, inside.length)}%` }
+          }),
+          { color: c.pal.unknown, label: '미상', value: `${fmt(inside.length - years.length)}동 · ${pct(inside.length - years.length, inside.length)}%` },
+          ...marks.legend,
+        ],
         summary: (years.length
           ? [
               `사용승인 연도가 확인되는 ${fmt(years.length)}동 중 30년 넘은(${cut}년 이전) 건물 ${pct(years.filter((y) => y < cut).length, years.length)}%`,
@@ -587,7 +596,14 @@ export const PANELS: PanelDef[] = [
       const fromAddr = inside.filter((b) => b.floorsFromAddr).length
       return {
         layers: [{ id: '층수', svg: grouped(all.map((b) => ({ d: c.f.path(b.geom, false), key: keyOf(b) })), styles) }, ...marks.layers],
-        legend: [...FLOOR_BINS.map((b, i) => ({ color: colors[i], label: b.label })), { color: c.pal.unknown, label: '미상' }, ...marks.legend],
+        legend: [
+          ...FLOOR_BINS.map((b, i) => {
+            const n = fl.filter((x) => b.test(x)).length
+            return { color: colors[i], label: b.label, value: `${fmt(n)}동 · ${pct(n, inside.length)}%` }
+          }),
+          { color: c.pal.unknown, label: '미상', value: `${fmt(inside.length - fl.length)}동 · ${pct(inside.length - fl.length, inside.length)}%` },
+          ...marks.legend,
+        ],
         summary: (fl.length
           ? [
               `층수가 확인되는 ${fmt(fl.length)}동: 1~2층 ${pct(fl.filter((n) => n <= 2).length, fl.length)}%, 3~5층 ${pct(fl.filter((n) => n >= 3 && n <= 5).length, fl.length)}%, 6층 이상 ${pct(fl.filter((n) => n >= 6).length, fl.length)}%`,

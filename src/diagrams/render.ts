@@ -2,7 +2,9 @@
 
 import { applyLabelEdits, editNote } from '../model/edits'
 import type { DiagramSettings, LabelEdit, PanelRules, Project } from '../model/types'
-import { composePanel, composePanelMode, siteMarkSvg, type PanelOutput } from './compose'
+import { composePanel, composePanelMode, composeSheetSide, siteMarkSvg, type PanelOutput } from './compose'
+import { baseMapSvg, baseOn } from './basemap'
+import { titleEn } from './titlesEn'
 import { rectHalf, ruleScale, scaleStrokes } from './panelRules'
 import type { DiagramData } from './data'
 import { makeFrame } from './frame'
@@ -22,7 +24,7 @@ export function can3d(id: string): boolean {
 }
 
 export const DEFAULT_SETTINGS: DiagramSettings = {
-  frame: 'circle',
+  frame: 'fill',
   palette: 'default',
   background: 'white',
   siteMark: 'outline',
@@ -40,6 +42,8 @@ export const DEFAULT_SETTINGS: DiagramSettings = {
   fieldStyle: 'smooth',
   windStyle: 'lines',
   terrainShade: true,
+  sheetLayout: 'side',
+  subtitleEn: true,
 }
 
 export function settingsOf(project: Project): DiagramSettings {
@@ -101,6 +105,11 @@ export async function renderPanel(
   } catch (e) {
     out = { layers: [], legend: [], summary: [], caption: '', empty: `그리는 중 오류: ${e instanceof Error ? e.message : String(e)}` }
   }
+  // 바탕도 (2026-12-03 사용자 결정, 도판마다 켜고 끄기): 가구·도로·물·녹지를 그림 맨 밑에
+  if (baseOn(settings, def.id) && !out.empty && !out.noFrame && !is3d(settings, def.id)) {
+    const base = baseMapSvg(data, frame, pal)
+    if (base) out = { ...out, layers: [{ id: '바탕도', svg: base }, ...out.layers] }
+  }
   // 학생이 고친 것 (2026-11-12): 뺀 자료 수·옮긴 표기 수를 캡션에, 표기는 글자를 찾아 옮기거나 숨김
   const labels = extra.labels ?? []
   const note = editNote(data.hidden?.applied ?? 0, labels.length)
@@ -114,11 +123,15 @@ export async function renderPanel(
       out = { ...out, caption: `${out.caption} · 3D로 그리지 못함: ${e instanceof Error ? e.message : String(e)}` }
     }
   }
-  const meta = { id: def.id, number: panelNumber(def.id), title: def.title, subtitle: `반경 ${R.toLocaleString('ko-KR')}m · ${date} 수집` }
+  const meta = { id: def.id, number: panelNumber(def.id), title: def.title, subtitle: `반경 ${R.toLocaleString('ko-KR')}m · ${date} 수집`, en: titleEn(def.id) }
   // 패널 모드: 그림 속 선 굵기를 규칙 단계로 바꾸고, 제목·출처 없이 mm 크기로
   if (rs) out = { ...out, layers: out.layers.map((l) => ({ ...l, svg: scaleStrokes(l.svg, rs.kl) })) }
   const svg = applyLabelEdits(
-    rs ? composePanelMode(meta, out, frame, settings, pal, site, { rules: rs.rules, unit: rs.unit, ty }) : composePanel(meta, out, frame, settings, pal, site, ty),
+    rs
+      ? composePanelMode(meta, out, frame, settings, pal, site, { rules: rs.rules, unit: rs.unit, ty })
+      : (settings.sheetLayout ?? 'side') === 'side'
+        ? composeSheetSide(meta, out, frame, settings, pal, site, ty)
+        : composePanel(meta, out, frame, settings, pal, site, ty),
     labels,
   )
   return { id: def.id, svg, out }
