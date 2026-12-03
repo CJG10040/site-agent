@@ -14,6 +14,7 @@ import type { NetworkResult } from '../sources/network'
 import { laneStyle } from '../sources/hdMap'
 import type { NgiiKey } from '../sources/ngiiMap'
 import { pickSig, pickState, pickText, selectNgii, supplementBridges, supplementSpots, type Picks } from '../model/sourcePick'
+import { checkSpots } from '../model/spotCheck'
 import { isPlaceholderStop } from '../sources/transit'
 import type { WindResult } from '../sources/wind'
 import { centroidOf } from './frame'
@@ -144,6 +145,8 @@ export interface NgiiData {
   walkLines: { geom: Lines; width: number | null }[]
   contours: { geom: Lines; z: number; major: boolean }[]
   spots: { lon: number; lat: number; z: number; benchmark?: string }[]
+  /** 주변 자료와 맞지 않게 튀어 뺀 표고점 (model/spotCheck, 2026-12-03) — near = 주변 증거 끝 높이 */
+  spotsDropped?: { lon: number; lat: number; z: number; near: number }[]
   /** 옹벽·석축·제방: '상단' 선은 그린 방향의 오른쪽이 낮은 쪽 */
   walls: { geom: Lines; kind: string; top: boolean; h: number | null }[]
   cutfill: { geom: Lines; kind: string; top: boolean }[]
@@ -636,9 +639,13 @@ export function buildDiagramData(project: Project): DiagramData | null {
       nfeats(id)
         .filter((f) => f.geometry?.type === 'Point')
         .map((f) => ({ c: (f.geometry as { coordinates: number[] }).coordinates, p: f.properties }))
-    // 표고점: 1:1,000을 골라도 1:1,000 자료가 성긴 곳은 1:5,000 표고점을 보탬 (2026-12-03)
-    const spotFeats = nfeats('ngii:spot')
-    const spotAll = [...spotFeats, ...supplementSpots(project, st, { contour: nfeats('ngii:contour'), spot: spotFeats })]
+    // 표고점: 주변 1:1,000·1:5,000 등고선·표고점과 맞지 않게 튀는 점은 뺌(model/spotCheck) → 그다음 1:1,000을 골라도
+    // 1:1,000 자료가 성긴 곳은 1:5,000 표고점을 보탬 (2026-12-03). 튀는 점을 먼저 빼야 그 옆 1:5,000 점이 들어옴
+    const spotChk = checkSpots(project, st.ctx, nfeats('ngii:spot'))
+    const spotFeats = spotChk.keep
+    const spotExtra = checkSpots(project, st.ctx, supplementSpots(project, st, { contour: nfeats('ngii:contour'), spot: spotFeats }))
+    const spotAll = [...spotFeats, ...spotExtra.keep]
+    const spotsDropped = [...spotChk.dropped, ...spotExtra.dropped].map(({ lon, lat, z, near }) => ({ lon, lat, z, near }))
     ngii = {
       sheets: sheetFeats.map((f) => ({
         code: str(f.properties.code),
@@ -659,6 +666,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
           const c = (f.geometry as { coordinates: number[] }).coordinates
           return { lon: c[0], lat: c[1], z: Number(f.properties.z), ...(f.properties.benchmark ? { benchmark: str(f.properties.benchmark) } : {}) }
         }),
+      spotsDropped,
       walls: lines('ngii:wall').map((f) => ({ geom: f.geometry as Lines, kind: str(f.properties.kind), top: f.properties.top !== false, h: num(f.properties.h) })),
       cutfill: lines('ngii:cutfill').map((f) => ({ geom: f.geometry as Lines, kind: str(f.properties.kind), top: f.properties.top !== false })),
       centers: lines('ngii:center').map((f) => ({ geom: f.geometry as Lines, width: num(f.properties.width), lanes: num(f.properties.lanes), name: str(f.properties.name) })),

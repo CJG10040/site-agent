@@ -1206,9 +1206,20 @@ function contourSvg(c: PanelCtx, t: TerrainAnalysis, interval?: number): { svg: 
   }
 }
 
-function terrainCaption(t: TerrainAnalysis, extra = ''): string {
+/** 튀어서 뺀 표고점 안내 (수치지도 지형일 때) */
+function spotDropNote(d: DiagramData): string {
+  const s = d.ngii?.spotsDropped ?? []
+  if (!s.length) return ''
+  const ex = s
+    .slice(0, 2)
+    .map((p) => `${fmt(p.z, 1)}m — 주변 ${fmt(p.near, 1)}m`)
+    .join(', ')
+  return ` · 주변 등고선·표고점과 맞지 않게 혼자 튀는 표고점 ${fmt(s.length)}개(${ex}${s.length > 2 ? ' 등' : ''})는 잘못 찍혔거나 구조물 위 값으로 보고 뺌`
+}
+
+function terrainCaption(t: TerrainAnalysis, extra = '', d?: DiagramData): string {
   if (t.grid.source === 'map')
-    return `국토지리정보원 수치지도${t.grid.version ? `(${t.grid.version}년)` : ''} 등고선·표고점으로 만든 대지 주변 2m 지형에 옹벽·석축 높이를 단차로 넣음(낮은 쪽은 선 방향 규칙), 그 밖은 10m 격자 · 도판은 5m 칸 · 높이는 대지 중심 = 0m 상대값${extra} · 등고선 사이 1m 안팎은 정확하지 않음 · 참고용`
+    return `국토지리정보원 수치지도${t.grid.version ? `(${t.grid.version}년)` : ''} 등고선·표고점으로 만든 대지 주변 2m 지형에 옹벽·석축 높이를 단차로 넣음(낮은 쪽은 선 방향 규칙), 그 밖은 10m 격자 · 도판은 5m 칸 · 높이는 대지 중심 = 0m 상대값${extra}${d ? spotDropNote(d) : ''} · 등고선 사이 1m 안팎은 정확하지 않음 · 참고용`
   return t.grid.source === 'ngii'
     ? `국토지리정보원 연속수치지형도 등고선·표고점으로 만든 10m 격자(${t.grid.version ?? ''}) · 높이는 대지 중심 = 0m 상대값${extra} · 옹벽·계단처럼 10m보다 작은 지형은 나타나지 않음 · 참고용`
     : `${terrainSourceNote(t.grid.source)} · 높이는 대지 중심 = 0m 상대값${extra}`
@@ -1322,7 +1333,7 @@ export const TERRAIN_PANELS: PanelDef[] = [
           `대지 안 높낮이 차 ${rangeText(t.site.range, !!t.fine)}`,
           walls.length ? `옹벽·석축·제방 ${fmt(walls.length)}곳 (높이 ${(() => { const hs = walls.map((w) => w.h ?? 0).filter((h) => h > 0); return hs.length ? `${fmt(Math.min(...hs), 1)}~${fmt(Math.max(...hs), 1)}m` : '미상' })()})` : '',
         ].filter(Boolean),
-        caption: terrainCaption(t, c.st.terrainShade ? ` · 음영은 북서쪽 위에서 빛을 비춘 모습(높이 ${hillshadeExaggeration(t.grid.cell)}배 과장, 읽기를 돕는 표현)` : ''),
+        caption: terrainCaption(t, c.st.terrainShade ? ` · 음영은 북서쪽 위에서 빛을 비춘 모습(높이 ${hillshadeExaggeration(t.grid.cell)}배 과장, 읽기를 돕는 표현)` : '', c.d),
       }
     },
   },
@@ -1414,7 +1425,7 @@ export const TERRAIN_PANELS: PanelDef[] = [
           maxNear > 0 ? `대지 30m 안을 지나는 물길: 위쪽에서 약 ${ha(maxNear)}의 빗물이 모여 지남 — 배수·입구 높이 검토` : '대지 30m 안을 지나는 큰 물길 없음 (지형 기준)',
           pondCells ? `둘레보다 0.3m 이상 낮아 물이 고일 수 있는 곳 약 ${ha(pondCells * cellA)}${pondNear ? ' — 대지 15m 안에도 있음' : ''}` : '',
         ].filter(Boolean),
-        caption: `${terrainCaption(t)} · 경사는 50m로 평활한 값(옹벽 같은 작은 단차는 경사로 잡히지 않음) · 물길은 지형만으로 계산(웅덩이는 채워 흘려보냄, 8방향 가장 가파른 쪽) — 하수관·도로 배수·건물은 반영 안 함 · 침수 흔적은 생활안전지도에서 확인`,
+        caption: `${terrainCaption(t, '', c.d)} · 경사는 50m로 평활한 값(옹벽 같은 작은 단차는 경사로 잡히지 않음) · 물길은 지형만으로 계산(웅덩이는 채워 흘려보냄, 8방향 가장 가파른 쪽) — 하수관·도로 배수·건물은 반영 안 함 · 침수 흔적은 생활안전지도에서 확인`,
       }
     },
   },
