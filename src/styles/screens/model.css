@@ -79,6 +79,20 @@
   font-size: var(--fs-xs);
 }
 
+/* 모형 생성·판 계산 막대 (2026-12-03): 도판처럼 설정을 바꿔도 바로 만들지 않고 버튼으로. 옆 칸 맨 위에 붙어 있음 */
+.workbench-side > .gen-bar.model-gen {
+  top: -16px;
+  margin: 0;
+}
+
+.contour-keep {
+  display: contents;
+}
+
+.contour-keep[hidden] {
+  display: none;
+}
+
 .workbench-actions {
   display: flex;
   flex-direction: column;

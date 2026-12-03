@@ -1,7 +1,7 @@
 // 15-B 콘타 모형 작업대 (⑩ 3D 모형 '콘타 모형' 탭): 축척·판 두께·모형 크기·재료 판·도로 처리 → 판 계산(작업자 스레드)
 // → 3D 조립 모습·레이저 판 도면 미리보기 → 라이노 .3dm (mm). 설정은 프로젝트에 저장.
 
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { DiagramData } from '../diagrams/data'
 import type { ContourPlan } from '../export/contour'
 import {
@@ -96,65 +96,63 @@ export default function ContourBench({ data, baseName, meta, settings, onSetting
   const [frac, setFrac] = useState<number | null>(null)
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
-  // 범위·어림 치수(하천 깊이 포함)가 바뀌면 대지 모형(지형·도로·건물)을 다시
+  // 판 계산 (2026-12-03 사용자 요청: 도판처럼): 축척·두께·크기·재료 판·도로·어림 치수를 바꿔도 바로 다시 계산하지 않고 '판 계산'을 눌러야.
+  // 화면에 들어가도 알아서 계산하지 않음. 설정은 고르는 대로 저장되고, 계산한 판과 다르면 위 막대에 '바뀜' 표시.
   const [riverN, setRiverN] = useState(0)
   const dimsKey = JSON.stringify(modelDims ?? {})
-  useEffect(() => {
-    if (half === null) return
-    let alive = true
-    setModel(null)
-    setPlan(null)
+  const modelSig = `${half}|${dimsKey}`
+  const planSig = JSON.stringify([half, dimsKey, s.scale, s.thickness, s.sheetW, s.sheetH, s.roads])
+  /** 대지 모형(지형·도로·건물)은 범위·어림 치수·자료가 같으면 다시 쓰고 판만 다시 계산 */
+  const modelFor = useRef<{ data: DiagramData; sig: string } | null>(null)
+  const [built, setBuilt] = useState<{ data: DiagramData; sig: string } | null>(null)
+  const [calc, setCalc] = useState(false)
+  const runRef = useRef(0)
+  const jobRef = useRef<ReturnType<typeof runContour> | null>(null)
+  useEffect(
+    () => () => {
+      runRef.current++
+      jobRef.current?.cancel()
+    },
+    [],
+  )
+  const generate = async () => {
+    if (half === null || calc || busy) return
+    jobRef.current?.cancel()
+    const run = ++runRef.current
+    const next = { data, sig: planSig }
+    setCalc(true)
     setErr(null)
-    setProgress('지형·도로·건물 모으는 중')
-    void (async () => {
-      await new Promise((r) => setTimeout(r, 30))
-      try {
-        const m = await buildModelFor(data, half, { dims: modelDims })
-        if (alive) {
-          setModel(m)
-          setRiverN(m.rivers.length)
-        }
-      } catch (e) {
-        if (alive) {
-          setErr(`모형 자료를 만들지 못했습니다: ${e instanceof Error ? e.message : String(e)}`)
-          setProgress(null)
-        }
+    setMsg(null)
+    try {
+      let m = model
+      if (!m || modelFor.current?.data !== data || modelFor.current.sig !== modelSig) {
+        setProgress('지형·도로·건물 모으는 중')
+        await new Promise((r) => setTimeout(r, 30))
+        m = await buildModelFor(data, half, { dims: modelDims })
+        if (run !== runRef.current) return
+        modelFor.current = { data, sig: modelSig }
+        setModel(m)
+        setRiverN(m.rivers.length)
       }
-    })()
-    return () => {
-      alive = false
+      setProgress('판 계산 준비')
+      const job = runContour(contourInputOf(m, s), setProgress)
+      jobRef.current = job
+      const p = await job.promise
+      if (run !== runRef.current) return
+      setPlan(p)
+      setBuilt(next)
+      setProgress(null)
+    } catch (e) {
+      if (run !== runRef.current || (e instanceof Error && e.message === 'cancelled')) return
+      setErr(`${modelFor.current?.data === data ? '판을 계산하지' : '모형 자료를 만들지'} 못했습니다: ${e instanceof Error ? e.message : String(e)}`)
+      setProgress(null)
+    } finally {
+      if (run === runRef.current) setCalc(false)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, half, dimsKey])
-
-  // 판 계산 (작업자 스레드, 설정을 바꾸면 앞 계산은 멈춤)
-  useEffect(() => {
-    if (!model) return
-    setPlan(null)
-    setErr(null)
-    setProgress('판 계산 준비')
-    let job: ReturnType<typeof runContour> | null = null
-    const timer = setTimeout(() => {
-      job = runContour(contourInputOf(model, s), setProgress)
-      job.promise.then(
-        (p) => {
-          setPlan(p)
-          setProgress(null)
-        },
-        (e: Error) => {
-          if (e.message === 'cancelled') return
-          setErr(`판을 계산하지 못했습니다: ${e.message}`)
-          setProgress(null)
-        },
-      )
-    }, 250)
-    return () => {
-      clearTimeout(timer)
-      job?.cancel()
-    }
-    // 크기는 model(half)로 들어옴
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, s.scale, s.thickness, s.sheetW, s.sheetH, s.roads])
+  }
+  const dataChanged = !!built && built.data !== data
+  const settingsChanged = !!built && built.sig !== planSig
+  const stale = !built || dataChanged || settingsChanged
 
   const download = async () => {
     if (!plan) return
@@ -186,6 +184,23 @@ export default function ContourBench({ data, baseName, meta, settings, onSetting
   return (
     <div className="workbench-body">
       <aside className="workbench-side">
+        <div className={`gen-bar model-gen${stale && !calc ? ' dirty' : ''}`} role="status" aria-live="polite">
+          <button type="button" className="btn primary" disabled={half === null || calc || !!busy} onClick={() => void generate()}>
+            {calc ? '판 계산 중…' : '판 계산'}
+          </button>
+          <span className="small">
+            {calc
+              ? `${progress ?? '준비 중'}…`
+              : half === null
+                ? '모형 크기를 먼저 정하세요'
+                : !built
+                  ? "아직 판을 계산하지 않았습니다 — 설정을 고른 뒤 '판 계산'을 누르세요 (알아서 계산하지 않음)"
+                  : stale
+                    ? `${[dataChanged ? '자료' : '', settingsChanged ? '설정' : ''].filter(Boolean).join('·')}이 바뀌었습니다 — '판 계산'을 누르면 반영 (내려받기는 그다음)`
+                    : <span className="muted">지금 설정으로 계산한 판입니다</span>}
+          </span>
+        </div>
+
         <section>
           <h3>축척</h3>
           <div className="segmented small" role="radiogroup" aria-label="축척">
@@ -261,8 +276,9 @@ export default function ContourBench({ data, baseName, meta, settings, onSetting
         )}
 
         <section>
-          <h3>만들어지는 것</h3>
+          <h3>만들어지는 것{stale && plan ? <span className="muted small"> (계산한 판 기준)</span> : null}</h3>
           {progress && <p className="muted small">{progress}…</p>}
+          {!plan && !calc && !err && <p className="muted small">'판 계산'을 누르면 판 수·재료 판 수가 나옵니다.</p>}
           {err && <p className="notice error">{err}</p>}
           {plan && (
             <table className="workbench-stats">
@@ -323,9 +339,10 @@ export default function ContourBench({ data, baseName, meta, settings, onSetting
         </section>
 
         <section className="workbench-actions">
-          <button type="button" className="btn primary" disabled={!plan || !!busy} onClick={() => void download()}>
+          <button type="button" className="btn primary" disabled={!plan || stale || calc || !!busy} onClick={() => void download()}>
             {busy ? `만드는 중… ${busy}${frac !== null ? ` ${Math.round(frac * 100)}%` : ''}` : '라이노 .3dm 내려받기 (판 도면 + 조립 안내)'}
           </button>
+          {stale && plan && !busy && <p className="muted small">설정·자료가 바뀌어 '판 계산'을 누른 뒤 받을 수 있습니다.</p>}
           {msg && <p className={`notice ${msg.kind === 'error' ? 'error' : 'ok'}`}>{msg.text}</p>}
           <p className="muted small">
             선 색: <span className="laser-swatch outer" /> 외곽 자르기(분홍) · <span className="laser-swatch inner" /> 구멍 자르기(빨강) · <span className="laser-swatch engrave" /> 새김(파랑). 단위 mm, 판마다 레이어.
@@ -350,7 +367,7 @@ export default function ContourBench({ data, baseName, meta, settings, onSetting
           {view === '3d' && <span className="muted small">끌어서 돌리기 · 휠로 확대 · 판 높이는 실제 등고 간격</span>}
         </div>
         {!plan ? (
-          <div className="model-preview-empty muted">{err ? '계산하지 못했습니다' : `${progress ?? '준비 중'}…`}</div>
+          <div className="model-preview-empty muted">{err ? '계산하지 못했습니다' : calc ? `${progress ?? '준비 중'}…` : "'판 계산'을 누르면 여기에 조립 모습·판 도면이 보입니다"}</div>
         ) : view === '3d' ? (
           <Suspense fallback={<p className="model-preview-note">3D 미리보기 불러오는 중…</p>}>
             <ModelPreview plan={plan} />

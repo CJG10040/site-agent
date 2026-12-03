@@ -56,6 +56,10 @@ const fmt = (n: number, d = 0) => n.toLocaleString('ko-KR', { maximumFractionDig
 
 export default function ModelWorkbench({ data, baseName, meta, halfRange, initialHalf, asPage = false, onClose, onExported, contour, onContour, render, onRender, vworldKey = '', modelDims, onModelDims, law = null }: Props) {
   const [tab, setTab] = useState<Tab>('render')
+  const [contourOpened, setContourOpened] = useState(false)
+  useEffect(() => {
+    if (tab === 'contour') setContourOpened(true)
+  }, [tab])
   const [half, setHalf] = useState(initialHalf)
   // 조사 반경이 바뀌어 범위 밖이 되면 범위 안으로
   useEffect(() => {
@@ -100,33 +104,6 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
     }
   }, [busy, onClose, asPage])
 
-  // 범위·어림 치수(하천 깊이 포함)가 바뀌면 모형을 다시 만듦
-  const dimsKey = JSON.stringify(modelDims ?? {})
-  const lawKey = JSON.stringify(law)
-  useEffect(() => {
-    let alive = true
-    setBuilding(true)
-    setModel(null)
-    setPreviewInfo(null)
-    void (async () => {
-      await new Promise((r) => setTimeout(r, 30))
-      try {
-        // ⑪ 건축 가능 영역 (못 그려도 모형은 그대로)
-        const envelope = law ? await envelopeForModel(data, law).catch(() => null) : null
-        const m = await buildModelFor(data, half, { dims: modelDims, envelope })
-        if (alive) setModel(m)
-      } catch (e) {
-        if (alive) setMsg({ kind: 'error', text: `모형을 만들지 못했습니다: ${e instanceof Error ? e.message : String(e)}` })
-      } finally {
-        if (alive) setBuilding(false)
-      }
-    })()
-    return () => {
-      alive = false
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, half, dimsKey, lawKey])
-
   // 15-C 단계·항목: 끈 항목을 비운 모형으로 물체 수·미리보기·내려받기
   const [rs, setRs] = useState<RenderModelSettings>(() => render ?? { level: 'detail', items: itemsOfLevel('detail') })
   useEffect(() => {
@@ -138,9 +115,54 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
   }
   const itemsKey = [...rs.items].sort().join(',')
   const custom = itemsKey !== [...itemsOfLevel(rs.level)].sort().join(',')
+
+  // 모형 생성 (2026-12-03 사용자 요청: 도판처럼): 범위·디테일 항목·어림 치수를 바꿔도 바로 다시 만들지 않고, '모형 생성'을 눌러야 만듦.
+  // 화면에 들어가도 알아서 만들지 않음. 설정은 고르는 대로 저장되고, 만든 모형과 다르면 위 막대에 '바뀜' 표시.
+  // 재질·항공사진은 내려받을 때만 쓰여 생성과 상관없음.
+  const dimsKey = JSON.stringify(modelDims ?? {})
+  const lawKey = JSON.stringify(law)
+  const baseSig = `${half}|${dimsKey}|${lawKey}`
+  /** 만든 모형이 어떤 자료·설정으로 만들어졌는지 (항목만 바뀌면 다시 만들지 않고 거르기만) */
+  const [built, setBuilt] = useState<{ data: DiagramData; base: string; items: string[]; itemsKey: string; half: number; level: RenderLevel } | null>(null)
+  const buildRun = useRef(0)
+  useEffect(
+    () => () => {
+      buildRun.current++
+    },
+    [],
+  )
+  const generate = async () => {
+    if (building || busy) return
+    const run = ++buildRun.current
+    const next = { data, base: baseSig, items: [...rs.items], itemsKey, half, level: rs.level }
+    setMsg(null)
+    if (model && built && built.data === data && built.base === baseSig) {
+      setBuilt(next)
+      return
+    }
+    setBuilding(true)
+    setPreviewInfo(null)
+    try {
+      await new Promise((r) => setTimeout(r, 30))
+      // ⑪ 건축 가능 영역 (못 그려도 모형은 그대로)
+      const envelope = law ? await envelopeForModel(data, law).catch(() => null) : null
+      const m = await buildModelFor(data, half, { dims: modelDims, envelope })
+      if (run !== buildRun.current) return
+      setModel(m)
+      setBuilt(next)
+    } catch (e) {
+      if (run === buildRun.current) setMsg({ kind: 'error', text: `모형을 만들지 못했습니다: ${e instanceof Error ? e.message : String(e)}` })
+    } finally {
+      if (run === buildRun.current) setBuilding(false)
+    }
+  }
+  const dataChanged = !!built && built.data !== data
+  const settingsChanged = !!built && (built.base !== baseSig || built.itemsKey !== itemsKey)
+  const stale = !built || dataChanged || settingsChanged
+
   const counts = useMemo(() => (model ? itemCounts(model) : null), [model])
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const shown = useMemo(() => (model ? filterModel(model, rs.items) : null), [model, itemsKey])
+  const shown = useMemo(() => (model && built ? filterModel(model, built.items) : null), [model, built?.itemsKey])
   // 미리보기는 항목을 연달아 끄고 켤 때 매번 다시 그리지 않게 조금 기다렸다가
   const [previewModel, setPreviewModel] = useState<SiteModel | null>(null)
   useEffect(() => {
@@ -153,8 +175,12 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown])
   const stats = useMemo(() => (shown ? modelStats(shown) : null), [shown])
-  const levelLabel = LEVELS.find((l) => l.id === rs.level)?.label ?? ''
-  const name = `${baseName}_3D_${radiusLabel(half)}_${levelLabel}${custom ? '_고침' : ''}`
+  // 파일 이름은 만든 모형 기준
+  const bHalf = built?.half ?? half
+  const bLevel = built?.level ?? rs.level
+  const bCustom = built ? built.itemsKey !== [...itemsOfLevel(bLevel)].sort().join(',') : custom
+  const levelLabel = LEVELS.find((l) => l.id === bLevel)?.label ?? ''
+  const name = `${baseName}_3D_${radiusLabel(bHalf)}_${levelLabel}${bCustom ? '_고침' : ''}`
 
   // 렌더 재질 (2026-11-16): 방식은 학생이 고름, 항공사진은 키가 있을 때만
   const material: MaterialStyle = rs.material ?? 'tex'
@@ -244,7 +270,7 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
   }
   const downloadDxf = () => {
     if (!shown) return
-    downloadBlob(`${baseName}_평면_${radiusLabel(half)}.dxf`, new Blob([siteModelToDxf(shown, meta)], { type: 'application/dxf' }))
+    downloadBlob(`${baseName}_평면_${radiusLabel(bHalf)}.dxf`, new Blob([siteModelToDxf(shown, meta)], { type: 'application/dxf' }))
     onExported?.()
     setMsg({ kind: 'ok', text: 'DXF(평면 밑그림)를 내려받았습니다.' })
   }
@@ -275,6 +301,21 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
       {tab === 'render' ? (
         <div className="workbench-body">
           <aside className="workbench-side">
+            <div className={`gen-bar model-gen${stale && !building ? ' dirty' : ''}`} role="status" aria-live="polite">
+              <button type="button" className="btn primary" disabled={building || !!busy} onClick={() => void generate()}>
+                {building ? '모형 만드는 중…' : '모형 생성'}
+              </button>
+              <span className="small">
+                {building
+                  ? '범위가 넓거나 자세히면 몇십 초 걸릴 수 있습니다'
+                  : !built
+                    ? "아직 모형을 만들지 않았습니다 — 설정을 고른 뒤 '모형 생성'을 누르세요 (알아서 만들지 않음)"
+                    : stale
+                      ? `${[dataChanged ? '자료' : '', settingsChanged ? '설정' : ''].filter(Boolean).join('·')}이 바뀌었습니다 — '모형 생성'을 누르면 반영 (내려받기는 그다음)`
+                      : <span className="muted">지금 설정으로 만든 모형입니다</span>}
+              </span>
+            </div>
+
             <section>
               <h3>범위</h3>
               <RangeSlider
@@ -326,18 +367,19 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
                   <div key={l.id} className="model-item-group">
                     <span className="label small">{l.id === 'light' ? '가벼움' : `${l.label}에 더함`}</span>
                     {MODEL_ITEMS.filter((it) => it.level === l.id).map((it) => {
-                      const n = counts?.[it.id] ?? 0
+                      // 모형을 만들기 전에는 개수를 몰라 모두 고를 수 있게
+                      const n = counts ? (counts[it.id] ?? 0) : null
                       const on = rs.items.includes(it.id)
                       return (
-                        <label key={it.id} className={`check-row small${n ? '' : ' muted'}`}>
+                        <label key={it.id} className={`check-row small${n !== 0 ? '' : ' muted'}`}>
                           <input
                             type="checkbox"
-                            checked={on && n > 0}
-                            disabled={!n || !!busy}
+                            checked={on && n !== 0}
+                            disabled={n === 0 || !!busy}
                             onChange={(e) => setRender({ ...rs, items: e.target.checked ? [...rs.items, it.id] : rs.items.filter((x) => x !== it.id) })}
                           />
                           {it.label}
-                          <span className="muted">{n ? (it.unit ? ` ${fmt(n)}${it.unit}` : '') : ' 자료 없음'}</span>
+                          <span className="muted">{n === null ? '' : n ? (it.unit ? ` ${fmt(n)}${it.unit}` : '') : ' 자료 없음'}</span>
                         </label>
                       )
                     })}
@@ -350,8 +392,9 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
             {onModelDims && <ModelDimsPanel value={modelDims} onChange={onModelDims} disabled={!!busy} />}
 
             <section>
-              <h3>들어가는 것</h3>
+              <h3>들어가는 것{stale && stats ? <span className="muted small"> (만든 모형 기준)</span> : null}</h3>
               {building && <p className="muted small">모형 만드는 중…</p>}
+              {!built && !building && <p className="muted small">'모형 생성'을 누르면 물체 수·예상 파일 크기가 나옵니다.</p>}
               {stats && (
                 <table className="workbench-stats">
                   <tbody>
@@ -415,7 +458,7 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
             </section>
 
             <section className="workbench-actions">
-              <button type="button" className="btn primary" disabled={!shown || !!busy} onClick={() => void download3dm()}>
+              <button type="button" className="btn primary" disabled={!shown || stale || building || !!busy} onClick={() => void download3dm()}>
                 {busy ? `만드는 중…${frac !== null ? ` ${Math.round(frac * 100)}%` : ''}` : '라이노 .3dm 내려받기'}
               </button>
               {busy && (
@@ -432,13 +475,14 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
                 </div>
               )}
               {withTextures && (
-                <button type="button" className="btn small" disabled={!shown || !!busy} onClick={() => void downloadTextures()}>
+                <button type="button" className="btn small" disabled={!shown || stale || building || !!busy} onClick={() => void downloadTextures()}>
                   무늬 이미지 따로 받기 (ZIP)
                 </button>
               )}
-              <button type="button" className="btn small" disabled={!shown || !!busy} onClick={downloadDxf}>
+              <button type="button" className="btn small" disabled={!shown || stale || building || !!busy} onClick={downloadDxf}>
                 DXF (평면 밑그림)
               </button>
+              {stale && built && !busy && <p className="muted small">설정·자료가 바뀌어 '모형 생성'을 누른 뒤 받을 수 있습니다.</p>}
               {msg && <p className={`notice ${msg.kind === 'error' ? 'error' : 'ok'}`}>{msg.text}</p>}
             </section>
           </aside>
@@ -456,12 +500,16 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
                 <ModelPreview model={previewModel} onReady={setPreviewInfo} />
               </Suspense>
             ) : (
-              <div className="model-preview-empty muted">{building ? '모형 만드는 중…' : '미리보기를 끈 상태'}</div>
+              <div className="model-preview-empty muted">{building ? '모형 만드는 중…' : !showPreview ? '미리보기를 끈 상태' : "'모형 생성'을 누르면 여기에 3D로 보입니다"}</div>
             )}
           </main>
         </div>
-      ) : (
-        <ContourBench data={data} baseName={baseName} meta={meta} settings={contour} onSettings={onContour} onExported={onExported} modelDims={modelDims} />
+      ) : null}
+      {/* 콘타 탭은 한 번 열면 계속 붙여 둠 — 탭을 오가도 계산한 판이 남게 (2026-12-03 판 계산 버튼) */}
+      {contourOpened && (
+        <div className="contour-keep" hidden={tab !== 'contour'}>
+          <ContourBench data={data} baseName={baseName} meta={meta} settings={contour} onSettings={onContour} onExported={onExported} modelDims={modelDims} />
+        </div>
       )}
     </div>
   )
