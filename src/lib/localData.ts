@@ -152,7 +152,11 @@ async function scan(root: FsDir): Promise<LocalIndex> {
             const base = e.name.split('/').pop() ?? e.name
             const lb = base.toLowerCase()
             const get = async () => new File([(await readZipEntry(await h.getFile(), e)) as BlobPart], base)
-            if (lb.endsWith('.zip') && code9(base) === undefined && code8(base)) {
+            if (lb.endsWith('.zip') && code9(base)) {
+              // 1:1,000 SHP 묶음(2MAP1000_SHP_…) 안 도엽 ZIP (2026-12-03)
+              items.push({ kind: 'ngii1', path: `${p} › ${base}`, name: base, code: code9(base), year: yearOf(base), size: e.size, get })
+              n++
+            } else if (lb.endsWith('.zip') && code8(base)) {
               items.push({ kind: 'ngii5', path: `${p} › ${base}`, name: base, code: code8(base), year: yearOf(base), size: e.size, get })
               n++
             } else if (/\.(ngi|nda)$/.test(lb) && code9(base)) {
@@ -262,8 +266,9 @@ export function itemsForSite(index: LocalIndex, center: [number, number], radius
   const need1 = new Set(sheets1000Around(center[0], center[1], radiusM))
   const s5 = latest(index.items.filter((i) => i.kind === 'ngii5' && i.code && need5.includes(i.code)))
   const s1raw = index.items.filter((i) => i.kind === 'ngii1' && i.code && need1.has(i.code))
-  // 1:1,000은 같은 도엽의 .ngi·.nda가 같은 연도로 짝
-  const s1 = latest(s1raw)
+  // 1:1,000은 같은 도엽의 .ngi·.nda가 같은 연도로 짝. 같은 도엽이 NGI와 SHP(ZIP)로 다 있으면 NGI만(겹쳐 넣지 않게)
+  const hasNgi = new Set(s1raw.filter((i) => /\.ngi$/i.test(i.name)).map((i) => i.code))
+  const s1 = latest(s1raw.filter((i) => !(/\.zip$/i.test(i.name) && hasNgi.has(i.code))))
   return { sheets5: s5, sheets1: s1, hd: index.items.filter((i) => i.kind === 'hd'), missing5: need5.filter((c) => !s5.some((i) => i.code === c)) }
 }
 

@@ -5,6 +5,12 @@
 //  - 높이: 첫 삼각망의 선 위 높이를 가운데로 위·아래 h/2씩. 30m 안 같은 쪽에 표고점이 있으면 그 높이에 맞게 옮긴다(±h/2 안).
 //  처음엔 선에서 멀어질수록 줄어드는 단차를 더했으나 옹벽 양옆에 도랑·둑 같은 굴곡이 생겨 이 방식으로 바꿈(2026-11-11).
 // 등고선 사이 1m 안팎의 높낮이는 원자료에 없으므로 여전히 정확하지 않다.
+// 평평한 삼각형 보정(2026-12-03): 같은 높이 등고선끼리 이은 삼각형은 판처럼 평평해져 지형이 계단이 된다(광주 서구 시험에서 칸의 30~37%).
+//  - 4m 칸에서 등고선을 벽으로 두고 이웃 등고선까지 '벽을 넘지 않는 거리'의 비율로 높이를 매긴 면(contourFill)을 만들어,
+//    평평한 삼각형 안에 6m 간격으로 그 높이의 점을 더해 삼각망을 다시 만든다 — 골짜기 끝은 아래 등고선 쪽으로 내려가고 등성이는 이어진다.
+//    (라플라스 방정식으로 메우는 방법을 먼저 써 봤으나 한 높이 등고선에 둘러싸이고 좁은 틈으로만 이어진 곳이 그대로 평평해 바꿈)
+//  - 한 높이 등고선에만 둘러싸인 곳(산꼭대기·움푹한 곳)은 바깥이 낮으면 올리고 높으면 내린다(가운데서 등고선 간격의 45%까지).
+//  - 더한 점은 원래 등고선 높이 ± 간격의 90% 안에서만 — 이웃 등고선을 넘지 않는다.
 
 import Delaunator from 'delaunator'
 import type { NgiiData } from '../diagrams/data'
@@ -17,6 +23,9 @@ const MAX_EDGE = 300
 const PAD = 250
 const BREAK_OFFSET = 0.3
 const BREAK_STEP = 3
+/** 평평한 삼각형에 더하는 점 간격(m)과 높이 면 칸(m) */
+const FLAT_STEP = 6
+const LAP_CELL = 4
 
 type P = [number, number]
 
@@ -33,10 +42,9 @@ interface Spec {
 }
 
 /** 점들로 들로네 삼각망을 만들어 칸 가운데 높이를 선형 보간 (삼각망 밖·긴 변은 NaN) */
-function tinGrid(xs: number[], zs: number[], g: Spec): Float32Array {
+function tinGrid(xs: number[], zs: number[], g: Spec, del = new Delaunator(Float64Array.from(xs))): Float32Array {
   const { x0, y0, nx, ny, cell } = g
   const z = new Float32Array(nx * ny).fill(NaN)
-  const del = new Delaunator(Float64Array.from(xs))
   const tri = del.triangles
   for (let t = 0; t < tri.length; t += 3) {
     const a = tri[t]
@@ -70,6 +78,303 @@ function tinGrid(xs: number[], zs: number[], g: Spec): Float32Array {
   return z
 }
 
+/** 등고선 간격: 서로 다른 높이 사이 가장 작은 차 (0.5~20m, 모르면 5m) */
+function contourStep(levels: Iterable<number>): number {
+  const u = [...new Set([...levels].map((v) => Math.round(v * 100) / 100))].sort((a, b) => a - b)
+  let best = Infinity
+  for (let i = 1; i < u.length; i++) best = Math.min(best, u[i] - u[i - 1])
+  return Number.isFinite(best) ? Math.max(0.5, Math.min(20, best)) : 5
+}
+
+/**
+ * 등고선 사이 칸 높이 — 거리 비율 보간(등고선 → 지형 격자의 흔한 방법): 등고선 칸을 벽으로 두고 빈 칸 덩어리마다
+ * 둘레 등고선 높이별로 '벽을 넘지 않는 거리'를 재고, 가장 가까운 두 높이 A·B 사이를 거리 비율로: z = A + (B − A)·dA/(dA + dB).
+ * 아래 등고선 L−5와 L 사이면 그 비율대로 이어진다. 가장 가까운 표고점도 한 높이로 친다.
+ * (처음엔 모든 높이를 거리 역수로 섞었으나 먼 등고선까지 섞여 값이 한쪽으로 쏠렸음 — 가까운 두 높이만) 한 높이 등고선에만 둘러싸인 곳(꼭대기·움푹한 곳)은 등고선 바로 바깥이
+ * 낮으면 올리고 높으면 내린다 — 가운데서 간격의 45%까지, 가장자리 기울기 8% 안.
+ * @param fixed 등고선 칸 높이 (없으면 NaN) · spot 표고점 칸 높이 (없으면 NaN) · blocked 자료가 없는 칸(올린 도엽 밖 — 벽처럼 막되 높이는 없음)
+ */
+export function contourFill(nx: number, ny: number, fixed: Float32Array, spot: Float32Array, step: number, cell: number, blocked?: Uint8Array): { z: Float32Array; domes: number } {
+  const N = nx * ny
+  const z = Float32Array.from(fixed)
+  const label = new Int32Array(N).fill(-1)
+  const dist = new Int32Array(N)
+  const carry = new Float32Array(N)
+  const isFree = (k: number) => Number.isNaN(fixed[k]) && !blocked?.[k]
+  /** 높이가 있는 벽 칸 (등고선·표고점) */
+  const isWall = (k: number) => !Number.isNaN(fixed[k])
+  const nb4 = (k: number, f: (m: number) => void) => {
+    const i = k % nx
+    if (i > 0) f(k - 1)
+    if (i + 1 < nx) f(k + 1)
+    if (k >= nx) f(k - nx)
+    if (k + nx < N) f(k + nx)
+  }
+  const nb8 = (k: number, f: (m: number) => void) => {
+    const i = k % nx
+    const l = i > 0
+    const r = i + 1 < nx
+    const u = k >= nx
+    const d = k + nx < N
+    if (l) f(k - 1)
+    if (r) f(k + 1)
+    if (u) f(k - nx)
+    if (d) f(k + nx)
+    if (l && u) f(k - nx - 1)
+    if (r && u) f(k - nx + 1)
+    if (l && d) f(k + nx - 1)
+    if (r && d) f(k + nx + 1)
+  }
+  /** 덩어리 안에서 시작 칸들로부터 칸 수 거리 (8방향) — 시작 칸의 값을 함께 옮김 */
+  const bfs = (cells: number[], cur: number, seeds: number[], seedVal: (k: number) => number) => {
+    for (const k of cells) dist[k] = 0
+    const q: number[] = []
+    for (const k of seeds) {
+      dist[k] = 1
+      carry[k] = seedVal(k)
+      q.push(k)
+    }
+    for (let h = 0; h < q.length; h++) {
+      const k = q[h]
+      nb8(k, (m) => {
+        if (label[m] === cur && dist[m] === 0) {
+          dist[m] = dist[k] + 1
+          carry[m] = carry[k]
+          q.push(m)
+        }
+      })
+    }
+  }
+  let domes = 0
+  let id = 0
+  for (let s0 = 0; s0 < N; s0++) {
+    if (label[s0] >= 0 || !isFree(s0)) continue
+    const cur = id++
+    const cells: number[] = [s0]
+    label[s0] = cur
+    for (let h = 0; h < cells.length; h++)
+      nb4(cells[h], (m) => {
+        if (isFree(m) && label[m] < 0) {
+          label[m] = cur
+          cells.push(m)
+        }
+      })
+    // 둘레 등고선 높이별 시작 칸, 표고점 시작 칸
+    const byLevel = new Map<number, number[]>()
+    const spotSeeds: number[] = []
+    const spotOf = new Map<number, number>()
+    for (const k of cells) {
+      let lv: number | null = null
+      let sv: number | null = null
+      nb4(k, (m) => {
+        if (!isWall(m)) return
+        if (Number.isNaN(spot[m])) lv = fixed[m]
+        else sv = spot[m]
+      })
+      if (lv !== null) {
+        const key = Math.round(lv * 100) / 100
+        const arr = byLevel.get(key) ?? []
+        arr.push(k)
+        byLevel.set(key, arr)
+      }
+      if (sv !== null) {
+        spotSeeds.push(k)
+        spotOf.set(k, sv)
+      }
+    }
+    const levels = [...byLevel.keys()]
+    if (levels.length >= 2 || (levels.length && spotSeeds.length)) {
+      // 칸마다 가장 가까운 두 높이
+      const aL = new Float64Array(cells.length).fill(NaN)
+      const aD = new Float64Array(cells.length).fill(Infinity)
+      const bL = new Float64Array(cells.length).fill(NaN)
+      const bD = new Float64Array(cells.length).fill(Infinity)
+      const acc = (v: (k: number) => number) =>
+        cells.forEach((k, i) => {
+          const d = dist[k]
+          if (!d) return
+          const lv = v(k)
+          if (lv === aL[i]) aD[i] = Math.min(aD[i], d)
+          else if (d < aD[i]) {
+            if (!Number.isNaN(aL[i])) {
+              bL[i] = aL[i]
+              bD[i] = aD[i]
+            }
+            aL[i] = lv
+            aD[i] = d
+          } else if (lv !== bL[i] && d < bD[i]) {
+            bL[i] = lv
+            bD[i] = d
+          } else if (lv === bL[i]) bD[i] = Math.min(bD[i], d)
+        })
+      for (const L of levels) {
+        bfs(cells, cur, byLevel.get(L)!, () => L)
+        acc(() => L)
+      }
+      if (spotSeeds.length) {
+        bfs(cells, cur, spotSeeds, (k) => spotOf.get(k)!)
+        acc((k) => carry[k])
+      }
+      cells.forEach((k, i) => (z[k] = Number.isNaN(bL[i]) ? aL[i] : aL[i] + ((bL[i] - aL[i]) * aD[i]) / (aD[i] + bD[i])))
+      continue
+    }
+    if (levels.length !== 1) continue
+    // 한 높이에만 둘러싸임: 등고선 너머(이 덩어리가 아닌 빈 칸)의 높이로 꼭대기·움푹한 곳 가리기 — 너머 칸은 아직 못 채웠을 수 있어 원래 등고선 값과 비교
+    const L = levels[0]
+    for (const k of cells) z[k] = L
+    let up = 0
+    let down = 0
+    for (const k of byLevel.get(L)!)
+      nb4(k, (m) => {
+        if (!isWall(m)) return
+        nb8(m, (o) => {
+          if (!isWall(o) || o === m) return
+          if (fixed[o] > L + 0.01) up++
+          else if (fixed[o] < L - 0.01) down++
+        })
+      })
+    // 등고선 바로 너머에서 못 가리면 덩어리 둘레를 한 칸 더 넘어 본다
+    if (!up && !down)
+      for (const k of byLevel.get(L)!)
+        nb4(k, (m) => {
+          if (!isWall(m)) return
+          nb8(m, (o) => {
+            if (!isFree(o) || label[o] === cur) return
+            nb8(o, (w) => {
+              if (!isWall(w) || Math.abs(fixed[w] - L) <= 0.01) return
+              if (fixed[w] > L) up++
+              else down++
+            })
+          })
+        })
+    if (up === down) continue
+    const sign = down > up ? 1 : -1
+    bfs(cells, cur, byLevel.get(L)!, () => L)
+    let dmax = 1
+    for (const k of cells) dmax = Math.max(dmax, dist[k])
+    const hgt = Math.min(0.45 * step, dmax * cell * 0.08)
+    for (const k of cells) {
+      if (!dist[k]) continue
+      const t = Math.min(1, (dist[k] - 0.5) / dmax)
+      z[k] = L + sign * hgt * (1 - (1 - t) * (1 - t))
+    }
+    domes++
+  }
+  return { z, domes }
+}
+
+/**
+ * 평평한 삼각형(세 꼭짓점이 모두 같은 높이의 등고선 점)에 더할 점: 거리 비율 높이 면으로 6m 간격.
+ * @param nContour xs·zs 앞쪽 몇 개가 등고선 점인지 (뒤는 표고점)
+ */
+function flatFixPoints(xs: number[], zs: number[], nContour: number, del: Delaunator<ArrayLike<number>>, lines: { pts: P[]; z: number }[], spots: { x: number; y: number; z: number }[], g: Spec, inSheets: (x: number, y: number) => boolean): { xs: number[]; zs: number[]; flat: number; domes: number; same: number } {
+  const tri = del.triangles
+  const flatTris: number[] = []
+  for (let t = 0; t < tri.length; t += 3) {
+    const a = tri[t]
+    const b = tri[t + 1]
+    const c = tri[t + 2]
+    if (a >= nContour || b >= nContour || c >= nContour) continue
+    if (zs[a] !== zs[b] || zs[a] !== zs[c]) continue
+    const ax = xs[2 * a]
+    const ay = xs[2 * a + 1]
+    const bx = xs[2 * b]
+    const by = xs[2 * b + 1]
+    const qx = xs[2 * c]
+    const qy = xs[2 * c + 1]
+    if (Math.max(Math.hypot(bx - ax, by - ay), Math.hypot(qx - bx, qy - by), Math.hypot(ax - qx, ay - qy)) > MAX_EDGE) continue
+    // 아주 작은 삼각형(넓이 18㎡ 미만)은 둠
+    if (Math.abs((bx - ax) * (qy - ay) - (qx - ax) * (by - ay)) / 2 < FLAT_STEP * FLAT_STEP / 2) continue
+    flatTris.push(t)
+  }
+  if (!flatTris.length) return { xs: [], zs: [], flat: 0, domes: 0, same: 0 }
+  const step = contourStep(lines.map((l) => l.z))
+  // ── 높이 면 (4m 칸, 등고선을 읽는 범위만큼 넓게 — 가장자리에서 끊긴 곳도 이웃 높이의 등고선과 이어지게)
+  const M = PAD
+  const lc = LAP_CELL
+  const lx0 = g.x0 - M
+  const ly0 = g.y0 + M
+  const lnx = Math.ceil((g.nx * g.cell + 2 * M) / lc)
+  const lny = Math.ceil((g.ny * g.cell + 2 * M) / lc)
+  const sum = new Float64Array(lnx * lny)
+  const cnt = new Uint16Array(lnx * lny)
+  const cellOf = (x: number, y: number) => {
+    const i = Math.floor((x - lx0) / lc)
+    const j = Math.floor((ly0 - y) / lc)
+    return i < 0 || j < 0 || i >= lnx || j >= lny ? -1 : j * lnx + i
+  }
+  for (const { pts, z } of lines)
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [ax, ay] = pts[i]
+      const [bx, by] = pts[i + 1]
+      const k = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (lc / 2)))
+      for (let j = 0; j <= k; j++) {
+        const c = cellOf(ax + ((bx - ax) * j) / k, ay + ((by - ay) * j) / k)
+        if (c < 0) continue
+        sum[c] += z
+        cnt[c]++
+      }
+    }
+  const fixed = new Float32Array(lnx * lny)
+  for (let k = 0; k < fixed.length; k++) fixed[k] = cnt[k] ? sum[k] / cnt[k] : NaN
+  // 표고점: 등고선이 지나는 칸이 아니면 따로 (벽으로도 씀)
+  const spot = new Float32Array(lnx * lny).fill(NaN)
+  for (const p of spots) {
+    const c = cellOf(p.x, p.y)
+    if (c < 0 || cnt[c]) continue
+    spot[c] = p.z
+    fixed[c] = p.z
+  }
+  // 올린 도엽 밖은 막음 — 자료가 없는 곳을 거쳐 먼 등고선과 이어지지 않게
+  const blocked = new Uint8Array(lnx * lny)
+  for (let j = 0; j < lny; j++)
+    for (let i = 0; i < lnx; i++) if (!inSheets(lx0 + (i + 0.5) * lc, ly0 - (j + 0.5) * lc)) blocked[j * lnx + i] = 1
+  const { z: S, domes } = contourFill(lnx, lny, fixed, spot, step, lc, blocked)
+  const sampleS = (x: number, y: number) => {
+    const fx = Math.max(0, Math.min(lnx - 1.001, (x - lx0) / lc - 0.5))
+    const fy = Math.max(0, Math.min(lny - 1.001, (ly0 - y) / lc - 0.5))
+    const i = Math.floor(fx)
+    const j = Math.floor(fy)
+    const u = fx - i
+    const v = fy - j
+    const k = j * lnx + i
+    return (S[k] * (1 - u) + S[k + 1] * u) * (1 - v) + (S[k + lnx] * (1 - u) + S[k + lnx + 1] * u) * v
+  }
+  // ── 평평한 삼각형 안 6m 격자점
+  const ox: number[] = []
+  const oz: number[] = []
+  let same = 0
+  for (const t of flatTris) {
+    const a = tri[t]
+    const b = tri[t + 1]
+    const c = tri[t + 2]
+    const ax = xs[2 * a]
+    const ay = xs[2 * a + 1]
+    const bx = xs[2 * b]
+    const by = xs[2 * b + 1]
+    const qx = xs[2 * c]
+    const qy = xs[2 * c + 1]
+    const L = zs[a]
+    const det = (by - qy) * (ax - qx) + (qx - bx) * (ay - qy)
+    if (Math.abs(det) < 1e-9) continue
+    for (let x = Math.ceil(Math.min(ax, bx, qx) / FLAT_STEP) * FLAT_STEP; x <= Math.max(ax, bx, qx); x += FLAT_STEP)
+      for (let y = Math.ceil(Math.min(ay, by, qy) / FLAT_STEP) * FLAT_STEP; y <= Math.max(ay, by, qy); y += FLAT_STEP) {
+        const l1 = ((by - qy) * (x - qx) + (qx - bx) * (y - qy)) / det
+        const l2 = ((qy - ay) * (x - qx) + (ax - qx) * (y - qy)) / det
+        const l3 = 1 - l1 - l2
+        if (l1 < 0.02 || l2 < 0.02 || l3 < 0.02) continue
+        const h = Math.max(L - 0.9 * step, Math.min(L + 0.9 * step, sampleS(x, y)))
+        if (!Number.isFinite(h) || Math.abs(h - L) < 0.02) {
+          same++
+          continue
+        }
+        ox.push(x, y)
+        oz.push(h)
+      }
+  }
+  return { xs: ox, zs: oz, flat: flatTris.length, domes, same }
+}
+
 /** 점에서 꺾은선까지 가장 가까운 거리와 어느 쪽인지 (+ = 왼쪽) */
 function nearestOnLine(pts: P[], px: number, py: number): { d: number; side: number; x: number; y: number } {
   let d = Infinity
@@ -93,6 +398,9 @@ function nearestOnLine(pts: P[], px: number, py: number): { d: number; side: num
   }
   return { d, side, x: nx, y: ny }
 }
+
+/** 마지막 평평한 삼각형 보정 결과 (시험·확인용) */
+export let lastFlatFix: { flat: number; added: number; domes: number; same: number } | null = null
 
 /** 대지 중심 ±half 범위의 2m 격자. 수치지도가 없거나 점이 모자라면 null */
 export function fineTerrain(n: NgiiData, center: [number, number], half: number): TerrainGrid | null {
@@ -118,9 +426,11 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
     xs.push(x, y)
     zs.push(z)
   }
+  const lines5179: { pts: P[]; z: number }[] = []
   for (const c of n.contours)
     for (const line of linesOf(c.geom)) {
-      const pts = line.map(([lo, la]) => wgs84ToUtmk(lo, la))
+      const pts = line.map(([lo, la]) => wgs84ToUtmk(lo, la)) as P[]
+      if (Number.isFinite(c.z) && pts.some(([x, y]) => near(x, y))) lines5179.push({ pts, z: c.z })
       for (let i = 0; i < pts.length; i++) {
         const [x, y] = pts[i]
         add(x, y, c.z)
@@ -131,6 +441,7 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
         }
       }
     }
+  const nContour = zs.length
   const spots: { x: number; y: number; z: number }[] = []
   for (const s of n.spots) {
     const [x, y] = wgs84ToUtmk(s.lon, s.lat)
@@ -138,6 +449,38 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
     if (near(x, y)) spots.push({ x, y, z: s.z })
   }
   if (zs.length < 10) return null
+
+  // 올린 도엽 안인지 (경위도 사각형 → 5179에서 1차식으로 충분)
+  const lonAt = (() => {
+    const p0 = wgs84ToUtmk(center[0], center[1])
+    const px = wgs84ToUtmk(center[0] + 0.01, center[1])
+    const py = wgs84ToUtmk(center[0], center[1] + 0.01)
+    const a = (px[0] - p0[0]) / 0.01
+    const b = (py[0] - p0[0]) / 0.01
+    const c = (px[1] - p0[1]) / 0.01
+    const d = (py[1] - p0[1]) / 0.01
+    const det = a * d - b * c
+    return (x: number, y: number): P => {
+      const dx = x - p0[0]
+      const dy = y - p0[1]
+      return [center[0] + (d * dx - b * dy) / det, center[1] + (-c * dx + a * dy) / det]
+    }
+  })()
+  const inSheets = (x: number, y: number) => {
+    const [lo, la] = lonAt(x, y)
+    return n.sheets.some(({ bounds: b }) => lo >= b[0] && lo <= b[2] && la >= b[1] && la <= b[3])
+  }
+
+  // ── 평평한 삼각형 보정: 거리 비율 높이 면의 점을 더해 삼각망을 다시
+  {
+    const del0 = new Delaunator(Float64Array.from(xs))
+    const add2 = flatFixPoints(xs, zs, nContour, del0, lines5179, spots, spec, inSheets)
+    lastFlatFix = { flat: add2.flat, added: add2.zs.length, domes: add2.domes, same: add2.same }
+    for (let i = 0; i < add2.zs.length; i++) {
+      xs.push(add2.xs[2 * i], add2.xs[2 * i + 1])
+      zs.push(add2.zs[i])
+    }
+  }
 
   // ── 1차 삼각망 (옹벽 없이)
   const z1 = tinGrid(xs, zs, spec)
@@ -220,28 +563,12 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
   }
   const z = walls ? tinGrid(bx, bz, spec) : z1
 
-  // ── 올린 도엽 밖은 비움 (경위도 사각형 → 5179에서 1차식으로 충분)
-  const lonAt = (() => {
-    const p0 = wgs84ToUtmk(center[0], center[1])
-    const px = wgs84ToUtmk(center[0] + 0.01, center[1])
-    const py = wgs84ToUtmk(center[0], center[1] + 0.01)
-    const a = (px[0] - p0[0]) / 0.01
-    const b = (py[0] - p0[0]) / 0.01
-    const c = (px[1] - p0[1]) / 0.01
-    const d = (py[1] - p0[1]) / 0.01
-    const det = a * d - b * c
-    return (x: number, y: number): P => {
-      const dx = x - p0[0]
-      const dy = y - p0[1]
-      return [center[0] + (d * dx - b * dy) / det, center[1] + (-c * dx + a * dy) / det]
-    }
-  })()
+  // ── 올린 도엽 밖은 비움
   for (let j = 0; j < ny; j++)
     for (let i = 0; i < nx; i++) {
       const k = j * nx + i
       if (Number.isNaN(z[k])) continue
-      const [lo, la] = lonAt(x0 + (i + 0.5) * cell, y0 - (j + 0.5) * cell)
-      if (!n.sheets.some(({ bounds: b }) => lo >= b[0] && lo <= b[2] && la >= b[1] && la <= b[3])) z[k] = NaN
+      if (!inSheets(x0 + (i + 0.5) * cell, y0 - (j + 0.5) * cell)) z[k] = NaN
     }
   return { ...spec, z, source: 'map', version: n.terrainYear ?? n.year }
 }
@@ -259,10 +586,32 @@ export function fineTerrainCached(n: NgiiData | null, center: [number, number], 
   return cache.get(key)!
 }
 
-/** 대지 주변 2m 지형의 범위(반쪽 길이): 수집 반경 + 100m, 최대 600m */
+/** 세밀 지형이 수집 반경보다 넓게 덮는 폭(m) — 지형 분석 격자(반경 + 150m)까지 수치지도로 채우게 (2026-12-03) */
+export const FINE_EXTRA = 160
+
+/** 대지 주변 2m 지형의 범위(반쪽 길이): 수집 반경 + 160m, 최대 1,000m (2026-12-03 600m에서 넓힘 — 바깥 공개 지형과의 턱이 분석 범위 안에 생기지 않게) */
 export function fineHalfFor(R: number): number {
-  return Math.min(600, R + 100)
+  return Math.min(1000, R + FINE_EXTRA)
 }
+
+/** 바탕 지형(10m·공개 지형)이 세밀 지형보다 얼마나 높은지의 반대: 세밀 − 바탕의 중앙값 (겹치는 곳이 적으면 0) */
+export function baseOffset(base: TerrainGrid, fine: TerrainGrid): number {
+  const d: number[] = []
+  const stride = Math.max(1, Math.floor(Math.sqrt((fine.nx * fine.ny) / 40000)))
+  for (let j = 0; j < fine.ny; j += stride)
+    for (let i = 0; i < fine.nx; i += stride) {
+      const f = fine.z[j * fine.nx + i]
+      if (!Number.isFinite(f)) continue
+      const b = sampleAt(base, base.z, fine.x0 + (i + 0.5) * fine.cell, fine.y0 - (j + 0.5) * fine.cell)
+      if (Number.isFinite(b)) d.push(f - b)
+    }
+  if (d.length < 50) return 0
+  d.sort((a, b) => a - b)
+  return d[d.length >> 1]
+}
+
+/** 세밀 지형 가장자리에서 바탕 지형으로 넘어가는 폭(m) */
+const BLEND_W = 120
 
 /** 세밀 지형(있으면)과 10m 지형을 섞어 원하는 칸 크기의 격자로 (해발 높이) */
 export function compositeGrid(base: TerrainGrid | null, fine: TerrainGrid | null, center: [number, number], half: number, cell: number): TerrainGrid | null {
@@ -272,14 +621,88 @@ export function compositeGrid(base: TerrainGrid | null, fine: TerrainGrid | null
   const y0 = Math.ceil((cy + half) / cell) * cell
   const nx = Math.ceil((cx + half - x0) / cell)
   const ny = Math.ceil((y0 - (cy - half)) / cell)
-  const z = new Float32Array(nx * ny)
+  const N = nx * ny
+  const z = new Float32Array(N).fill(NaN)
+  const fz = new Float32Array(N)
+  const bz = new Float32Array(N)
   for (let j = 0; j < ny; j++)
     for (let i = 0; i < nx; i++) {
       const X = x0 + (i + 0.5) * cell
       const Y = y0 - (j + 0.5) * cell
-      let v = sampleAt(fine, fine.z, X, Y)
-      if (!Number.isFinite(v) && base) v = sampleAt(base, base.z, X, Y)
-      z[j * nx + i] = Number.isFinite(v) ? v : NaN
+      fz[j * nx + i] = sampleAt(fine, fine.z, X, Y)
+      bz[j * nx + i] = base ? sampleAt(base, base.z, X, Y) : NaN
     }
+  // 2026-12-03 가장자리 턱 없애기: (1) 바탕 지형 전체를 세밀 지형 높이에 맞춤(중앙값 차이 — 공개 지형은 건물·나무가 섞여 평균 3m 높았음)
+  // (2) 세밀 지형 가장자리에 남는 차이(30m 평균)를 바깥으로 이어 120m에 걸쳐 0으로 줄임
+  const off = base ? baseOffset(base, fine) : 0
+  const res = new Float32Array(N).fill(NaN)
+  for (let k = 0; k < N; k++) if (Number.isFinite(fz[k]) && Number.isFinite(bz[k])) res[k] = fz[k] - (bz[k] + off)
+  // 30m 상자 평균 (세밀·바탕이 다 있는 칸만) — 건물 하나 때문에 튀지 않게
+  const r = Math.max(1, Math.round(15 / cell))
+  const S = new Float64Array((nx + 1) * (ny + 1))
+  const C = new Float64Array((nx + 1) * (ny + 1))
+  for (let j = 0; j < ny; j++)
+    for (let i = 0; i < nx; i++) {
+      const v = res[j * nx + i]
+      const ok = Number.isFinite(v)
+      const a = (j + 1) * (nx + 1) + i + 1
+      S[a] = (ok ? v : 0) + S[a - 1] + S[a - nx - 1] - S[a - nx - 2]
+      C[a] = (ok ? 1 : 0) + C[a - 1] + C[a - nx - 1] - C[a - nx - 2]
+    }
+  const boxAt = (i: number, j: number) => {
+    const i0 = Math.max(0, i - r)
+    const j0 = Math.max(0, j - r)
+    const i1 = Math.min(nx, i + r + 1)
+    const j1 = Math.min(ny, j + r + 1)
+    const at = (A: Float64Array) => A[j1 * (nx + 1) + i1] - A[j0 * (nx + 1) + i1] - A[j1 * (nx + 1) + i0] + A[j0 * (nx + 1) + i0]
+    const c = at(C)
+    return c ? at(S) / c : 0
+  }
+  // 가까운 세밀 칸의 차이를 거리와 함께 퍼뜨림 (2번 훑는 거리 변환)
+  const dist = new Float32Array(N).fill(Infinity)
+  const val = new Float32Array(N)
+  for (let j = 0; j < ny; j++)
+    for (let i = 0; i < nx; i++) {
+      const k = j * nx + i
+      if (!Number.isFinite(fz[k])) continue
+      dist[k] = 0
+      // 가장자리 칸만 상자 평균이 쓰임 — 안쪽은 바깥으로 퍼지지 않으니 계산을 아낌
+      const inner = i > 0 && j > 0 && i < nx - 1 && j < ny - 1 && Number.isFinite(fz[k - 1]) && Number.isFinite(fz[k + 1]) && Number.isFinite(fz[k - nx]) && Number.isFinite(fz[k + nx])
+      val[k] = inner ? 0 : boxAt(i, j)
+    }
+  const D2 = Math.SQRT2
+  const relax = (k: number, m: number, w: number) => {
+    if (dist[m] + w < dist[k]) {
+      dist[k] = dist[m] + w
+      val[k] = val[m]
+    }
+  }
+  for (let j = 0; j < ny; j++)
+    for (let i = 0; i < nx; i++) {
+      const k = j * nx + i
+      if (i > 0) relax(k, k - 1, 1)
+      if (j > 0) {
+        relax(k, k - nx, 1)
+        if (i > 0) relax(k, k - nx - 1, D2)
+        if (i + 1 < nx) relax(k, k - nx + 1, D2)
+      }
+    }
+  for (let j = ny - 1; j >= 0; j--)
+    for (let i = nx - 1; i >= 0; i--) {
+      const k = j * nx + i
+      if (i + 1 < nx) relax(k, k + 1, 1)
+      if (j + 1 < ny) {
+        relax(k, k + nx, 1)
+        if (i + 1 < nx) relax(k, k + nx + 1, D2)
+        if (i > 0) relax(k, k + nx - 1, D2)
+      }
+    }
+  for (let k = 0; k < N; k++) {
+    if (Number.isFinite(fz[k])) z[k] = fz[k]
+    else if (Number.isFinite(bz[k])) {
+      const t = Math.max(0, 1 - (dist[k] * cell) / BLEND_W)
+      z[k] = bz[k] + off + (Number.isFinite(dist[k]) ? val[k] * t * t * (3 - 2 * t) : 0)
+    }
+  }
   return { x0, y0, cell, nx, ny, z, source: 'map', version: fine.version }
 }

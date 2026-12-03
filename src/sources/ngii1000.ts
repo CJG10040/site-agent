@@ -3,10 +3,13 @@
 // NDA = 속성(글자, CP949): 레이어마다 ATTRIB("이름", …) 정의 + $RECORD id / 값들(쉼표, 글자는 따옴표). $RECORD 번호가 도형과 같다.
 // 좌표계: 평면직각(이 도엽은 EPSG:5186 중부원점) — 머리에 좌표계가 없어 대지 경도로 원점을 고른다(UTM-K 범위면 5179).
 // 1:5,000과 같은 레이어 코드(B001 건물, A001 도로경계, F001 등고선 …)에 1:1,000에만 있는 것(도로중심선 폭·횡단보도·정류장·가로수·담장·가로등)을 더한다.
+// 2026-12-03: 브이월드 시군구 묶음 '2MAP1000_SHP_…' 안의 도엽 ZIP(<9자리>.zip, N1A_·N1L_·N1P_ SHP)도 같은 규칙으로 읽는다(readShp1000Zip).
 
+import { unzipSync } from 'fflate'
 import type { Geometry, Position } from 'geojson'
+import { sheet1000Bounds } from '../lib/mapSheet'
 import { beltProjection, utmkToWgs84, wgs84ToUtmk } from '../lib/proj'
-import { bridgeProps, crossProps, NGII_KEYS, type Feat, type NgiiKey, type NgiiSheet, type Rec } from './ngiiMap'
+import { bridgeProps, crossProps, epsgOf, NGII_KEYS, readDbf, readShp, toGeometry, type Feat, type NgiiKey, type NgiiSheet, type Rec } from './ngiiMap'
 
 const SITE_MARGIN = 60
 const TERRAIN_MARGIN = 300
@@ -262,6 +265,81 @@ export function readNgi1000(file: string, ngi: Uint8Array, nda: Uint8Array | nul
         const props = want.props(at?.get(r.id) ?? {})
         if (!props) continue
         const geometry = toGeom(r, toLonLat)
+        if (!geometry) continue
+        list.push({ type: 'Feature', geometry, properties: { ...props, sheet: code } })
+      }
+    }
+  }
+  for (const k of NGII_KEYS) if (out.features[k]?.length) out.counts[k] = out.features[k]!.length
+  return out
+}
+
+/** SHP 도엽 ZIP인지 (안의 파일 이름으로) */
+export function isShp1000(names: string[]): boolean {
+  return names.some((n) => /(^|\/)N1[ALP]_[A-Z]\d{7}\.shp$/i.test(n))
+}
+
+/**
+ * 1:1,000 수치지도 2.0 SHP 도엽 ZIP 하나(브이월드 시군구 묶음 안 '<9자리>.zip')를 NGI와 같은 규칙으로 읽는다.
+ * 레이어 이름 N1A_(면)·N1L_(선)·N1P_(점) + 8자리 코드, 속성 이름은 NGI·1:5,000과 같다(2026-12-03 광주 서구 묶음으로 확인).
+ * @throws ZIP이 아니거나 좌표계를 알 수 없을 때
+ */
+export function readShp1000Zip(name: string, data: Uint8Array, center: [number, number], radiusM: number): NgiiSheet {
+  let files: Record<string, Uint8Array>
+  try {
+    files = unzipSync(data)
+  } catch {
+    throw new Error(`${name}: ZIP 파일을 열 수 없습니다`)
+  }
+  const byBase = new Map<string, Record<string, Uint8Array>>()
+  for (const [path, bytes] of Object.entries(files)) {
+    const m = path.replace(/\\/g, '/').split('/').pop()!.match(/^(N1[ALP]_[A-Z]\d{7})\.(shp|dbf|prj|cpg)$/i)
+    if (!m) continue
+    const rec = byBase.get(m[1].toUpperCase()) ?? {}
+    rec[m[2].toLowerCase()] = bytes
+    byBase.set(m[1].toUpperCase(), rec)
+  }
+  if (!byBase.size) throw new Error(`${name}: 1:1,000 수치지도 SHP(N1A_·N1L_·N1P_)가 없습니다`)
+  const m = name.match(/(\d{9})_(\d{4})/)
+  const code = m?.[1] ?? name.match(/\d{9}/)?.[0] ?? name
+  const year = m?.[2] ?? null
+  let epsg: number | null = null
+  for (const f of byBase.values()) {
+    if (f.prj) epsg = epsgOf(new TextDecoder().decode(f.prj))
+    if (epsg) break
+  }
+  if (!epsg) throw new Error(`${name}: 좌표계(.prj)를 알 수 없습니다`)
+  const p = epsg === 5179 ? null : beltProjection(epsg)
+  const toLonLat = (x: number, y: number): Position => {
+    const [lo, la] = p ? p.toLonLat(x, y) : utmkToWgs84(x, y)
+    return [round8(lo), round8(la)]
+  }
+  const [cx, cy] = p ? p.fromLonLat(center[0], center[1]) : wgs84ToUtmk(center[0], center[1])
+  const near = (b: [number, number, number, number], margin: number) => {
+    const r = radiusM + margin
+    return b[2] >= cx - r && b[0] <= cx + r && b[3] >= cy - r && b[1] <= cy + r
+  }
+  const out: NgiiSheet = { code, year, file: name, epsg, scale: 1000, boundsLL: sheet1000Bounds(code) ?? undefined, counts: {}, features: {} }
+  const kindOf: Record<string, GeomKind> = { A: 'polygon', L: 'line', P: 'point' }
+  for (const [base, fset] of byBase) {
+    if (!fset.shp || !fset.dbf) continue
+    const kind = kindOf[base[2]]
+    const layer = base.slice(4)
+    const wants = WANTS.filter((w) => w.match.test(layer) && w.kinds.includes(kind))
+    if (!wants.length) continue
+    const cpg = fset.cpg ? new TextDecoder().decode(fset.cpg).trim().toLowerCase() : ''
+    const shapes = readShp(fset.shp)
+    const recs = readDbf(fset.dbf, new TextDecoder(/utf-?8/.test(cpg) ? 'utf-8' : 'euc-kr'))
+    for (const want of wants) {
+      const list: Feat[] = (out.features[want.key] ??= [])
+      for (let i = 0; i < shapes.length; i++) {
+        const sh = shapes[i]
+        const r = recs[i]
+        if (!sh || !r) continue
+        if (!near(sh.bbox, want.terrain ? TERRAIN_MARGIN : SITE_MARGIN)) continue
+        const props = want.props(r)
+        if (!props) continue
+        const geometry = toGeometry(sh, toLonLat)
         if (!geometry) continue
         list.push({ type: 'Feature', geometry, properties: { ...props, sheet: code } })
       }

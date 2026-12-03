@@ -8,7 +8,7 @@ import type { LocalTerrain } from '../lib/env/grid'
 import { wgs84ToUtmk } from '../lib/proj'
 import { sunAt, sunAtDate, SUN_DAYS } from '../lib/sun'
 import { sampleAt, terrainAround, terrainSourceLabel, type TerrainGrid } from '../lib/terrain'
-import { fineHalfFor, fineTerrainCached } from '../lib/terrainFine'
+import { baseOffset, fineHalfFor, fineTerrainCached } from '../lib/terrainFine'
 import { arealRings, localProj } from '../lib/xy'
 import type { Project } from '../model/types'
 import type { VWorldConfig } from './vworld'
@@ -58,6 +58,8 @@ async function localTerrain(lon: number, lat: number, halfM: number, fine: Terra
   const zf = fine ? sampleAt(fine, fine.z, o[0], o[1]) : NaN
   const z0 = Number.isFinite(zf) ? zf : sampleAt(grid, grid.z, o[0], o[1])
   if (!Number.isFinite(z0)) return null
+  // 바탕 지형을 세밀 지형 높이에 맞춤 (공개 지형은 건물·나무가 섞여 평균 3m 높았음, 2026-12-03)
+  const off = fine ? baseOffset(grid, fine) : 0
   const cell = 10
   const n = Math.ceil((halfM * 2) / cell)
   const t: LocalTerrain = { x0: -(n * cell) / 2, y0: (n * cell) / 2, cell, nx: n, ny: n, z: new Float32Array(n * n) }
@@ -66,7 +68,7 @@ async function localTerrain(lon: number, lat: number, halfM: number, fine: Terra
       const x = t.x0 + (c + 0.5) * cell
       const y = t.y0 - (r + 0.5) * cell
       const v = sampleAt(grid, grid.z, o[0] + ax * x + bx * y, o[1] + ay * x + by * y)
-      t.z[r * n + c] = Number.isFinite(v) ? v - z0 : NaN
+      t.z[r * n + c] = Number.isFinite(v) ? v + off - z0 : NaN
     }
   if (fine) {
     // 대지 주변 2m (수치지도) — 같은 1차식으로 지역 좌표에 다시 담는다

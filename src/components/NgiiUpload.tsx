@@ -8,13 +8,14 @@ import DownloadHelper from './DownloadHelper'
 import { connectFolder, disconnectFolder, folderSupported, itemsForSite, regrantFolder, rescanFolder, useLocalData, type LocalItem } from '../lib/localData'
 import { centerOf, siteBoundary } from '../lib/geo'
 import { sheetsAround } from '../lib/mapSheet'
+import { FINE_EXTRA } from '../lib/terrainFine'
 import { applyEnv } from '../model/applyEnv'
 import { applyHdSets, hasHd, removeHd } from '../model/applyHd'
 import { applyNgiiSheets, hasNgii, removeNgii } from '../model/applyNgii'
 import type { Project } from '../model/types'
 import { computeEnv } from '../sources/env'
 import { HD_KEYS, HD_LABEL, hdLayer, readHdZip, type HdSet } from '../sources/hdMap'
-import { readNgi1000 } from '../sources/ngii1000'
+import { isShp1000, readNgi1000, readShp1000Zip } from '../sources/ngii1000'
 import { NGII_KEYS, NGII_LABEL, ngiiLayer, readNgiiZip, type NgiiSheet } from '../sources/ngiiMap'
 import type { VWorldConfig } from '../sources/vworld'
 
@@ -38,8 +39,10 @@ export default function NgiiUpload({ project, update, config }: Props) {
   const R = project.collectedRadiusM ?? project.site.radiusM
   const haveCodes = new Set((project.collected[ngiiLayer('sheets')]?.features ?? []).map((f) => String(f.properties.code)))
   const site = boundary && local.index ? itemsForSite(local.index, center, R) : null
-  const fromFolder: LocalItem[] = site
-    ? [...site.sheets5.filter((i) => !haveCodes.has(i.code!)), ...site.sheets1.filter((i) => !haveCodes.has(i.code!)), ...(hasHd(project) ? [] : site.hd)]
+  // 지형은 반경 + 160m까지 수치지도로 만들므로(바깥 공개 지형과의 턱이 분석 범위에 안 생기게) 그만큼 넓게 넣음 — 건물 등은 반경 안만 읽힘 (2026-12-03)
+  const siteT = boundary && local.index ? itemsForSite(local.index, center, R + FINE_EXTRA) : null
+  const fromFolder: LocalItem[] = siteT && site
+    ? [...siteT.sheets5.filter((i) => !haveCodes.has(i.code!)), ...siteT.sheets1.filter((i) => !haveCodes.has(i.code!)), ...(hasHd(project) ? [] : site.hd)]
     : []
   useEffect(() => {
     if (local.state !== 'ready' || autoDone.current || busy || !fromFolder.length) return
@@ -132,6 +135,11 @@ export default function NgiiUpload({ project, update, config }: Props) {
           const n = Object.values(h.counts).reduce((a, b) => a + (b ?? 0), 0)
           if (!n) problems.push(`${f.name}: 대지 반경 ${R}m 안에 차선·노면표시가 없음 (이미 올린 구간과 겹치는 것만 있거나 범위 밖)`)
           else hdSets.push(h)
+        } else if (isShp1000(names)) {
+          const s = readShp1000Zip(f.name, bytes, center, R)
+          const n = Object.values(s.counts).reduce((a, b) => a + (b ?? 0), 0)
+          if (!n) problems.push(`${s.code}: 대지 반경 ${R}m에 걸치지 않는 도엽`)
+          else sheets.push(s)
         } else {
           const s = readNgiiZip(f.name, bytes, center, R)
           const n = Object.values(s.counts).reduce((a, b) => a + (b ?? 0), 0)
