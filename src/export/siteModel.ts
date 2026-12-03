@@ -196,8 +196,8 @@ export interface ModelRail {
   onDeck: boolean[]
   /** 점마다 고르기 전 땅 높이 — 둑 비탈 밑이 땅에서 뜨지 않게 (2026-12-03) */
   zg?: number[]
-  /** 역 구내 (2026-12-03 사용자 지적: 선로마다 둑이 겹쳐 울퉁불퉁): 점마다 왼쪽·오른쪽 7m 안 나란한 이웃 선로까지 거리(0 = 없음)와 그 높이 —
-   *  이웃이 있는 쪽은 비탈 대신 두 선로 가운데까지 평평하게 이어 한 판처럼 */
+  /** 역 구내 (2026-12-03 사용자 지적: 선로마다 둑이 겹쳐 울퉁불퉁): 점마다 왼쪽·오른쪽 직각으로 8m 안 이웃 선로까지 거리(0 = 없음)와 그 높이 —
+   *  이웃이 있는 쪽은 비탈 대신 두 선로 가운데까지 평평하게 이어 한 판처럼 (5m 넘게 벌어지면 차츰 보통 비탈로) */
   nbL?: number[]
   nbR?: number[]
   nbZL?: number[]
@@ -1400,7 +1400,8 @@ export async function buildSiteModel(
         .map((pts) => ({ pts: densify(pts, 2, false), kind: r.kind, name: r.lines.join('·') }))
         .filter((r) => r.pts.length >= 2),
     )
-    const rails: ModelRail[] = mergeRailPairs(lines0)
+    // 레일 두 줄은 한 줄로, 끝끼리 이어지는 토막은 한 줄로 (토막 이음매에 구멍이 나지 않게)
+    const rails: ModelRail[] = joinRailPieces(mergeRailPairs(lines0))
         .map(({ pts: d, kind, name }) => {
           const dks = d.map(([x, y]) => deckOf(x, y))
           const dz = dks.map((dk, i) => (dk ? dk.zTop(d[i][0], d[i][1]) : null))
@@ -1761,26 +1762,35 @@ export function dashesOf(pts: XY[], on = 3, off = 5): XY[][] {
   return out
 }
 
-/** 나란한 이웃 선로로 보는 가장 먼 거리 (선로 중심 사이, m) — 역 구내 선로 간격은 보통 4~6m */
-export const RAIL_NB_MAX = 7
+/** 나란한 이웃 선로와 자갈 둑을 한 판으로 잇는 가장 먼 거리 (선로 중심 사이, m) — 역 구내 선로 간격은 보통 4~6m.
+ *  RAIL_NB_FULL까지는 가운데까지 평평, 그 너머 RAIL_NB_MAX까지는 차츰 보통 비탈로 (끊긴 계단이 안 생기게) */
+export const RAIL_NB_FULL = 5
+export const RAIL_NB_MAX = 8
 
 /**
  * 역 구내 (2026-12-03 사용자 지적: 선로마다 자갈 둑을 따로 만들어 겹치고 사이가 골짜기처럼 패임):
- * 점마다 왼쪽·오른쪽으로 7m 안에 나란히 가는 다른 선로가 있으면 그 거리·높이를 적어, 둑을 두 선로 가운데까지 평평하게 이음.
- * 갈라지는 곳(분기)처럼 아주 가까우면(윗면 폭 안) 겹친 것으로 보고 그쪽 비탈만 뺌, 30cm 안(갈라져 나오는 점)은 이웃 아님. 철교 위·높이 차 0.8m 넘는 선로는 이웃 아님.
+ * 점마다 진행 방향의 왼쪽·오른쪽 직각으로 8m까지 선을 그어, 처음 닿는 다른 선로까지의 거리·그 선로 높이를 적음 → 둑을 두 선로 가운데까지 이음.
+ * 2026-12-04 사용자 지적(구멍·계단·톱니): 예전엔 '앞뒤 1.2m 안에 마주 보는 점'만 찾아 갈라지는 곳·비스듬한 선로·점 사이에서 이웃을 놓쳤음 —
+ * 이제 다른 선로의 선분과 만나는 곳을 구하므로 거리가 끊기지 않고 이어짐(갈라지는 곳은 30cm부터 차츰 벌어짐).
+ * 철교 위 점, 높이 차 0.8m 넘는 선로(고가 밑·위)는 이웃 아님.
  */
 function railNeighbors(rails: ModelRail[]) {
   const CELL = 8
-  const grid = new Map<string, { r: number; i: number }[]>()
+  type Seg = { r: number; i: number }
+  const grid = new Map<string, Seg[]>()
   const key = (x: number, y: number) => `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`
-  rails.forEach((r, ri) =>
-    r.pts.forEach(([x, y], i) => {
-      const k = key(x, y)
-      const a = grid.get(k)
-      if (a) a.push({ r: ri, i })
-      else grid.set(k, [{ r: ri, i }])
-    }),
-  )
+  rails.forEach((r, ri) => {
+    for (let i = 0; i + 1 < r.pts.length; i++) {
+      if (r.onDeck[i] && r.onDeck[i + 1]) continue
+      // 선분의 두 끝과 가운데가 걸치는 칸마다 (선분 길이 약 2m < 칸 8m)
+      const ks = new Set([key(...r.pts[i]), key(...r.pts[i + 1]), key((r.pts[i][0] + r.pts[i + 1][0]) / 2, (r.pts[i][1] + r.pts[i + 1][1]) / 2)])
+      for (const k of ks) {
+        const a = grid.get(k)
+        if (a) a.push({ r: ri, i })
+        else grid.set(k, [{ r: ri, i }])
+      }
+    }
+  })
   const tan = (r: ModelRail, i: number): XY => {
     const a = r.pts[Math.max(0, i - 1)]
     const b = r.pts[Math.min(r.pts.length - 1, i + 1)]
@@ -1802,43 +1812,44 @@ function railNeighbors(rails: ModelRail[]) {
       const ny = t[0]
       const cx = Math.floor(x / CELL)
       const cy = Math.floor(y / CELL)
+      const seen = new Set<string>()
       for (let gx = cx - 1; gx <= cx + 1; gx++)
         for (let gy = cy - 1; gy <= cy + 1; gy++)
-          for (const c of grid.get(`${gx},${gy}`) ?? []) {
-            if (c.r === ri) continue
-            const o = rails[c.r]
-            if (o.onDeck[c.i] || Math.abs(o.z[c.i] - r.z[i]) > 0.8) continue
-            const vx = o.pts[c.i][0] - x
-            const vy = o.pts[c.i][1] - y
-            // 점 간격 2m — 가로로 마주 보는 점만 (앞뒤 1.2m 안)
-            if (Math.abs(vx * t[0] + vy * t[1]) > 1.2) continue
-            const across = vx * nx + vy * ny
+          for (const s of grid.get(`${gx},${gy}`) ?? []) {
+            if (s.r === ri) continue
+            const sk = `${s.r}_${s.i}`
+            if (seen.has(sk)) continue
+            seen.add(sk)
+            const o = rails[s.r]
+            const [ax, ay] = o.pts[s.i]
+            const [bx, by] = o.pts[s.i + 1]
+            const ex = bx - ax
+            const ey = by - ay
+            // (x,y) + t·n = a + u·e 풀기
+            const den = nx * ey - ny * ex
+            if (Math.abs(den) < 1e-9) continue
+            const wx = ax - x
+            const wy = ay - y
+            const across = (wx * ey - wy * ex) / den
+            const u = (wx * ny - wy * nx) / den
+            if (u < -1e-6 || u > 1 + 1e-6) continue
             const d = Math.abs(across)
-            // 30cm 안은 같은 자리(선로가 갈라져 나오는 점) — 어느 쪽인지 알 수 없어 뺌
+            // 30cm 안은 갈라지는 점 바로 그 자리 — 어느 쪽인지 알 수 없어 뺌 (몇 m 가면 벌어져 잡힘)
             if (d > RAIL_NB_MAX || d < 0.3) continue
-            const ot = tan(o, c.i)
-            if (Math.abs(ot[0] * t[0] + ot[1] * t[1]) < 0.85) continue
+            const oz = o.z[s.i] + (o.z[s.i + 1] - o.z[s.i]) * Math.max(0, Math.min(1, u))
+            if (Math.abs(oz - r.z[i]) > 0.8) continue
+            if (o.onDeck[u < 0.5 ? s.i : s.i + 1]) continue
             if (across > 0) {
               if (!nbL[i] || d < nbL[i]) {
-                nbL[i] = Math.max(d, 1e-3)
-                nbZL[i] = o.z[c.i]
+                nbL[i] = d
+                nbZL[i] = oz
               }
             } else if (!nbR[i] || d < nbR[i]) {
-              nbR[i] = Math.max(d, 1e-3)
-              nbZR[i] = o.z[c.i]
+              nbR[i] = d
+              nbZR[i] = oz
             }
           }
     }
-    // 한 점만 끊겨 보이는 것(이웃 점이 2m 간격 사이에 걸림)은 앞뒤를 이어 채움
-    for (const [a, za] of [
-      [nbL, nbZL],
-      [nbR, nbZR],
-    ] as const)
-      for (let i = 1; i + 1 < n; i++)
-        if (!a[i] && a[i - 1] && a[i + 1]) {
-          a[i] = (a[i - 1] + a[i + 1]) / 2
-          za[i] = (za[i - 1] + za[i + 1]) / 2
-        }
     r.nbL = nbL
     r.nbR = nbR
     r.nbZL = nbZL
@@ -1849,14 +1860,15 @@ function railNeighbors(rails: ModelRail[]) {
 /**
  * 레일 두 줄 → 선로 한 줄 (2026-12-04 사용자 지적: 선로 하나가 둘로 인식됨).
  * 수치지도 A015 '선로'는 도엽마다 그리는 법이 다름 — 1:1,000과 일부 1:5,000(35616047 등)은 레일마다 한 줄(두 줄 간격 약 1.5m),
- * 광주역 1:5,000(35616037)은 선로마다 한 줄(가운데). 그래서 선마다 보고: 길이의 절반 넘게 1.1~1.9m 옆에 나란한 다른 선이 있으면
- * 레일 한 줄로 보고 그 사이 가운데로 옮김. 짝도 같은 가운데 선을 만들므로 긴 것부터 두고, 이미 둔 가운데 선과 50cm 안에 겹치는 점은 뺌
+ * 광주역 1:5,000(35616037)은 선로마다 한 줄(가운데). 그래서 선마다 보고: 길이의 60% 넘게 1.3~1.75m 옆에 나란한 다른 선이 있으면
+ * 레일 한 줄로 보고 그 사이 가운데로 옮김. (2026-12-04 사용자 지적: 역 구내 선로가 톱니처럼 — 예전 1.1~1.9m·절반 기준은 선로마다 한 줄인 도엽에서
+ * 분기로 갈라지는 짧은 선로를 레일로 잘못 보고 옆으로 옮겼음. 레일 사이는 늘 약 1.5m로 일정하고, 갈라지는 선로는 그 폭을 몇 m만 지나감) 짝도 같은 가운데 선을 만들므로 긴 것부터 두고, 이미 둔 가운데 선과 50cm 안에 겹치는 점은 뺌
  * (4m 넘게 남는 토막만 둠). 짝이 없는 선(선로 가운데로 그린 도엽)은 그대로.
  */
 export function mergeRailPairs<T extends { pts: XY[] }>(lines: T[]): T[] {
   const CELL = 4
-  const PAIR_MIN = 1.1
-  const PAIR_MAX = 1.9
+  const PAIR_MIN = 1.3
+  const PAIR_MAX = 1.75
   const grid = new Map<string, { l: number; i: number }[]>()
   const key = (x: number, y: number) => `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`
   lines.forEach((ln, l) =>
@@ -1873,7 +1885,7 @@ export function mergeRailPairs<T extends { pts: XY[] }>(lines: T[]): T[] {
     const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
     return [(b[0] - a[0]) / d, (b[1] - a[1]) / d]
   }
-  /** 점에서 다른 선(나란한 것)의 가장 가까운 점 — 선분에 내린 발 */
+  /** 점에서 다른 선(나란한 것)의 가장 가까운 점 — 선분에 내린 발. 그 거리가 레일 간격(1.3~1.75m)일 때만 */
   const partner = (l: number, i: number): { d: number; foot: XY } | null => {
     const [x, y] = lines[l].pts[i]
     const t = tan(lines[l].pts, i)
@@ -1898,17 +1910,18 @@ export function mergeRailPairs<T extends { pts: XY[] }>(lines: T[]): T[] {
             const fx = ax + u * dx
             const fy = ay + u * dy
             const d = Math.hypot(x - fx, y - fy)
-            if (d >= PAIR_MIN && d <= PAIR_MAX && (!best || d < best.d)) best = { d, foot: [fx, fy] }
+            if (d <= PAIR_MAX && (!best || d < best.d)) best = { d, foot: [fx, fy] }
           }
         }
-    return best
+    // 가장 가까운 나란한 선이 1.3m보다 가까우면(갈라지는 곳에서 엇갈리는 선로 토막) 짝 아님
+    return best && best.d >= PAIR_MIN ? best : null
   }
   // 선마다 레일인지 보고 가운데 선을 만듦
   const centered: { src: T; pts: XY[]; paired: boolean; len: number }[] = lines.map((ln, l) => {
     const hits = ln.pts.map((_, i) => partner(l, i))
     const n = hits.filter(Boolean).length
     const len = ln.pts.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - ln.pts[i - 1][0], p[1] - ln.pts[i - 1][1]) : 0), 0)
-    if (n < ln.pts.length * 0.5) return { src: ln, pts: ln.pts, paired: false, len }
+    if (n < ln.pts.length * 0.6) return { src: ln, pts: ln.pts, paired: false, len }
     // 짝이 없는 점(끝·이음매)은 가장 가까운 짝 있는 점의 옮김을 그대로
     const shift: (XY | null)[] = hits.map((h, i) => (h ? [(h.foot[0] - ln.pts[i][0]) / 2, (h.foot[1] - ln.pts[i][1]) / 2] : null))
     let last: XY | null = null
@@ -1955,6 +1968,84 @@ export function mergeRailPairs<T extends { pts: XY[] }>(lines: T[]): T[] {
       else flush()
     })
     flush()
+  }
+  return out
+}
+
+/**
+ * 끝과 끝이 맞닿아 이어지는 선로 토막을 한 줄로 (2026-12-04 사용자 지적: 역 구내 자갈 둑에 삼각 구멍 —
+ * 수치지도는 선로를 분기·도엽 경계마다 끊어 그려, 토막마다 끝을 땅까지 막고 끝의 방향도 달라 이음매가 벌어졌음).
+ * 끝점이 1m 안이고 거의 곧게(방향 차 25° 안) 이어지면 붙임 — 가장 곧은 것부터, 한 끝은 한 번만.
+ * 갈라지는 곳에서 비스듬히 붙는 선로는 그대로 따로 (그 끝은 큰 선로의 둑 속에 묻힘).
+ */
+export function joinRailPieces<T extends { pts: XY[] }>(lines: T[]): T[] {
+  const GAP = 1
+  const DOT = 0.9
+  const L = lines.filter((l) => l.pts.length >= 2)
+  // 끝 번호 e = 선 * 2 + (0 처음 · 1 끝)
+  const endPt = (e: number): XY => {
+    const p = L[e >> 1].pts
+    return e & 1 ? p[p.length - 1] : p[0]
+  }
+  /** 끝에서 바깥으로 향하는 방향 */
+  const outDir = (e: number): XY => {
+    const p = L[e >> 1].pts
+    const [a, b] = e & 1 ? [p[p.length - 2], p[p.length - 1]] : [p[1], p[0]]
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+    return [(b[0] - a[0]) / d, (b[1] - a[1]) / d]
+  }
+  const cands: { a: number; b: number; s: number }[] = []
+  for (let a = 0; a < L.length * 2; a++)
+    for (let b = a + 1; b < L.length * 2; b++) {
+      if (a >> 1 === b >> 1) continue
+      const pa = endPt(a)
+      const pb = endPt(b)
+      const gap = Math.hypot(pa[0] - pb[0], pa[1] - pb[1])
+      if (gap > GAP) continue
+      const da = outDir(a)
+      const db = outDir(b)
+      // 이어지면 두 바깥 방향이 서로 마주 봄 (내적 -1)
+      const dot = -(da[0] * db[0] + da[1] * db[1])
+      if (dot < DOT) continue
+      cands.push({ a, b, s: dot - gap * 0.05 })
+    }
+  cands.sort((x, y) => y.s - x.s)
+  const link = new Map<number, number>()
+  for (const { a, b } of cands) {
+    if (link.has(a) || link.has(b)) continue
+    link.set(a, b)
+    link.set(b, a)
+  }
+  const out: T[] = []
+  const done = new Set<number>()
+  for (let l = 0; l < L.length; l++) {
+    if (done.has(l)) continue
+    // 사슬의 머리 찾기 (l의 처음 끝에서 뒤로)
+    let e = l * 2
+    const guard = new Set([l])
+    for (;;) {
+      const f = link.get(e)
+      if (f === undefined || guard.has(f >> 1)) break
+      guard.add(f >> 1)
+      e = f ^ 1
+    }
+    // 머리 끝 e에서 들어가 앞으로
+    const pts: XY[] = []
+    const first = e >> 1
+    let cur = e
+    for (;;) {
+      const m = cur >> 1
+      done.add(m)
+      const seq = cur & 1 ? [...L[m].pts].reverse() : L[m].pts
+      for (const p of seq) {
+        const q = pts[pts.length - 1]
+        if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.3) pts.push(p)
+      }
+      const nx = link.get(cur ^ 1)
+      if (nx === undefined || done.has(nx >> 1)) break
+      cur = nx
+    }
+    if (pts.length >= 2) out.push({ ...L[first], pts })
   }
   return out
 }

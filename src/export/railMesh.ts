@@ -1,7 +1,7 @@
 // 철도 모양 (2026-12-03 사용자 결정): 선로마다 사다리꼴 자갈 둑(밑 폭 5m·높이 0.5m 어림, 역 구내는 이웃 선로와 한 판) + 레일 두 줄(표준궤 1.435m) + 침목(켜고 끔),
 // 승강장은 판(밑은 땅까지), 지붕은 얇은 판(기둥은 뺌). 라이노(.3dm)와 3D 미리보기가 같은 삼각형을 쓴다 — 삼각형마다 (x, y, z) × 3.
 
-import { RAIL_GAUGE, RAIL_HEAD, triangulate, type ModelRail, type Poly, type XY } from './siteModel'
+import { RAIL_GAUGE, RAIL_HEAD, RAIL_NB_FULL, RAIL_NB_MAX, triangulate, type ModelRail, type Poly, type XY } from './siteModel'
 import { ribbon } from './streetDetail'
 import type { ModelDims } from './modelDims'
 
@@ -14,7 +14,8 @@ const SINK = 0.15
 
 /** 선로 하나 → 자갈 둑·레일 삼각형
  *  역 구내 (2026-12-03 사용자 지적: 둑이 선로마다 겹쳐 울퉁불퉁): 나란한 이웃 선로(siteModel railNeighbors)가 있는 쪽은 비탈 대신
- *  두 선로 가운데까지 평평하게(두 선로 높이의 평균) 이어, 이웃 선로의 둑과 한 판으로 만남. 비탈 밑은 고르기 전 땅이 더 낮으면 그 땅까지. */
+ *  두 선로 가운데까지 평평하게(두 선로 높이의 평균) 이어, 이웃 선로의 둑과 한 판으로 만남. 비탈 밑은 고르기 전 땅이 더 낮으면 그 땅까지.
+ *  2026-12-04 (구멍·계단): 이웃이 5m 넘게 벌어지면 8m까지 차츰 보통 비탈로 바꿈 — 그 사이 비탈 밑이 땅에서 뜨면 땅까지 세운 벽으로 막음. */
 export function railTris(r: ModelRail, dm: Pick<ModelDims, 'railBedW' | 'railBedH'>): { bed: number[]; steel: number[] } {
   const bed: number[] = []
   const steel: number[] = []
@@ -29,6 +30,7 @@ export function railTris(r: ModelRail, dm: Pick<ModelDims, 'railBedW' | 'railBed
   /** 비탈 밑 높이: 철교 위는 상판 위 그대로, 땅 위는 땅속으로 조금 (고르기 전 땅이 더 낮으면 거기까지) */
   const zFoot = (i: number) => (r.onDeck?.[i] ? z[i] : Math.min(z[i], r.zg?.[i] ?? z[i]) - SINK)
   type Side = { top: XY[]; topZ: number[]; bot: XY[]; botZ: number[]; flat: boolean[] }
+  const lerp = (a: number, b: number, w: number) => a + (b - a) * w
   const side = (left: boolean): Side => {
     const nb = left ? r.nbL : r.nbR
     const nz = left ? r.nbZL : r.nbZR
@@ -42,22 +44,29 @@ export function railTris(r: ModelRail, dm: Pick<ModelDims, 'railBedW' | 'railBed
       const B = bws[i] / 2
       const T = Math.min(B, Math.max(RAIL_GAUGE / 2 + HEAD_W + 0.4, B - H * 1.5))
       const d = nb?.[i] ?? 0
-      if (d && d / 2 > T) {
-        // 이웃 선로와 가운데에서 만남 (조금 겹쳐 틈이 안 보이게)
-        const off = d / 2 + 0.05
-        const zz = ((z[i] + (nz?.[i] ?? z[i])) / 2) + H
-        out.top.push(at(off))
-        out.topZ.push(zz)
-        out.bot.push(at(off))
-        out.botZ.push(zz)
+      if (d && d / 2 <= T) {
+        // 아주 가까운 이웃(갈라지는 곳)은 그쪽 둑이 덮으므로 비탈을 뺌
+        out.top.push(at(T))
+        out.topZ.push(z[i] + H)
+        out.bot.push(at(T))
+        out.botZ.push(z[i] + H)
         out.flat.push(true)
+      } else if (d && d <= RAIL_NB_MAX) {
+        // 이웃 선로와 가운데에서 만남 (조금 겹쳐 틈이 안 보이게) — 5m 넘게 벌어지면 8m까지 차츰 보통 비탈로
+        const w = Math.max(0, Math.min(1, (d - RAIL_NB_FULL) / (RAIL_NB_MAX - RAIL_NB_FULL)))
+        const half = d / 2 + 0.1
+        const zMid = (z[i] + (nz?.[i] ?? z[i])) / 2 + H
+        out.top.push(at(lerp(half, T, w)))
+        out.topZ.push(lerp(zMid, z[i] + H, w))
+        out.bot.push(at(lerp(half, Math.min(B, half), w)))
+        out.botZ.push(lerp(zMid, zFoot(i), w))
+        out.flat.push(w === 0)
       } else {
         out.top.push(at(T))
         out.topZ.push(z[i] + H)
-        // 아주 가까운 이웃(분기)은 그쪽 둑이 덮으므로 비탈을 뺌
-        out.bot.push(d ? at(T) : at(B))
-        out.botZ.push(d ? z[i] + H : zFoot(i))
-        out.flat.push(!!d)
+        out.bot.push(at(B))
+        out.botZ.push(zFoot(i))
+        out.flat.push(false)
       }
     }
     return out
@@ -74,6 +83,11 @@ export function railTris(r: ModelRail, dm: Pick<ModelDims, 'railBedW' | 'railBed
     // 비탈 (이웃과 만나는 곳은 없음)
     if (!(L.flat[i] && L.flat[j])) quad(bed, v(L, 'bot', i), v(L, 'top', i), v(L, 'top', j), v(L, 'bot', j))
     if (!(R.flat[i] && R.flat[j])) quad(bed, v(R, 'top', i), v(R, 'bot', i), v(R, 'bot', j), v(R, 'top', j))
+    // 비탈 밑이 땅에서 떠 있으면(이웃과 차츰 갈라지는 곳) 땅까지 세운 벽
+    const lift = (s: Side, k: number) => s.botZ[k] - zFoot(k) > 0.02
+    const g = (s: Side, k: number): number[] => [s.bot[k][0], s.bot[k][1], zFoot(k)]
+    if (lift(L, i) || lift(L, j)) quad(bed, g(L, i), v(L, 'bot', i), v(L, 'bot', j), g(L, j))
+    if (lift(R, i) || lift(R, j)) quad(bed, v(R, 'bot', i), g(R, i), g(R, j), v(R, 'bot', j))
   }
   // 양 끝 막음 — 땅까지 내림 (이웃과 만나는 평평한 쪽도)
   for (const i of [0, n - 1]) {
