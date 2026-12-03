@@ -9,7 +9,7 @@ import { WALK_EDGE } from './streetDetail'
 import { SHAPE_LABEL, treeShapeTris, type TreeShape } from './trees'
 import { deckZ } from './bridges'
 import { deckTris } from './bridgeMesh'
-import { railTris, slabTris } from './railMesh'
+import { railTieTris, railTris, slabTris } from './railMesh'
 
 const TREE_COLOR: Record<TreeShape, string> = { cone: '#5c8c4c', broad: '#6f9d5a', round: '#82ad66' }
 import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxes, poleBoxes, ribbon, shelterBoxes, signalBoxes, signPanels, type Box, type SignColor } from './streetDetail'
@@ -62,6 +62,7 @@ const COLORS = {
   bump: '#e8b923',
   ballast: '#9c968c',
   railSteel: '#55585d',
+  railTie: '#b4afa6',
   platform: '#d2ccc0',
   platformRoof: '#7f8790',
 }
@@ -198,6 +199,11 @@ export function buildPreview(m: SiteModel): PreviewParts {
     }
     addMesh(bed, COLORS.ballast, { side: THREE.DoubleSide }, '철도 자갈 둑')
     addMesh(steel, COLORS.railSteel, { side: THREE.DoubleSide }, '철도 레일')
+    if (m.railTies) {
+      const ties: number[] = []
+      for (const r of m.rails) for (const v of railTieTris(r, m.dims)) ties.push(v)
+      addMesh(ties, COLORS.railTie, { side: THREE.DoubleSide }, '철도 침목')
+    }
     const plat: number[] = []
     for (const p of m.platforms) for (const v of slabTris(p.poly, p.bottom, p.top)) plat.push(v)
     addMesh(plat, COLORS.platform, { side: THREE.DoubleSide }, '승강장')

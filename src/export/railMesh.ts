@@ -1,4 +1,4 @@
-// 철도 모양 (2026-12-03 사용자 결정): 선로마다 사다리꼴 자갈 둑(밑 폭 5m·높이 0.5m 어림) + 레일 두 줄(표준궤 1.435m, 침목은 뺌),
+// 철도 모양 (2026-12-03 사용자 결정): 선로마다 사다리꼴 자갈 둑(밑 폭 5m·높이 0.5m 어림, 역 구내는 이웃 선로와 한 판) + 레일 두 줄(표준궤 1.435m) + 침목(켜고 끔),
 // 승강장은 판(밑은 땅까지), 지붕은 얇은 판(기둥은 뺌). 라이노(.3dm)와 3D 미리보기가 같은 삼각형을 쓴다 — 삼각형마다 (x, y, z) × 3.
 
 import { RAIL_GAUGE, RAIL_HEAD, triangulate, type ModelRail, type Poly, type XY } from './siteModel'
@@ -12,48 +12,85 @@ const HEAD_W = 0.07
 /** 자갈 둑 밑을 땅속으로 (비탈에서 뜨지 않게) */
 const SINK = 0.15
 
-/** 선로 하나 → 자갈 둑·레일 삼각형 */
+/** 선로 하나 → 자갈 둑·레일 삼각형
+ *  역 구내 (2026-12-03 사용자 지적: 둑이 선로마다 겹쳐 울퉁불퉁): 나란한 이웃 선로(siteModel railNeighbors)가 있는 쪽은 비탈 대신
+ *  두 선로 가운데까지 평평하게(두 선로 높이의 평균) 이어, 이웃 선로의 둑과 한 판으로 만남. 비탈 밑은 고르기 전 땅이 더 낮으면 그 땅까지. */
 export function railTris(r: ModelRail, dm: Pick<ModelDims, 'railBedW' | 'railBedH'>): { bed: number[]; steel: number[] } {
   const bed: number[] = []
   const steel: number[] = []
   const pts = r.pts
-  if (pts.length < 2) return { bed, steel }
+  const n = pts.length
+  if (n < 2) return { bed, steel }
   const H = dm.railBedH
   // 점마다 밑 폭(철교 위는 좁음) — 윗면 폭: 비탈 1:1.5, 레일 바깥으로 적어도 40cm (밑 폭보다 넓지 않게)
   const bws = r.bw ?? pts.map(() => dm.railBedW)
-  const bot = ribbonW(pts, bws)
-  const top = ribbonW(
-    pts,
-    bws.map((w) => Math.min(w, Math.max(RAIL_GAUGE + 2 * HEAD_W + 0.8, w - 2 * H * 1.5))),
-  )
+  const one = ribbon(pts, 2)
   const z = r.z
-  // 철교 위는 상판 위에 얹음 (땅속으로 묻지 않음)
-  const zb = (i: number) => z[i] - (r.onDeck?.[i] ? 0 : SINK)
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const j = i + 1
-    const zb1 = zb(i)
-    const zb2 = zb(j)
-    const zt1 = z[i] + H
-    const zt2 = z[j] + H
-    // 윗면
-    quad(bed, [top.left[i][0], top.left[i][1], zt1], [top.right[i][0], top.right[i][1], zt1], [top.right[j][0], top.right[j][1], zt2], [top.left[j][0], top.left[j][1], zt2])
-    // 비탈 (왼쪽·오른쪽)
-    quad(bed, [bot.left[i][0], bot.left[i][1], zb1], [top.left[i][0], top.left[i][1], zt1], [top.left[j][0], top.left[j][1], zt2], [bot.left[j][0], bot.left[j][1], zb2])
-    quad(bed, [top.right[i][0], top.right[i][1], zt1], [bot.right[i][0], bot.right[i][1], zb1], [bot.right[j][0], bot.right[j][1], zb2], [top.right[j][0], top.right[j][1], zt2])
+  /** 비탈 밑 높이: 철교 위는 상판 위 그대로, 땅 위는 땅속으로 조금 (고르기 전 땅이 더 낮으면 거기까지) */
+  const zFoot = (i: number) => (r.onDeck?.[i] ? z[i] : Math.min(z[i], r.zg?.[i] ?? z[i]) - SINK)
+  type Side = { top: XY[]; topZ: number[]; bot: XY[]; botZ: number[]; flat: boolean[] }
+  const side = (left: boolean): Side => {
+    const nb = left ? r.nbL : r.nbR
+    const nz = left ? r.nbZL : r.nbZR
+    const edge = left ? one.left : one.right
+    const out: Side = { top: [], topZ: [], bot: [], botZ: [], flat: [] }
+    for (let i = 0; i < n; i++) {
+      const p = pts[i]
+      const nx = edge[i][0] - p[0]
+      const ny = edge[i][1] - p[1]
+      const at = (off: number): XY => [p[0] + nx * off, p[1] + ny * off]
+      const B = bws[i] / 2
+      const T = Math.min(B, Math.max(RAIL_GAUGE / 2 + HEAD_W + 0.4, B - H * 1.5))
+      const d = nb?.[i] ?? 0
+      if (d && d / 2 > T) {
+        // 이웃 선로와 가운데에서 만남 (조금 겹쳐 틈이 안 보이게)
+        const off = d / 2 + 0.05
+        const zz = ((z[i] + (nz?.[i] ?? z[i])) / 2) + H
+        out.top.push(at(off))
+        out.topZ.push(zz)
+        out.bot.push(at(off))
+        out.botZ.push(zz)
+        out.flat.push(true)
+      } else {
+        out.top.push(at(T))
+        out.topZ.push(z[i] + H)
+        // 아주 가까운 이웃(분기)은 그쪽 둑이 덮으므로 비탈을 뺌
+        out.bot.push(d ? at(T) : at(B))
+        out.botZ.push(d ? z[i] + H : zFoot(i))
+        out.flat.push(!!d)
+      }
+    }
+    return out
   }
-  // 양 끝 막음
-  for (const i of [0, pts.length - 1]) {
-    const zbi = zb(i)
-    const zt = z[i] + H
-    quad(bed, [bot.left[i][0], bot.left[i][1], zbi], [bot.right[i][0], bot.right[i][1], zbi], [top.right[i][0], top.right[i][1], zt], [top.left[i][0], top.left[i][1], zt])
+  const L = side(true)
+  const R = side(false)
+  const C = (i: number): number[] => [pts[i][0], pts[i][1], z[i] + H]
+  const v = (s: Side, k: 'top' | 'bot', i: number): number[] => [s[k][i][0], s[k][i][1], k === 'top' ? s.topZ[i] : s.botZ[i]]
+  for (let i = 0; i + 1 < n; i++) {
+    const j = i + 1
+    // 윗면 (가운데 → 왼쪽·오른쪽 끝)
+    quad(bed, v(L, 'top', i), C(i), C(j), v(L, 'top', j))
+    quad(bed, C(i), v(R, 'top', i), v(R, 'top', j), C(j))
+    // 비탈 (이웃과 만나는 곳은 없음)
+    if (!(L.flat[i] && L.flat[j])) quad(bed, v(L, 'bot', i), v(L, 'top', i), v(L, 'top', j), v(L, 'bot', j))
+    if (!(R.flat[i] && R.flat[j])) quad(bed, v(R, 'top', i), v(R, 'bot', i), v(R, 'bot', j), v(R, 'top', j))
+  }
+  // 양 끝 막음 — 땅까지 내림 (이웃과 만나는 평평한 쪽도)
+  for (const i of [0, n - 1]) {
+    const g = zFoot(i)
+    const lg = [L.bot[i][0], L.bot[i][1], g]
+    const rg = [R.bot[i][0], R.bot[i][1], g]
+    bed.push(...lg, ...v(L, 'top', i), ...C(i))
+    bed.push(...lg, ...C(i), ...rg)
+    bed.push(...rg, ...C(i), ...v(R, 'top', i))
   }
   // 레일 두 줄: 안쪽 변은 궤간, 바깥 변은 + 머리 폭
   const inner = ribbon(pts, RAIL_GAUGE)
   const outer = ribbon(pts, RAIL_GAUGE + 2 * HEAD_W)
-  for (const side of ['left', 'right'] as const) {
-    const a = inner[side]
-    const b = outer[side]
-    for (let i = 0; i + 1 < pts.length; i++) {
+  for (const sd of ['left', 'right'] as const) {
+    const a = inner[sd]
+    const b = outer[sd]
+    for (let i = 0; i + 1 < n; i++) {
       const j = i + 1
       const z1 = z[i] + H
       const z2 = z[j] + H
@@ -67,13 +104,65 @@ export function railTris(r: ModelRail, dm: Pick<ModelDims, 'railBedW' | 'railBed
   return { bed, steel }
 }
 
-/** 선 양옆으로 점마다 다른 폭의 반씩 (streetDetail.ribbon과 같은 법선) */
-function ribbonW(pts: XY[], ws: number[]): { left: XY[]; right: XY[] } {
-  const one = ribbon(pts, 2)
-  return {
-    left: pts.map((p, i) => [p[0] + (one.left[i][0] - p[0]) * ws[i] / 2, p[1] + (one.left[i][1] - p[1]) * ws[i] / 2]),
-    right: pts.map((p, i) => [p[0] + (one.right[i][0] - p[0]) * ws[i] / 2, p[1] + (one.right[i][1] - p[1]) * ws[i] / 2]),
+/** 침목 (2026-12-03 사용자 요청: 켜고 끌 수 있게): 콘크리트 침목 길이 2.4m·폭 24cm·높이 20cm 어림, 자갈 윗면 위로 4cm 나옴.
+ *  간격은 어림 치수 '침목 간격'(처음 0.6m). 레일은 자갈 윗면에 얹혀 있어 침목에 4cm 묻힘 */
+export const TIE_LEN = 2.4
+const TIE_W = 0.24
+const TIE_UP = 0.04
+const TIE_DOWN = 0.16
+
+/** 선로 하나의 침목 개수 (항목 개수·크기 어림) */
+export function railTieCount(r: ModelRail, gap: number): number {
+  let len = 0
+  for (let i = 0; i + 1 < r.pts.length; i++) len += Math.hypot(r.pts[i + 1][0] - r.pts[i][0], r.pts[i + 1][1] - r.pts[i][1])
+  return Math.max(0, Math.floor(len / Math.max(0.2, gap)))
+}
+
+/** 선로 하나 → 침목 삼각형 (윗면·옆면 네 개, 밑면은 자갈 속이라 뺌) */
+export function railTieTris(r: ModelRail, dm: Pick<ModelDims, 'railBedH' | 'railTieGap'>): number[] {
+  const out: number[] = []
+  const pts = r.pts
+  if (pts.length < 2) return out
+  const gap = Math.max(0.2, dm.railTieGap)
+  const H = dm.railBedH
+  let s0 = gap / 2
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [x1, y1] = pts[i]
+    const [x2, y2] = pts[i + 1]
+    const len = Math.hypot(x2 - x1, y2 - y1)
+    if (len < 1e-6) continue
+    const tx = (x2 - x1) / len
+    const ty = (y2 - y1) / len
+    const nx = -ty
+    const ny = tx
+    for (let s = s0; s < len; s += gap) {
+      const f = s / len
+      const cx = x1 + (x2 - x1) * f
+      const cy = y1 + (y2 - y1) * f
+      const zc = r.z[i] + (r.z[i + 1] - r.z[i]) * f + H
+      const top = zc + TIE_UP
+      const bot = zc - TIE_DOWN
+      const hl = TIE_LEN / 2
+      const hw = TIE_W / 2
+      const c = (a: number, b: number, zz: number) => [cx + nx * a + tx * b, cy + ny * a + ty * b, zz]
+      const p1 = c(-hl, -hw, top)
+      const p2 = c(hl, -hw, top)
+      const p3 = c(hl, hw, top)
+      const p4 = c(-hl, hw, top)
+      const q1 = c(-hl, -hw, bot)
+      const q2 = c(hl, -hw, bot)
+      const q3 = c(hl, hw, bot)
+      const q4 = c(-hl, hw, bot)
+      quad(out, p1, p2, p3, p4)
+      quad(out, q1, q2, p2, p1)
+      quad(out, q2, q3, p3, p2)
+      quad(out, q3, q4, p4, p3)
+      quad(out, q4, q1, p1, p4)
+    }
+    // 다음 마디는 남은 거리만큼 이어서
+    s0 = s0 + Math.ceil(Math.max(0, len - s0) / gap) * gap - len
   }
+  return out
 }
 
 /** 평평한 판 (윗면·밑면·옆면) — 승강장·지붕 */

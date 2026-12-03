@@ -163,6 +163,8 @@ export interface SiteModel {
   platforms: { poly: Poly; top: number; bottom: number; name: string }[]
   /** 승강장 지붕: 얇은 판 (밑면 = 승강장 윗면 + 지붕 높이 어림) */
   platformRoofs: { poly: Poly; top: number; bottom: number; name: string }[]
+  /** 침목을 넣는지 (항목 '철도 침목'으로 켜고 끔, 2026-12-03 사용자 요청) */
+  railTies: boolean
   /** 정밀도로지도를 올렸을 때 (15-F) */
   lanes: { pts: XY[]; color: 'yellow' | 'white' | 'blue'; dashed: boolean; double: boolean }[]
   marks: Poly[]
@@ -192,6 +194,14 @@ export interface ModelRail {
   bw: number[]
   /** 철교 상판 위 점 (자갈 둑을 땅속으로 묻지 않음) */
   onDeck: boolean[]
+  /** 점마다 고르기 전 땅 높이 — 둑 비탈 밑이 땅에서 뜨지 않게 (2026-12-03) */
+  zg?: number[]
+  /** 역 구내 (2026-12-03 사용자 지적: 선로마다 둑이 겹쳐 울퉁불퉁): 점마다 왼쪽·오른쪽 7m 안 나란한 이웃 선로까지 거리(0 = 없음)와 그 높이 —
+   *  이웃이 있는 쪽은 비탈 대신 두 선로 가운데까지 평평하게 이어 한 판처럼 */
+  nbL?: number[]
+  nbR?: number[]
+  nbZL?: number[]
+  nbZR?: number[]
   kind: RailKind
   /** 노선 이름 (lib/rail로 맞춤, 여럿이면 ·) */
   name: string
@@ -1399,10 +1409,11 @@ export async function buildSiteModel(
             }
             return sum / k
           })
-          return { pts: d, z, bw, onDeck: dks.map((dk) => !!dk), kind: r.kind, name: r.lines.join('·') }
+          return { pts: d, z, zg: raw.map((v, i) => (dz[i] !== null ? v : zAt(d[i][0], d[i][1]))), bw, onDeck: dks.map((dk) => !!dk), kind: r.kind, name: r.lines.join('·') } as ModelRail
         })
         .filter((r) => r.pts.length >= 2),
     )
+    railNeighbors(rails)
     const lift = dm.railBedH + RAIL_HEAD
     /** 가까운 선로(25m 안)의 바닥 높이 */
     const railZ = (x: number, y: number): number | null => {
@@ -1603,6 +1614,7 @@ export async function buildSiteModel(
     rails,
     platforms,
     platformRoofs,
+    railTies: true,
     lanes,
     marks,
     arrows,
@@ -1740,4 +1752,89 @@ export function dashesOf(pts: XY[], on = 3, off = 5): XY[][] {
   }
   if (cur.length > 1) out.push(cur)
   return out
+}
+
+/** 나란한 이웃 선로로 보는 가장 먼 거리 (선로 중심 사이, m) — 역 구내 선로 간격은 보통 4~6m */
+export const RAIL_NB_MAX = 7
+
+/**
+ * 역 구내 (2026-12-03 사용자 지적: 선로마다 자갈 둑을 따로 만들어 겹치고 사이가 골짜기처럼 패임):
+ * 점마다 왼쪽·오른쪽으로 7m 안에 나란히 가는 다른 선로가 있으면 그 거리·높이를 적어, 둑을 두 선로 가운데까지 평평하게 이음.
+ * 갈라지는 곳(분기)처럼 아주 가까우면(윗면 폭 안) 겹친 것으로 보고 그쪽 비탈만 뺌, 30cm 안(갈라져 나오는 점)은 이웃 아님. 철교 위·높이 차 0.8m 넘는 선로는 이웃 아님.
+ */
+function railNeighbors(rails: ModelRail[]) {
+  const CELL = 8
+  const grid = new Map<string, { r: number; i: number }[]>()
+  const key = (x: number, y: number) => `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`
+  rails.forEach((r, ri) =>
+    r.pts.forEach(([x, y], i) => {
+      const k = key(x, y)
+      const a = grid.get(k)
+      if (a) a.push({ r: ri, i })
+      else grid.set(k, [{ r: ri, i }])
+    }),
+  )
+  const tan = (r: ModelRail, i: number): XY => {
+    const a = r.pts[Math.max(0, i - 1)]
+    const b = r.pts[Math.min(r.pts.length - 1, i + 1)]
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+    return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
+  }
+  rails.forEach((r, ri) => {
+    const n = r.pts.length
+    const nbL = new Array<number>(n).fill(0)
+    const nbR = new Array<number>(n).fill(0)
+    const nbZL = new Array<number>(n).fill(0)
+    const nbZR = new Array<number>(n).fill(0)
+    for (let i = 0; i < n; i++) {
+      if (r.onDeck[i]) continue
+      const [x, y] = r.pts[i]
+      const t = tan(r, i)
+      // 왼쪽 법선 (진행 방향 왼쪽)
+      const nx = -t[1]
+      const ny = t[0]
+      const cx = Math.floor(x / CELL)
+      const cy = Math.floor(y / CELL)
+      for (let gx = cx - 1; gx <= cx + 1; gx++)
+        for (let gy = cy - 1; gy <= cy + 1; gy++)
+          for (const c of grid.get(`${gx},${gy}`) ?? []) {
+            if (c.r === ri) continue
+            const o = rails[c.r]
+            if (o.onDeck[c.i] || Math.abs(o.z[c.i] - r.z[i]) > 0.8) continue
+            const vx = o.pts[c.i][0] - x
+            const vy = o.pts[c.i][1] - y
+            // 점 간격 2m — 가로로 마주 보는 점만 (앞뒤 1.2m 안)
+            if (Math.abs(vx * t[0] + vy * t[1]) > 1.2) continue
+            const across = vx * nx + vy * ny
+            const d = Math.abs(across)
+            // 30cm 안은 같은 자리(선로가 갈라져 나오는 점) — 어느 쪽인지 알 수 없어 뺌
+            if (d > RAIL_NB_MAX || d < 0.3) continue
+            const ot = tan(o, c.i)
+            if (Math.abs(ot[0] * t[0] + ot[1] * t[1]) < 0.85) continue
+            if (across > 0) {
+              if (!nbL[i] || d < nbL[i]) {
+                nbL[i] = Math.max(d, 1e-3)
+                nbZL[i] = o.z[c.i]
+              }
+            } else if (!nbR[i] || d < nbR[i]) {
+              nbR[i] = Math.max(d, 1e-3)
+              nbZR[i] = o.z[c.i]
+            }
+          }
+    }
+    // 한 점만 끊겨 보이는 것(이웃 점이 2m 간격 사이에 걸림)은 앞뒤를 이어 채움
+    for (const [a, za] of [
+      [nbL, nbZL],
+      [nbR, nbZR],
+    ] as const)
+      for (let i = 1; i + 1 < n; i++)
+        if (!a[i] && a[i - 1] && a[i + 1]) {
+          a[i] = (a[i - 1] + a[i + 1]) / 2
+          za[i] = (za[i - 1] + za[i + 1]) / 2
+        }
+    r.nbL = nbL
+    r.nbR = nbR
+    r.nbZL = nbZL
+    r.nbZR = nbZR
+  })
 }

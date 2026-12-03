@@ -185,6 +185,7 @@ export const LAYER_MAT: Partial<Record<string, MatId>> = {
   bridgeRail: 'concrete',
   railBed: 'ground',
   railSteel: 'metalDark',
+  railTie: 'concrete',
   platform: 'concrete',
   platformRoof: 'roof',
   stop: 'metalDark',

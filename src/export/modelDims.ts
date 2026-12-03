@@ -12,7 +12,7 @@ export const DIM_GROUPS: { id: DimGroup; label: string; note?: string }[] = [
   { id: 'bld', label: '건물·지붕', note: '층고는 실측 높이가 없는 건물에만 — 높이 = 용도별 더하는 값(괄호) + 층고 × 층수, 층당 2.5~8m로 자름 (2026-12-03, 실측 2.3만 동에서 맞춘 값). 고친 값은 3D 모형에만 쓰고 도판·환경 계산은 기본값 그대로' },
   { id: 'road', label: '도로·바닥' },
   { id: 'river', label: '하천·다리', note: '하천 깊이 강조: 0% 자료 그대로(물 면 = 가까운 물가 땅 중 가장 낮은 높이) · 100% 처음 값 · 150% 더 깊게. 하천 치수는 콘타 모형의 땅 모양에도 들어감' },
-  { id: 'rail', label: '철도', note: '선로는 수치지도 선로 한 줄마다 자갈 둑 + 레일 두 줄(표준궤 1.435m, 침목은 뺌). 승강장 높이는 레일 윗면에서' },
+  { id: 'rail', label: '철도', note: '선로는 수치지도 선로 한 줄마다 자갈 둑 + 레일 두 줄(표준궤 1.435m) + 침목(항목에서 켜고 끔, 콘크리트 2.4m). 역 구내에서 7m 안 나란한 선로는 둑을 한 판으로. 승강장 높이는 레일 윗면에서' },
   { id: 'street', label: '가로 시설' },
   { id: 'tree', label: '나무 (수종별 보통 높이)', note: '그루마다 ±12% 다르게' },
 ]
@@ -79,6 +79,7 @@ export type DimKey =
   | 'railBedH'
   | 'platformH'
   | 'platformRoofH'
+  | 'railTieGap'
   | 'shelterW'
   | 'shelterD'
   | 'shelterH'
@@ -157,6 +158,7 @@ export const DIM_DEFS: DimDef[] = [
   D('railBedH', 'rail', '자갈 둑 높이', 'm', 0.5, 0.1, 2, 0.05),
   D('platformH', 'rail', '승강장 높이 (레일 윗면에서)', 'm', 1.1, 0.2, 2, 0.05),
   D('platformRoofH', 'rail', '승강장 지붕 높이 (승강장에서 지붕 밑까지)', 'm', 4, 2.5, 12, 0.1),
+  D('railTieGap', 'rail', '침목 간격 (켰을 때)', 'm', 0.6, 0.4, 1.2, 0.05),
   // 가로 시설
   D('shelterW', 'street', '정류장 쉘터 길이', 'm', 3.6, 1, 15, 0.1),
   D('shelterD', 'street', '정류장 쉘터 깊이', 'm', 1.5, 0.5, 5, 0.1),

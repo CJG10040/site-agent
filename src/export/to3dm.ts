@@ -14,7 +14,7 @@ import { LAYER_MAT, MATERIAL_STYLES, materialSet, RENDER_HELP, TEX_FILE, texPath
 import { textureJpeg } from './textures'
 import { deckZ } from './bridges'
 import { deckTris } from './bridgeMesh'
-import { railTris, slabTris } from './railMesh'
+import { railTieTris, railTris, slabTris } from './railMesh'
 import { RAIL_KIND_LABEL } from '../lib/rail'
 import { HEIGHT_GRADE_LABEL, type HeightGrade } from '../lib/heightRule'
 import type { ModelDims } from './modelDims'
@@ -79,7 +79,8 @@ export const LAYERS: LayerDef[] = [
   // 2026-12-03 철도: 수치지도 선로(A015)·승강장(A019)·승강장 지붕(A020), 높이는 땅·철교 상판에서 어림
   { key: 'railGroup', name: '철도 (수치지도 선로·승강장, 높이 어림)', color: [120, 110, 100] },
   { key: 'railBed', name: '자갈 둑 (밑 폭 5m·높이 0.5m 어림)', color: [156, 150, 140], parent: 'railGroup' },
-  { key: 'railSteel', name: '레일 (표준궤 1.435m, 침목은 뺌)', color: [85, 88, 93], parent: 'railGroup' },
+  { key: 'railSteel', name: '레일 (표준궤 1.435m)', color: [85, 88, 93], parent: 'railGroup' },
+  { key: 'railTie', name: '침목 (콘크리트 2.4m, 0.6m 간격 어림)', color: [180, 175, 166], parent: 'railGroup' },
   { key: 'platform', name: '승강장 (레일 윗면에서 1.1m 어림)', color: [210, 204, 192], parent: 'railGroup' },
   { key: 'platformRoof', name: '승강장 지붕 (승강장 위 4m 어림, 두께 30cm, 기둥은 뺌)', color: [127, 135, 144], parent: 'railGroup' },
   // 15-F 1:1,000 수치지도·정밀도로지도 디테일 (자료가 있을 때만)
@@ -120,6 +121,7 @@ export const DIM_LAYER_NAME: Record<string, (d: ModelDims) => string> = {
     return `난간 (높이 ${lo === hi ? f1Str(lo) : `${f1Str(lo)}~${f1Str(hi)}`}m)`
   },
   railBed: (d) => `자갈 둑 (밑 폭 ${mStr(d.railBedW)}m·높이 ${mStr(d.railBedH)}m 어림)`,
+  railTie: (d) => `침목 (콘크리트 2.4m, ${mStr(d.railTieGap)}m 간격 어림)`,
   platform: (d) => `승강장 (레일 윗면에서 ${mStr(d.platformH)}m 어림)`,
   platformRoof: (d) => `승강장 지붕 (승강장 위 ${mStr(d.platformRoofH)}m 어림, 두께 30cm, 기둥은 뺌)`,
   stop: (d) => `정류장 쉘터 (어림 ${mStr(d.shelterW)}×${mStr(d.shelterD)}×${mStr(d.shelterH)}m, 도로 쪽이 열림)`,
@@ -278,6 +280,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
         railGroup: m.rails.length + m.platforms.length + m.platformRoofs.length > 0,
         railBed: m.rails.length > 0,
         railSteel: m.rails.length > 0,
+        railTie: m.railTies && m.rails.length > 0,
         platform: m.platforms.length > 0,
         platformRoof: m.platformRoofs.length > 0,
       }
@@ -756,6 +759,11 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       const sm = newMesh()
       addTris(sm, g.steel)
       addMeshObj(sm, 'railSteel', `${label} 레일`, user)
+      if (m.railTies) {
+        const tm = newMesh()
+        addTris(tm, railTieTris(r, m.dims))
+        addMeshObj(tm, 'railTie', `${label} 침목`, user)
+      }
     }
     for (const p of m.platforms) {
       const pm = newMesh()

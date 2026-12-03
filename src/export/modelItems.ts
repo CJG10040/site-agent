@@ -2,6 +2,7 @@
 // 대지 모형(SiteModel)에서 끈 항목을 비워 .3dm·DXF·미리보기·물체 수가 같은 것을 보게 한다.
 
 import type { RenderLevel } from '../model/types'
+import { railTieCount } from './railMesh'
 import type { SiteModel } from './siteModel'
 
 export type ModelItem =
@@ -22,6 +23,7 @@ export type ModelItem =
   | 'rivers'
   | 'bridges'
   | 'rails'
+  | 'railTies'
   | 'trees'
   | 'stops'
   | 'lamps'
@@ -61,6 +63,7 @@ export const MODEL_ITEMS: { id: ModelItem; label: string; level: RenderLevel; un
   { id: 'rivers', label: '하천 (물·둔치)', level: 'normal', unit: '곳' },
   { id: 'bridges', label: '다리·고가 (상판·난간·교각)', level: 'normal', unit: '곳' },
   { id: 'rails', label: '철도 (자갈 둑·레일·승강장·지붕)', level: 'normal', unit: '줄' },
+  { id: 'railTies', label: '철도 침목 (콘크리트, 많으면 무거움)', level: 'detail', unit: '개' },
   { id: 'roofs', label: '지붕 모양 (박공·파라펫)', level: 'detail', unit: '동' },
   { id: 'trees', label: '나무 (가로수·공원·직접 심음)', level: 'detail', unit: '그루' },
   { id: 'stops', label: '버스정류장', level: 'detail', unit: '곳' },
@@ -105,6 +108,7 @@ export function itemCounts(m: SiteModel): Record<ModelItem, number> {
     rivers: m.rivers.length + m.banks.length,
     bridges: m.decks.length,
     rails: m.rails.length + m.platforms.length + m.platformRoofs.length,
+    railTies: m.rails.reduce((s, r) => s + railTieCount(r, m.dims.railTieGap), 0),
     trees: m.trees.length,
     stops: m.stops.length,
     lamps: m.lamps.length,
@@ -153,6 +157,7 @@ export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
     rails: keep('rails', m.rails),
     platforms: keep('rails', m.platforms),
     platformRoofs: keep('rails', m.platformRoofs),
+    railTies: on.has('railTies') && m.railTies,
     trees: keep('trees', m.trees),
     stops: keep('stops', m.stops),
     lamps: keep('lamps', m.lamps),
