@@ -160,6 +160,8 @@ export interface NgiiData {
   water: { geom: Areal; kind: 'water' | 'bank' | 'lake' | '' }[]
   /** 교량(A007)·입체교차부(A009) — deck: bridge 교량 / overpass 고가차도 / underpass 지하차도 */
   bridges: { geom: Areal; name: string; kind: string; length: number | null; width: number | null; height: number | null; deck: 'bridge' | 'overpass' | 'underpass'; river: string }[]
+  /** 지하주차장 출입구 (2026-12-03, 기타경계 G003) — 대개 경사로 둘레 U자 선 (lib/structures) */
+  garages: { geom: Lines | Areal }[]
   /** ④ 항목별로 고른 자료 (model/sourcePick) — 도엽이 겹칠 때 어느 축척을 썼는지 */
   pick: Picks
   /** 고른 자료·바뀐 곳 자동의 서명 (지형 캐시 열쇠) */
@@ -690,6 +692,9 @@ export function buildDiagramData(project: Project): DiagramData | null {
             river: str(f.properties.river),
           }
         }),
+      garages: nfeats('ngii:garage')
+        .filter((f) => f.geometry && (isLinear(f.geometry) || isAreal(f.geometry)))
+        .map((f) => ({ geom: f.geometry as Lines | Areal })),
       pick: st.picks,
       pickSig: pickSig(project),
       terrainYear: (() => {

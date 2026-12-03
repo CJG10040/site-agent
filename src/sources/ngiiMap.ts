@@ -8,12 +8,12 @@ import { unzipSync } from 'fflate'
 import type { Geometry, Position } from 'geojson'
 import { beltProjection, utmkToWgs84, wgs84ToUtmk } from '../lib/proj'
 
-export type NgiiKey = 'bldg' | 'road' | 'walk' | 'walkline' | 'contour' | 'spot' | 'wall' | 'cutfill' | 'center' | 'crosswalk' | 'safety' | 'stop' | 'tree' | 'fence' | 'lamp' | 'water' | 'bridge'
-export const NGII_KEYS: NgiiKey[] = ['bldg', 'road', 'walk', 'walkline', 'contour', 'spot', 'wall', 'cutfill', 'center', 'crosswalk', 'safety', 'stop', 'tree', 'fence', 'lamp', 'water', 'bridge']
-/** 읽기 방식이 바뀌면 올린 때의 판을 올림 — ⑩에서 '다시 올리면 더 들어감' 안내 (3 = 2026-11-13: 안전지대·보도 중심선, 4 = 2026-11-16: 교량·고가차도, 하천 물·둔치·호수 구분) */
-export const NGII_READER_V = 4
-/** 1:5,000 읽기 판 (4 = 2026-11-13: 도로중심선·교통섬·담장·하천 면도 읽음 — 항목별 자료 고르기, 5 = 2026-11-16: 교량·고가차도, 하천 물·둔치·호수 구분) */
-export const NGII5_READER_V = 5
+export type NgiiKey = 'bldg' | 'road' | 'walk' | 'walkline' | 'contour' | 'spot' | 'wall' | 'cutfill' | 'center' | 'crosswalk' | 'safety' | 'stop' | 'tree' | 'fence' | 'lamp' | 'water' | 'bridge' | 'garage'
+export const NGII_KEYS: NgiiKey[] = ['bldg', 'road', 'walk', 'walkline', 'contour', 'spot', 'wall', 'cutfill', 'center', 'crosswalk', 'safety', 'stop', 'tree', 'fence', 'lamp', 'water', 'bridge', 'garage']
+/** 읽기 방식이 바뀌면 올린 때의 판을 올림 — ⑩에서 '다시 올리면 더 들어감' 안내 (3 = 2026-11-13: 안전지대·보도 중심선, 4 = 2026-11-16: 교량·고가차도, 하천 물·둔치·호수 구분, 5 = 2026-12-03: 지하주차장 출입구) */
+export const NGII_READER_V = 5
+/** 1:5,000 읽기 판 (4 = 2026-11-13: 도로중심선·교통섬·담장·하천 면도 읽음 — 항목별 자료 고르기, 5 = 2026-11-16: 교량·고가차도, 하천 물·둔치·호수 구분, 6 = 2026-12-03: 지하주차장 출입구) */
+export const NGII5_READER_V = 6
 export const NGII_LABEL: Record<NgiiKey, string> = {
   bldg: '건물',
   road: '도로경계 면',
@@ -33,6 +33,7 @@ export const NGII_LABEL: Record<NgiiKey, string> = {
   lamp: '가로등',
   water: '하천·호수 면',
   bridge: '교량·고가차도',
+  garage: '지하주차장 출입구',
 }
 export const ngiiLayer = (k: NgiiKey | 'sheets') => `ngii:${k}`
 
@@ -47,6 +48,10 @@ const num = (s: string | undefined): number | null => {
   const v = Number(String(s ?? '').trim())
   return String(s ?? '').trim() !== '' && Number.isFinite(v) ? v : null
 }
+
+/** 지하주차장 출입구 (2026-12-03): 기타경계(G003) 중 용도가 '지하주차장출입구'·'지하주차장입구'인 선 — 대개 경사로 둘레를 그린 U자(입구 쪽 6~8m가 열림).
+ *  3D에서 그 안을 어두운 면으로 표시하고, 지형을 만들 때 그 둘레의 옹벽·표고점·정밀도로지도 노면 높이를 빼 땅을 매끈하게 (1:1,000·1:5,000 같은 이름) */
+export const garageProps = (r: Rec): Record<string, unknown> | null => (/지하주차장/.test(r['용도'] ?? '') ? { use: r['용도'] } : null)
 
 /** 교량 속성 (1:1,000·1:5,000 같은 이름) */
 export const bridgeProps = (r: Rec): Record<string, unknown> => ({ name: r['명칭'] ?? '', kind: r['종류'] || '교량', length: num(r['연장']), width: num(r['폭']), height: null, deck: 'bridge', river: r['하천명'] ?? '' })
@@ -133,6 +138,7 @@ const WANTS: Want[] = [
   // 교량(A007: 도로교·보도교·철교)·입체교차부(A009: 고가차도·지하차도) — 3D에서 상판을 띄움 (2026-11-16)
   { match: (n) => n.startsWith('N3A_A007'), key: 'bridge', props: bridgeProps, terrain: false },
   { match: (n) => n.startsWith('N3A_A009'), key: 'bridge', props: crossProps, terrain: false },
+  { match: (n) => n === 'N3L_G0030000' || n === 'N3A_G0030000', key: 'garage', props: garageProps, terrain: false },
 ]
 
 // ───────────────────────── SHP·DBF 읽기 ─────────────────────────

@@ -30,6 +30,7 @@ const COLORS = {
   mark: '#f3f3f1',
   hdPath: '#d3c6ae',
   park: '#93bd7f',
+  garage: '#3b3b3e',
   river: '#82b4d8',
   bank: '#a9c98f',
   deck: '#c9c5bd',
@@ -138,6 +139,8 @@ export function buildPreview(m: SiteModel): PreviewParts {
     addMesh(out, color, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name)
   }
   layer(m.parks.flatMap((a) => a.polys), COLORS.park, 0.05, '공원·녹지')
+  // 지하주차장 출입구: 경사로 자리를 어두운 면으로 (땅은 매끈하게 — 2026-12-03)
+  layer(m.garages, COLORS.garage, 0.07, '지하주차장 출입구', 3)
   layer(m.banks.flatMap((a) => a.polys), COLORS.bank, 0.04, '하천 둔치', Math.min(edge, 3))
   Z = (x, y) => m.waterAt(x, y) ?? m.zAt(x, y)
   layer(m.rivers.flatMap((a) => a.polys), COLORS.river, 0, '하천 물', Math.min(edge, 4))

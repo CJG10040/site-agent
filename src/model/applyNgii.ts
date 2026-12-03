@@ -33,6 +33,9 @@ export function applyNgiiSheets(project: Project, sheets: NgiiSheet[], radiusM: 
     else delete next[id]
   }
   const sid = ngiiLayer('sheets')
+  // 다시 넣는 도엽이 연도를 모르면(시군구 묶음은 파일 이름에 연도가 없음) 예전에 넣은 같은 도엽의 연도를 이어 씀 — 1:5,000이 새것인지 판단이 바뀌지 않게
+  const prevYear = new Map((next[sid]?.features ?? []).map((f) => [String(f.properties.code), f.properties.year ? String(f.properties.year) : null]))
+  for (const s of sheets) if (!s.year && prevYear.get(s.code)) s.year = prevYear.get(s.code)!
   const prevSheets = (next[sid]?.features ?? []).filter((f) => !codes.has(String(f.properties.code)))
   next[sid] = {
     dataset_id: sid,

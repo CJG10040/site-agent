@@ -278,6 +278,7 @@ export function siteModelToDxf(m: SiteModel, meta: { title: string; address: str
   }
   for (const b of m.barriers) polyline('BARRIER', b.pts, false)
   polys('SPEED-BUMP', m.bumps)
+  polys('GARAGE-RAMP', m.garages)
   for (const c of m.curbs) polyline('CURB', c, false)
   polys('SITE', m.site)
 

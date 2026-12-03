@@ -15,6 +15,7 @@ import { applyNgiiSheets, hasNgii, removeNgii } from '../model/applyNgii'
 import type { Project } from '../model/types'
 import { computeEnv } from '../sources/env'
 import { HD_KEYS, HD_LABEL, hdLayer, readHdZip, type HdSet } from '../sources/hdMap'
+import { NGII5_READER_V, NGII_READER_V } from '../sources/ngiiMap'
 import { isShp1000, readNgi1000, readShp1000Zip } from '../sources/ngii1000'
 import { NGII_KEYS, NGII_LABEL, ngiiLayer, readNgiiZip, type NgiiSheet } from '../sources/ngiiMap'
 import type { VWorldConfig } from '../sources/vworld'
@@ -38,11 +39,17 @@ export default function NgiiUpload({ project, update, config }: Props) {
   const center: [number, number] = boundary ? centerOf(boundary) : [0, 0]
   const R = project.collectedRadiusM ?? project.site.radiusM
   const haveCodes = new Set((project.collected[ngiiLayer('sheets')]?.features ?? []).map((f) => String(f.properties.code)))
+  // 자료 폴더에서는 읽기 방식이 바뀐 도엽(예: 2026-12-03 지하주차장 출입구)도 다시 넣음 — 예전 판으로 넣은 도엽은 없는 셈
+  const freshCodes = new Set(
+    (project.collected[ngiiLayer('sheets')]?.features ?? [])
+      .filter((f) => Number(f.properties.v ?? 0) >= (Number(f.properties.scale) === 1000 ? NGII_READER_V : NGII5_READER_V))
+      .map((f) => String(f.properties.code)),
+  )
   const site = boundary && local.index ? itemsForSite(local.index, center, R) : null
   // 지형은 반경 + 160m까지 수치지도로 만들므로(바깥 공개 지형과의 턱이 분석 범위에 안 생기게) 그만큼 넓게 넣음 — 건물 등은 반경 안만 읽힘 (2026-12-03)
   const siteT = boundary && local.index ? itemsForSite(local.index, center, R + FINE_EXTRA) : null
   const fromFolder: LocalItem[] = siteT && site
-    ? [...siteT.sheets5.filter((i) => !haveCodes.has(i.code!)), ...siteT.sheets1.filter((i) => !haveCodes.has(i.code!)), ...(hasHd(project) ? [] : site.hd)]
+    ? [...siteT.sheets5.filter((i) => !freshCodes.has(i.code!)), ...siteT.sheets1.filter((i) => !freshCodes.has(i.code!)), ...(hasHd(project) ? [] : site.hd)]
     : []
   useEffect(() => {
     if (local.state !== 'ready' || autoDone.current || busy || !fromFolder.length) return

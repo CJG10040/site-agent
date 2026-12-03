@@ -53,6 +53,7 @@ export const LAYERS: LayerDef[] = [
   { key: 'spot', name: '표고점·기준점 (이름 = 해발)', color: [120, 70, 40], parent: 'terrain' },
   { key: 'wall', name: '옹벽·석축·제방', color: [70, 70, 70], parent: 'terrain' },
   { key: 'cutfill', name: '절토·성토', color: [160, 120, 80], parent: 'terrain' },
+  { key: 'garage', name: '지하주차장 출입구 (경사로 자리 표시 — 땅은 매끈하게 둠)', color: [59, 59, 62], parent: 'terrain' },
   { key: 'road', name: '도로', color: [90, 90, 90] },
   { key: 'roadSurf', name: '도로 면', color: [120, 120, 120], parent: 'road' },
   { key: 'walk', name: '인도 (수치지도, 차도보다 15cm 높게 어림)', color: [190, 180, 160], parent: 'road' },
@@ -259,6 +260,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       }
       if (def.key in treeHas && !treeHas[def.key]) continue
       if (def.key === 'riverbank' && !m.banks.length) continue
+      if (def.key === 'garage' && !m.garages.length) continue
       if (def.key.startsWith('bridge') && !m.decks.length) continue
       const detailHas: Record<string, boolean> = {
         stop: m.stops.length > 0,
@@ -697,6 +699,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       drapedMesh(a.polys, 'park', a.name, 0.05)
       for (const poly of a.polys) addPolyline(draped(poly.outer, true, 0.06), 'park', a.name)
     }
+    drapedMesh(m.garages, 'garage', `지하주차장 출입구 ${m.garages.length}곳`, 0.07, 3)
     // 하천: 둔치(땅에 얹음) 위에 물(평평한 물 높이)
     // 둔치·물은 잘게(3m) 얹어 비탈에서 땅이 뚫고 나오지 않게
     for (const a of m.banks) drapedMesh(a.polys, 'riverbank', a.name, 0.04, Math.min(DRAPE_EDGE, 3))

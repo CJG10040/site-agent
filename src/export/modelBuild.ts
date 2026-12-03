@@ -101,6 +101,7 @@ export function modelStats(m: SiteModel): ModelStats {
     { label: '도로·인도·공원·하천 면', n: Math.round(drapedArea / 100) * 100, unit: '㎡' },
     { label: '다리·고가', n: m.decks.length, unit: `곳 (교각 ${m.decks.reduce((s, d) => s + d.piers.length, 0)}개)` },
     { label: '옹벽·석축·제방', n: m.walls.length, unit: '곳' },
+    { label: '지하주차장 출입구 표시', n: m.garages.length, unit: '곳' },
     { label: '나무 (블록)', n: m.trees.length, unit: '그루' },
     { label: '정류장', n: m.stops.length, unit: '곳' },
     { label: '가로등', n: m.lamps.length, unit: '개' },

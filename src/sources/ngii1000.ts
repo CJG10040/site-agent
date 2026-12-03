@@ -9,7 +9,7 @@ import { unzipSync } from 'fflate'
 import type { Geometry, Position } from 'geojson'
 import { sheet1000Bounds } from '../lib/mapSheet'
 import { beltProjection, utmkToWgs84, wgs84ToUtmk } from '../lib/proj'
-import { bridgeProps, crossProps, epsgOf, NGII_KEYS, readDbf, readShp, toGeometry, type Feat, type NgiiKey, type NgiiSheet, type Rec } from './ngiiMap'
+import { bridgeProps, crossProps, epsgOf, garageProps, NGII_KEYS, readDbf, readShp, toGeometry, type Feat, type NgiiKey, type NgiiSheet, type Rec } from './ngiiMap'
 
 const SITE_MARGIN = 60
 const TERRAIN_MARGIN = 300
@@ -91,6 +91,8 @@ const WANTS: Want[] = [
   // 교량·입체교차부 (2026-11-16)
   { match: /^A007/, key: 'bridge', kinds: ['polygon'], props: bridgeProps },
   { match: /^A009/, key: 'bridge', kinds: ['polygon'], props: crossProps },
+  // 지하주차장 출입구 (2026-12-03, 기타경계 G003의 용도)
+  { match: /^G003/, key: 'garage', kinds: ['line', 'polygon'], props: garageProps },
 ]
 
 interface NgiRec {

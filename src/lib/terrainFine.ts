@@ -14,10 +14,13 @@
 // 빈 구멍·성긴 곳 메우기(2026-12-03 유스퀘어 확인): 평지 도엽은 등고선이 몇 개뿐이라 변이 300m 넘는 삼각형이 빠져 구멍이 나고,
 //  그 구멍을 바탕 공개 지형(건물·나무 높이가 섞임)이 메워 건물이 언덕처럼 보였다(터미널 동쪽, 실제 24~26m인데 32~38m).
 //  → 변이 100m 넘는 삼각형(빠진 것 포함) 안에도 같은 높이 면의 점을 더한다 — 올린 도엽 안만, 꼭짓점 높이 범위 ± 간격의 90% 안.
+// 인공 구조물 거르기(2026-12-03 사용자 결정 — lib/structures): 지하주차장 출입구 6m·지하차도 10m 둘레의 표고점·옹벽 단절선과
+//  다리·고가 상판 위 표고점(상판 높이)은 쓰지 않는다 — 땅은 주변과 자연스럽게 이어짐.
 
 import Delaunator from 'delaunator'
 import type { NgiiData } from '../diagrams/data'
 import { wgs84ToUtmk } from './proj'
+import { structureZones } from './structures'
 import { sampleAt, type TerrainGrid } from './terrain'
 
 export const FINE_CELL = 2
@@ -465,8 +468,10 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
     }
   const nContour = zs.length
   const spots: { x: number; y: number; z: number }[] = []
+  const zones = structureZones(n, (p) => wgs84ToUtmk(p[0], p[1]))
   for (const s of n.spots) {
     const [x, y] = wgs84ToUtmk(s.lon, s.lat)
+    if (zones.nearRamp(x, y) || zones.onDeck(x, y)) continue
     add(x, y, s.z)
     if (near(x, y)) spots.push({ x, y, z: s.z })
   }
@@ -518,6 +523,8 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
     for (const line of linesOf(w.geom)) {
       const pts = line.map(([lo, la]) => wgs84ToUtmk(lo, la)) as P[]
       if (pts.length < 2 || !pts.some(([x, y]) => near(x, y))) continue
+      // 지하주차장 경사로·지하차도 옹벽 (꼭짓점 절반 넘게 둘레 안)은 단절선으로 쓰지 않음
+      if (pts.filter(([x, y]) => zones.nearRamp(x, y)).length * 2 > pts.length) continue
       // 낮은 쪽: 기본은 오른쪽, 1차 삼각망이 반대로 0.5m 넘게 기울면 왼쪽
       let lowRight = true
       {
@@ -600,7 +607,7 @@ const cache = new Map<string, TerrainGrid | null>()
 /** 같은 수치지도·범위면 다시 만들지 않는다 */
 export function fineTerrainCached(n: NgiiData | null, center: [number, number], half: number): TerrainGrid | null {
   if (!n) return null
-  const key = `${n.sheets.map((s) => s.code).join(',')}|${n.pickSig}|${n.contours.length}|${n.spots.length}|${n.walls.length}|${center[0].toFixed(6)},${center[1].toFixed(6)}|${half}`
+  const key = `${n.sheets.map((s) => s.code).join(',')}|${n.pickSig}|${n.contours.length}|${n.spots.length}|${n.walls.length}|${n.garages?.length ?? 0},${n.bridges?.length ?? 0}|${center[0].toFixed(6)},${center[1].toFixed(6)}|${half}`
   if (!cache.has(key)) {
     if (cache.size > 6) cache.clear()
     cache.set(key, fineTerrain(n, center, half))

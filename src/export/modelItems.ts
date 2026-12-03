@@ -12,6 +12,7 @@ export type ModelItem =
   | 'contours'
   | 'spots'
   | 'walls'
+  | 'garages'
   | 'minor'
   | 'roads'
   | 'roadCenters'
@@ -49,6 +50,7 @@ export const MODEL_ITEMS: { id: ModelItem; label: string; level: RenderLevel; un
   { id: 'contours', label: '등고선', level: 'normal', unit: '줄' },
   { id: 'spots', label: '표고점', level: 'normal', unit: '개' },
   { id: 'walls', label: '옹벽·석축·절성토', level: 'normal', unit: '곳' },
+  { id: 'garages', label: '지하주차장 출입구 표시', level: 'normal', unit: '곳' },
   { id: 'minor', label: '지붕 구조물·가건물', level: 'normal', unit: '곳' },
   { id: 'roads', label: '도로 면', level: 'normal', unit: '' },
   { id: 'roadCenters', label: '도로중심선', level: 'normal', unit: '줄' },
@@ -91,6 +93,7 @@ export function itemCounts(m: SiteModel): Record<ModelItem, number> {
     contours: m.contours.length + m.mapContours.length,
     spots: m.spots.length,
     walls: m.walls.length + m.cutfill.length,
+    garages: m.garages.length,
     minor: m.minor.length,
     roads: m.roads.length,
     roadCenters: m.roadCenters.length,
@@ -131,6 +134,7 @@ export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
     spots: keep('spots', m.spots),
     walls: keep('walls', m.walls),
     cutfill: keep('walls', m.cutfill),
+    garages: keep('garages', m.garages),
     minor: keep('minor', m.minor),
     roads: keep('roads', m.roads),
     roadsOnDeck: keep('roads', m.roadsOnDeck),

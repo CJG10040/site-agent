@@ -23,6 +23,7 @@ import { shapeGround } from './groundShape'
 import { DIM_DEFS, dimsOf, modelBldHeight, TREE_DIM, type ModelDims } from './modelDims'
 import { groundZ, waterAtFn, type GroundData, type WaterData } from './samplers'
 import { localProj, toLonLat } from '../lib/xy'
+import { garageRings, structureZones } from '../lib/structures'
 
 export type XY = [number, number]
 
@@ -144,6 +145,8 @@ export interface SiteModel {
   barriers: { pts: XY[]; central: boolean }[]
   /** 과속방지턱 */
   bumps: Poly[]
+  /** 지하주차장 출입구 (2026-12-03): 경사로 자리를 어두운 면으로 표시 — 땅은 매끈하게 두고 (lib/structures) */
+  garages: Poly[]
   fences: { pts: XY[]; kind: string }[]
   /** 정밀도로지도를 올렸을 때 (15-F) */
   lanes: { pts: XY[]; color: 'yellow' | 'white' | 'blue'; dashed: boolean; double: boolean }[]
@@ -416,6 +419,87 @@ export function triangulate(p: Poly, maxEdge: number): { pts: XY[]; tris: number
 }
 
 // ───────────────────────── 지형 ─────────────────────────
+
+/** 다리 끝에서 이어지는 땅을 상판 높이에 맞춰 25m에 걸쳐 원래 땅으로 (sg를 바로 고침, 해발 높이) — 위 호출부 설명 */
+const JOIN_D = 25
+function bridgeJoins(
+  sg: TerrainGrid,
+  decks: Deck[],
+  X0: number,
+  Y0: number,
+  z0: number,
+  zAt: (x: number, y: number) => number,
+  onRoad: (x: number, y: number) => boolean,
+  waterAt: (x: number, y: number) => number | null,
+): void {
+  for (const dk of decks) {
+    if (dk.kind !== 'bridge') continue
+    const inDeck = (x: number, y: number) => dk.polys.some((q) => polyHas([x, y], q))
+    // 이음점: 상판 둘레 2m마다, 바깥 0.6m가 도로이고 상판 윗면과 3m 안 차이
+    const joints: { x: number; y: number; z: number }[] = []
+    for (const q of dk.polys) {
+      const o = q.outer
+      for (let i = 0; i < o.length; i++) {
+        const [ax, ay] = o[i]
+        const [bx, by] = o[(i + 1) % o.length]
+        const len = Math.hypot(bx - ax, by - ay)
+        if (len < 0.5) continue
+        const nx = (by - ay) / len
+        const ny = -(bx - ax) / len
+        for (let t = 0.5; t < len; t += 2) {
+          const x = ax + ((bx - ax) * t) / len
+          const y = ay + ((by - ay) * t) / len
+          const a: XY = [x + nx * 0.6, y + ny * 0.6]
+          const b: XY = [x - nx * 0.6, y - ny * 0.6]
+          const aIn = inDeck(a[0], a[1])
+          if (aIn === inDeck(b[0], b[1])) continue
+          const [pin, pout] = aIn ? [a, b] : [b, a]
+          if (!onRoad(pout[0], pout[1]) || deckAt(decks, pout[0], pout[1])) continue
+          const zt = dk.zTop(pin[0], pin[1])
+          if (Math.abs(zt - zAt(pout[0], pout[1])) > 3) continue
+          joints.push({ x: pout[0], y: pout[1], z: zt })
+        }
+      }
+    }
+    if (!joints.length) continue
+    const xs = joints.map((j) => j.x)
+    const ys = joints.map((j) => j.y)
+    const c0 = Math.max(0, Math.floor((Math.min(...xs) - JOIN_D + X0 - sg.x0) / sg.cell))
+    const c1 = Math.min(sg.nx - 1, Math.ceil((Math.max(...xs) + JOIN_D + X0 - sg.x0) / sg.cell))
+    const r0 = Math.max(0, Math.floor((sg.y0 - (Math.max(...ys) + JOIN_D + Y0)) / sg.cell))
+    const r1 = Math.min(sg.ny - 1, Math.ceil((sg.y0 - (Math.min(...ys) - JOIN_D + Y0)) / sg.cell))
+    for (let r = r0; r <= r1; r++)
+      for (let c = c0; c <= c1; c++) {
+        const x = sg.x0 + (c + 0.5) * sg.cell - X0
+        const y = sg.y0 - (r + 0.5) * sg.cell - Y0
+        const k = r * sg.nx + c
+        if (!Number.isFinite(sg.z[k])) continue
+        let best = Infinity
+        let zt = 0
+        for (const j of joints) {
+          const d = (j.x - x) ** 2 + (j.y - y) ** 2
+          if (d < best) {
+            best = d
+            zt = j.z
+          }
+        }
+        const d = Math.sqrt(best)
+        if (deckAt(decks, x, y)) {
+          // 상판 밑 땅은 1m 아래까지 파 두었는데, 이음점 바로 안쪽 칸까지 파이면 칸 사이를 잇는 도로 끝이 좁게 꺼짐(1m 남짓 홈)
+          // → 이음점 1.5칸 안의 상판 밑은 상판 윗면 바로 아래로 (다리 끝이 땅에 얹힌 모양 — 교대)
+          // (상판 끝이 물 면 위에 걸친 곳도 — 물보다 먼저 봄)
+          if (inDeck(x, y) && d < sg.cell * 1.5) sg.z[k] = z0 + zt - 0.05
+          continue
+        }
+        if (d > JOIN_D || waterAt(x, y) !== null) continue
+        const zn = sg.z[k] - z0
+        if (Math.abs(zn - zt) > 2.5) continue
+        const s = d / JOIN_D
+        const w = s * s * (3 - 2 * s)
+        sg.z[k] = z0 + zt + (zn - zt) * w
+      }
+  }
+}
 
 function terrainSubset(g: TerrainGrid, X0: number, Y0: number, z0: number, half: number): ModelTerrain | null {
   const c0 = Math.max(0, Math.ceil((X0 - half - g.x0) / g.cell - 0.5))
@@ -907,10 +991,14 @@ export async function buildSiteModel(
   // 하천 깊이 강조 (어림 치수 %, 기본 100%)
   const riverDepth = Math.max(0, Math.min(1.5, dm.riverDepth / 100))
   // ── 땅 다듬기 (groundShape.ts): 물 밑을 파고 물 높이를 고르게, 도로 면을 매끈하게 (정밀도로지도 노면 높이가 있으면 기준점으로)
-  const hdPts = (d.hd?.ground ?? []).map((g) => {
-    const [x, y] = f([g.lon, g.lat])
-    return { x, y, z: g.z }
-  })
+  // 지하주차장 출입구·지하차도 둘레의 정밀도로지도 노면 높이는 뺌 (2026-12-03 — 경사로를 따라 내려가는 노면이 도로 면을 끌어내렸음)
+  const zones = structureZones(n, f)
+  const hdPts = (d.hd?.ground ?? [])
+    .map((g) => {
+      const [x, y] = f([g.lon, g.lat])
+      return { x, y, z: g.z }
+    })
+    .filter((q) => !zones.nearRamp(q.x, q.y))
   const shaped = grid
     ? shapeGround(grid, {
         X0,
@@ -963,6 +1051,10 @@ export async function buildSiteModel(
           if (Number.isFinite(sg.z[k]) && sg.z[k] > cap) sg.z[k] = cap
         }
     }
+  // 다리 끝 이음 (2026-12-03): 다리 끝 바로 밖 도로가 1m 가까이 꺼져 있었음(유운교 −1.29 → −2.12 → −1.25m 등 —
+  // 하천 쪽으로 내려가는 원래 땅이 도로 밑에 남음) → 상판 둘레 중 도로로 이어지는 곳(상판과 3m 안 차이)을 이음점으로,
+  // 그 앞 25m 안의 땅을 상판 높이에서 원래 땅 높이로 서서히(부드러운 곡선) 넘어가게. 원래 땅과 2.5m 넘게 다른 칸(밑을 지나는 둔치 길 등)은 그대로
+  if (sg) bridgeJoins(sg, decks, X0, Y0, z0, zAt, onRoad, waterAt)
   const terrain = sg ? terrainSubset(sg, X0, Y0, z0, half) : null
   const { step, lines } = terrain ? contourLinesOf(terrain) : { step: 1, lines: [] }
   const roadAt = roadAtFn(decks, zAt)
@@ -1194,6 +1286,7 @@ export async function buildSiteModel(
   const poles = [...poleMap.values()].filter((p) => inSquare([p.x, p.y])).map((p) => ({ ...p, kinds: [...p.kinds] }))
   const barriers = hdd ? hdd.barriers.flatMap((b) => linesOfGeom(b.geom).flatMap((q) => clipLine(q, half)).map((pts) => ({ pts, central: b.central }))) : []
   const bumps = hdd ? clipPolys(hdd.bumps.flatMap((g) => polysOf(g, f)), half) : []
+  const garages = n ? clipPolys(n.garages.flatMap((g) => garageRings(g.geom, f).map((outer) => ({ outer, holes: [] }))), half) : []
   const fences = n ? n.fences.flatMap((w) => linesOfGeom(w.geom).flatMap((l) => clipLine(l, half)).map((pts) => ({ pts, kind: w.kind }))) : []
   const h = d.hd
   const lanes = h ? h.lanes.flatMap((l) => linesOfGeom(l.geom).flatMap((q) => clipLine(q, half)).map((pts) => ({ pts, color: l.color, dashed: l.dashed, double: l.double }))) : []
@@ -1341,6 +1434,7 @@ export async function buildSiteModel(
     poles,
     barriers,
     bumps,
+    garages,
     fences,
     lanes,
     marks,
