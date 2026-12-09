@@ -43,6 +43,8 @@ export interface TerrainGrid {
   /** ngii 10m 지형 타일(내 PC 폴더), mapterhorn 공개 지형(기본), terrarium AWS 대체 자료, map 사용자가 올린 수치지도로 만든 세밀 지형(+그 밖 격자) */
   source: 'ngii' | 'mapterhorn' | 'terrarium' | 'map'
   version: string | null
+  /** 수치지도 세밀 지형에서 표고점이 드물어 부드럽게 이은 칸의 몫(0~1, terrainFine.smoothSparse) */
+  smoothShare?: number
 }
 
 /** 도판·파일 출처 글 */

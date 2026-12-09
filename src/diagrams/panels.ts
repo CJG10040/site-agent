@@ -1567,9 +1567,15 @@ function contourDropNote(d: DiagramData): string {
   return ` · 높이 ${zs.slice(0, 3).map((z) => `${fmt(z, 0)}m`).join('·')}${zs.length > 3 ? ' 등' : ''}로 적힌 등고선 ${fmt(c.length)}줄(${fmt(len)}m)은 주변 땅(약 ${fmt(near, 0)}m)과 맞지 않아 높이를 잘못 적은 것으로 보고 뺌${zs.length === 1 && zs[0] === 0 ? ' — 높이 칸이 빈 선' : ''}`
 }
 
+/** 성긴 곳 부드럽게(terrainFine.smoothSparse)를 지형의 5% 넘게 했으면 안내 */
+function smoothNote(g: TerrainAnalysis['grid']): string {
+  const s = g.smoothShare ?? 0
+  return s >= 0.05 ? ` · 표고점·등고선이 드문 곳(지형의 약 ${Math.round(s * 100)}%)은 자료 점 사이를 부드럽게 이음 — 그 사이 높낮이는 자료에 없음` : ''
+}
+
 function terrainCaption(t: TerrainAnalysis, extra = '', d?: DiagramData): string {
   if (t.grid.source === 'map')
-    return `국토지리정보원 수치지도${t.grid.version ? `(${t.grid.version}년)` : ''} 등고선·표고점으로 만든 대지 주변 2m 지형에 옹벽·석축 높이를 단차로 넣음(낮은 쪽은 선 방향 규칙), 그 밖은 10m 격자 · 도판은 5m 칸 · 높이는 대지 중심 = 0m 상대값${extra}${d ? contourDropNote(d) + spotDropNote(d) : ''} · 등고선 사이 1m 안팎은 정확하지 않음 · 참고용`
+    return `국토지리정보원 수치지도${t.grid.version ? `(${t.grid.version}년)` : ''} 등고선·표고점으로 만든 대지 주변 2m 지형에 옹벽·석축 높이를 단차로 넣음(낮은 쪽은 선 방향 규칙), 그 밖은 10m 격자 · 도판은 5m 칸 · 높이는 대지 중심 = 0m 상대값${extra}${d ? contourDropNote(d) + spotDropNote(d) : ''}${smoothNote(t.grid)} · 등고선 사이 1m 안팎은 정확하지 않음 · 참고용`
   return t.grid.source === 'ngii'
     ? `국토지리정보원 연속수치지형도 등고선·표고점으로 만든 10m 격자(${t.grid.version ?? ''}) · 높이는 대지 중심 = 0m 상대값${extra} · 옹벽·계단처럼 10m보다 작은 지형은 나타나지 않음 · 참고용`
     : `${terrainSourceNote(t.grid.source)} · 높이는 대지 중심 = 0m 상대값${extra}`

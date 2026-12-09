@@ -23,6 +23,11 @@
 //  신세계 둘레 1:5,000 측량과 5m 넘게 어긋난 넓이 2,528 → 9,440 → 2,528㎡, 유스퀘어 ±600m 구멍 0% 그대로·1:5,000과 차이 중앙값 0.37→0.28m.
 //  → 성긴 삼각형 메우기는 뺐다(사용자 보고, 2026-12-03 오후). 거리 비율 높이 면은 평평한 삼각형 안에서만 쓰고, 그 값은
 //    등고선 높이 ± 간격의 90% 안으로 묶여 표고점 하나가 크게 퍼지지 않는다. 잘못 찍힌 표고점 자체는 model/spotCheck가 거른다.
+// 성긴 곳 부드럽게(2026-12-10 사용자 선택 '성긴 곳만 매끈하게'): 1:1,000 표고점은 도엽(약 450×550m)마다 3개쯤이라, 등고선이 드문 평지는
+//  표고점 몇 개를 잇는 큰 삼각형 판이 되어 접힌 모서리가 도판 음영·3D에 그대로 보였다. 광주 23곳(1:1,000만, ±300m)에서 1:5,000 표고점과
+//  견줘 보니 자연 이웃 보간(Sibson)도 오차가 거의 같음(중앙값 0.94 → 0.90m, 위 10% 3.42 → 3.02m) — 자료가 없는 높낮이는 어느 쪽도 모름.
+//  그래서 정확도가 아니라 모양 문제로 보고, 가장 가까운 자료 점(등고선·표고점)이 20m 넘게 먼 곳만 8m 칸 자연 이웃 면으로 서서히 바꾼다
+//  (50m 넘으면 모두). 옹벽 단절선 50m 안·등고선이 촘촘한 곳은 그대로. 자료 점 높이는 그대로 지나고, 삼각망 밖으로 넓히지 않음.
 // 인공 구조물 거르기(2026-12-03 사용자 결정 — lib/structures): 지하주차장 출입구 6m·지하차도 10m 둘레의 표고점·옹벽 단절선과
 //  다리·고가 상판 위 표고점(상판 높이)은 쓰지 않는다 — 땅은 주변과 자연스럽게 이어짐.
 
@@ -424,6 +429,172 @@ function nearestOnLine(pts: P[], px: number, py: number): { d: number; side: num
   return { d, side, x: nx, y: ny }
 }
 
+/** 성긴 곳 부드럽게: 자료 점이 이만큼(m) 넘게 멀면 바꾸기 시작해 SMOOTH_FULL에서 모두 */
+const SMOOTH_FROM = 20
+const SMOOTH_FULL = 50
+/** 자연 이웃 면의 가장 작은 칸(m) — 성긴 곳에만 쓰므로 거칠어도 됨 */
+const SIB_CELL = 8
+
+/**
+ * 성긴 곳 부드럽게 (파일 머리 설명): 이산 자연 이웃 보간(Park 외 2006 — 칸마다 가장 가까운 자료 점까지의 거리를 반지름으로
+ * 그 점 높이를 둘레 칸에 나눠 줌, 받은 값의 평균)을 8m(넓으면 더 큰) 칸으로 만들고 두 번 3×3 평균(칸 경계 줄무늬 없앰), 자료 점에서 먼 칸만 섞는다.
+ * @param nBase xs·zs 앞쪽 몇 개가 자료 점(등고선·표고점·평평한 삼각형 보정 점)인지 — 뒤는 옹벽 단절선 점(거리만 봄)
+ * @returns 바꾼 몫(칸 수 비율, 섞은 정도 합)
+ */
+function smoothSparse(z: Float32Array, g: Spec, xs: number[], zs: number[], nBase: number): { share: number; maxDiff: number; maxAt: P; maxR: number } {
+  const M = 100
+  // 범위가 넓으면 칸을 키움(±1,000m면 약 17m) — 자료 점에서 20m 넘게 먼 곳에만 쓰고 두 번 평균하므로 충분
+  const C = Math.max(SIB_CELL, (Math.max(g.nx, g.ny) * g.cell + 2 * M) / 130)
+  const sx0 = g.x0 - M
+  const sy0 = g.y0 + M
+  const n = Math.ceil((g.nx * g.cell + 2 * M) / C)
+  const m = Math.ceil((g.ny * g.cell + 2 * M) / C)
+  // 칸마다 가장 가까운 자료 점: 점이 든 칸에서 시작해 이웃 칸의 후보를 넘겨받으며 앞뒤로 두 번 훑음(벡터 거리 변환 — 거의 정확)
+  const near = new Int32Array(n * m).fill(-1)
+  const rr = new Float32Array(n * m).fill(Infinity)
+  const cx = (i: number) => sx0 + (i + 0.5) * C
+  const cy = (j: number) => sy0 - (j + 0.5) * C
+  for (let k = 0; k < nBase; k++) {
+    const i = Math.floor((xs[2 * k] - sx0) / C)
+    const j = Math.floor((sy0 - xs[2 * k + 1]) / C)
+    if (i < 0 || j < 0 || i >= n || j >= m) continue
+    const d = Math.hypot(xs[2 * k] - cx(i), xs[2 * k + 1] - cy(j))
+    if (d < rr[j * n + i]) {
+      rr[j * n + i] = d
+      near[j * n + i] = k
+    }
+  }
+  const take = (i: number, j: number, ii: number, jj: number) => {
+    if (ii < 0 || jj < 0 || ii >= n || jj >= m) return
+    const p = near[jj * n + ii]
+    if (p < 0) return
+    const d = Math.hypot(xs[2 * p] - cx(i), xs[2 * p + 1] - cy(j))
+    if (d < rr[j * n + i]) {
+      rr[j * n + i] = d
+      near[j * n + i] = p
+    }
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    for (let j = 0; j < m; j++)
+      for (let i = 0; i < n; i++) {
+        take(i, j, i - 1, j)
+        take(i, j, i - 1, j - 1)
+        take(i, j, i, j - 1)
+        take(i, j, i + 1, j - 1)
+      }
+    for (let j = m - 1; j >= 0; j--)
+      for (let i = n - 1; i >= 0; i--) {
+        take(i, j, i + 1, j)
+        take(i, j, i + 1, j + 1)
+        take(i, j, i, j + 1)
+        take(i, j, i - 1, j + 1)
+      }
+  }
+  // 나눠 주기
+  const sum = new Float64Array(n * m)
+  const cnt = new Float64Array(n * m)
+  for (let j = 0; j < m; j++)
+    for (let i = 0; i < n; i++) {
+      const k = j * n + i
+      if (near[k] < 0) continue
+      const r = rr[k] / C
+      const v = zs[near[k]]
+      const R = Math.ceil(r)
+      for (let b = -R; b <= R; b++) {
+        const jj = j + b
+        if (jj < 0 || jj >= m) continue
+        const w = Math.floor(Math.sqrt(Math.max(0, r * r - b * b)))
+        for (let a = -w; a <= w; a++) {
+          const ii = i + a
+          if (ii < 0 || ii >= n) continue
+          sum[jj * n + ii] += v
+          cnt[jj * n + ii]++
+        }
+      }
+    }
+  let S = new Float32Array(n * m)
+  for (let k = 0; k < S.length; k++) S[k] = cnt[k] ? sum[k] / cnt[k] : NaN
+  for (let pass = 0; pass < 2; pass++) {
+    const T = new Float32Array(n * m)
+    for (let j = 0; j < m; j++)
+      for (let i = 0; i < n; i++) {
+        let s = 0
+        let c = 0
+        for (let b = -1; b <= 1; b++)
+          for (let a = -1; a <= 1; a++) {
+            const ii = i + a
+            const jj = j + b
+            if (ii < 0 || jj < 0 || ii >= n || jj >= m) continue
+            const v = S[jj * n + ii]
+            if (Number.isFinite(v)) {
+              s += v
+              c++
+            }
+          }
+        T[j * n + i] = c ? s / c : NaN
+      }
+    S = T
+  }
+  // 옹벽 단절선 점까지 거리 (SMOOTH_FULL 안만)
+  const wallD = new Float32Array(n * m).fill(Infinity)
+  const WR = Math.ceil(SMOOTH_FULL / C) + 1
+  for (let k = nBase; k < zs.length; k += 4) {
+    const px = xs[2 * k]
+    const py = xs[2 * k + 1]
+    const ci = Math.floor((px - sx0) / C)
+    const cj = Math.floor((sy0 - py) / C)
+    for (let b = -WR; b <= WR; b++)
+      for (let a = -WR; a <= WR; a++) {
+        const ii = ci + a
+        const jj = cj + b
+        if (ii < 0 || jj < 0 || ii >= n || jj >= m) continue
+        const d = Math.hypot(sx0 + (ii + 0.5) * C - px, sy0 - (jj + 0.5) * C - py)
+        if (d < wallD[jj * n + ii]) wallD[jj * n + ii] = d
+      }
+  }
+  const bil = (A: Float32Array, x: number, y: number) => {
+    const fx = Math.max(0, Math.min(n - 1.001, (x - sx0) / C - 0.5))
+    const fy = Math.max(0, Math.min(m - 1.001, (sy0 - y) / C - 0.5))
+    const i = Math.floor(fx)
+    const j = Math.floor(fy)
+    const u = fx - i
+    const v = fy - j
+    const k = j * n + i
+    return (A[k] * (1 - u) + A[k + 1] * u) * (1 - v) + (A[k + n] * (1 - u) + A[k + n + 1] * u) * v
+  }
+  let wsum = 0
+  let finite = 0
+  let maxDiff = 0
+  let maxAt: P = [0, 0]
+  let maxR = 0
+  for (let j = 0; j < g.ny; j++)
+    for (let i = 0; i < g.nx; i++) {
+      const k = j * g.nx + i
+      if (!Number.isFinite(z[k])) continue
+      finite++
+      const x = g.x0 + (i + 0.5) * g.cell
+      const y = g.y0 - (j + 0.5) * g.cell
+      const r = Math.min(bil(rr, x, y), bil(wallD, x, y))
+      if (!(r > SMOOTH_FROM)) continue
+      const t = Math.min(1, (r - SMOOTH_FROM) / (SMOOTH_FULL - SMOOTH_FROM))
+      const w = t * t * (3 - 2 * t)
+      const s = bil(S, x, y)
+      if (!Number.isFinite(s)) continue
+      const nz = z[k] + w * (s - z[k])
+      if (Math.abs(nz - z[k]) > maxDiff) {
+        maxDiff = Math.abs(nz - z[k])
+        maxAt = [x, y]
+        maxR = r
+      }
+      z[k] = nz
+      wsum += w
+    }
+  return { share: finite ? wsum / finite : 0, maxDiff, maxAt, maxR }
+}
+
+/** 마지막 성긴 곳 부드럽게 결과 (시험·확인용) — 바꾼 몫(0~1)·가장 크게 바뀐 높이(m)와 그 자리(5179)·자료 점까지 거리 */
+export let lastSmooth: { share: number; maxDiff: number; maxAt: P; maxR: number } | null = null
+
 /** 마지막 평평한 삼각형 보정 결과 (시험·확인용) */
 export let lastFlatFix: { flat: number; added: number; domes: number; same: number } | null = null
 
@@ -592,6 +763,10 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
   }
   const z = walls ? tinGrid(bx, bz, spec) : z1
 
+  // ── 성긴 곳 부드럽게 (자료 점에서 먼 칸만)
+  const sm = smoothSparse(z, spec, bx, bz, zs.length)
+  lastSmooth = sm
+
   // ── 올린 도엽 밖은 비움
   for (let j = 0; j < ny; j++)
     for (let i = 0; i < nx; i++) {
@@ -599,7 +774,7 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
       if (Number.isNaN(z[k])) continue
       if (!inSheets(x0 + (i + 0.5) * cell, y0 - (j + 0.5) * cell)) z[k] = NaN
     }
-  return { ...spec, z, source: 'map', version: n.terrainYear ?? n.year }
+  return { ...spec, z, source: 'map', version: n.terrainYear ?? n.year, smoothShare: sm.share }
 }
 
 const cache = new Map<string, TerrainGrid | null>()
@@ -733,5 +908,5 @@ export function compositeGrid(base: TerrainGrid | null, fine: TerrainGrid | null
       z[k] = bz[k] + off + (Number.isFinite(dist[k]) ? val[k] * t * t * (3 - 2 * t) : 0)
     }
   }
-  return { x0, y0, cell, nx, ny, z, source: 'map', version: fine.version }
+  return { x0, y0, cell, nx, ny, z, source: 'map', version: fine.version, smoothShare: fine.smoothShare }
 }
