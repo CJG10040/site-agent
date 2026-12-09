@@ -1557,9 +1557,19 @@ function spotDropNote(d: DiagramData): string {
   return ` · 주변 등고선·표고점과 맞지 않게 혼자 튀는 표고점 ${fmt(s.length)}개(${ex}${s.length > 2 ? ' 등' : ''})는 잘못 찍혔거나 구조물 위 값으로 보고 뺌`
 }
 
+/** 높이 오타로 뺀 등고선 안내 (수치지도 지형일 때) */
+function contourDropNote(d: DiagramData): string {
+  const c = d.ngii?.contoursDropped ?? []
+  if (!c.length) return ''
+  const zs = [...new Set(c.map((l) => l.z))].sort((a, b) => a - b)
+  const near = c.reduce((s, l) => s + l.near, 0) / c.length
+  const len = c.reduce((s, l) => s + l.len, 0)
+  return ` · 높이 ${zs.slice(0, 3).map((z) => `${fmt(z, 0)}m`).join('·')}${zs.length > 3 ? ' 등' : ''}로 적힌 등고선 ${fmt(c.length)}줄(${fmt(len)}m)은 주변 땅(약 ${fmt(near, 0)}m)과 맞지 않아 높이를 잘못 적은 것으로 보고 뺌${zs.length === 1 && zs[0] === 0 ? ' — 높이 칸이 빈 선' : ''}`
+}
+
 function terrainCaption(t: TerrainAnalysis, extra = '', d?: DiagramData): string {
   if (t.grid.source === 'map')
-    return `국토지리정보원 수치지도${t.grid.version ? `(${t.grid.version}년)` : ''} 등고선·표고점으로 만든 대지 주변 2m 지형에 옹벽·석축 높이를 단차로 넣음(낮은 쪽은 선 방향 규칙), 그 밖은 10m 격자 · 도판은 5m 칸 · 높이는 대지 중심 = 0m 상대값${extra}${d ? spotDropNote(d) : ''} · 등고선 사이 1m 안팎은 정확하지 않음 · 참고용`
+    return `국토지리정보원 수치지도${t.grid.version ? `(${t.grid.version}년)` : ''} 등고선·표고점으로 만든 대지 주변 2m 지형에 옹벽·석축 높이를 단차로 넣음(낮은 쪽은 선 방향 규칙), 그 밖은 10m 격자 · 도판은 5m 칸 · 높이는 대지 중심 = 0m 상대값${extra}${d ? contourDropNote(d) + spotDropNote(d) : ''} · 등고선 사이 1m 안팎은 정확하지 않음 · 참고용`
   return t.grid.source === 'ngii'
     ? `국토지리정보원 연속수치지형도 등고선·표고점으로 만든 10m 격자(${t.grid.version ?? ''}) · 높이는 대지 중심 = 0m 상대값${extra} · 옹벽·계단처럼 10m보다 작은 지형은 나타나지 않음 · 참고용`
     : `${terrainSourceNote(t.grid.source)} · 높이는 대지 중심 = 0m 상대값${extra}`

@@ -14,6 +14,7 @@ import type { Geometry, MultiPolygon, Polygon, Position } from 'geojson'
 import { findChanges, inChange, interiorPoint, splitByChange, type Bounds, type ChangeAreas } from '../lib/sourceChange'
 import { NGII5_READER_V, NGII_LABEL, ngiiLayer, type Feat, type NgiiKey } from '../sources/ngiiMap'
 import type { Project, SourceId } from './types'
+import { badContours } from './spotCheck'
 
 export type PickKey = Exclude<NgiiKey, 'walkline' | 'railcenter' | 'railarea' | 'platform'>
 /** 한 항목으로 함께 고르는 레이어 (인도 = 면 + 보도 중심선, 철도 = 선로 + 철도 땅 + 승강장·지붕) */
@@ -131,12 +132,14 @@ export function changeAreasFor(project: Project, ctx: PickCtx): ChangeAreas | nu
   const col = project.collected
   const key = `${col[ngiiLayer('sheets')]?.retrieved_at ?? ''}|${(['contour', 'spot', 'bldg'] as const).map((k) => col[ngiiLayer(k)]?.features.length ?? 0).join(',')}|${ctx.cover1000.length},${ctx.cover5000.length}`
   if (changeCache?.key === key) return changeCache.val
+  // 높이 오타로 뺀 등고선(높이 칸이 빈 0m 선 등)은 바뀐 곳으로 보지 않게 빼고 견줌 (2026-12-09)
+  const bad = badContours(project, ctx)
   const side = (scale: number) => {
     const is = (f: Feat) => (ctx.scaleOf.get(String(f.properties.sheet)) ?? 5000) === scale
     const fs = (k: NgiiKey) => (col[ngiiLayer(k)]?.features ?? []).filter(is)
     return {
       contours: fs('contour')
-        .filter((f) => f.geometry && /LineString/.test(f.geometry.type))
+        .filter((f) => f.geometry && /LineString/.test(f.geometry.type) && !bad?.(f))
         .map((f) => ({ geom: f.geometry as Geometry, z: Number(f.properties.z) })),
       spots: fs('spot')
         .filter((f) => f.geometry?.type === 'Point')

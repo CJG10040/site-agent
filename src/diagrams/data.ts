@@ -17,7 +17,7 @@ import { heightOfFloors, WRONG_REG_RATIO, type HeightGrade } from '../lib/height
 export { FLOOR_RULES, HEIGHT_GRADE_LABEL, heightOfFloors, useClassOf, WRONG_REG_RATIO, type FloorRules, type HeightGrade, type UseClass } from '../lib/heightRule'
 import { railKind, railLines, railLinesFill, type RailKind } from '../lib/rail'
 import { pickSig, pickState, pickText, selectNgii, supplementBridges, supplementPlatforms, supplementSpots, type Picks } from '../model/sourcePick'
-import { checkSpots } from '../model/spotCheck'
+import { checkContours, checkSpots } from '../model/spotCheck'
 import { isPlaceholderStop } from '../sources/transit'
 import type { WindResult } from '../sources/wind'
 import { centroidOf } from './frame'
@@ -152,6 +152,8 @@ export interface NgiiData {
   spots: { lon: number; lat: number; z: number; benchmark?: string }[]
   /** 주변 자료와 맞지 않게 튀어 뺀 표고점 (model/spotCheck, 2026-12-03) — near = 주변 증거 끝 높이 */
   spotsDropped?: { lon: number; lat: number; z: number; near: number }[]
+  /** 높이 칸이 비어 0m로 적히는 등 주변과 맞지 않는 높이라 뺀 등고선 (model/spotCheck, 2026-12-09) — near = 주변 증거 끝 높이, len = 길이 m */
+  contoursDropped?: { lon: number; lat: number; z: number; near: number; len: number }[]
   /** 옹벽·석축·제방: '상단' 선은 그린 방향의 오른쪽이 낮은 쪽 */
   walls: { geom: Lines; kind: string; top: boolean; h: number | null }[]
   cutfill: { geom: Lines; kind: string; top: boolean }[]
@@ -678,9 +680,11 @@ export function buildDiagramData(project: Project): DiagramData | null {
         .map((f) => ({ c: (f.geometry as { coordinates: number[] }).coordinates, p: f.properties }))
     // 표고점: 주변 1:1,000·1:5,000 등고선·표고점과 맞지 않게 튀는 점은 뺌(model/spotCheck) → 그다음 1:1,000을 골라도
     // 1:1,000 자료가 성긴 곳은 1:5,000 표고점을 보탬 (2026-12-03). 튀는 점을 먼저 빼야 그 옆 1:5,000 점이 들어옴
+    // 등고선도 높이 오타(높이 칸이 비어 0m 등)는 뺌 (2026-12-09) — 표고점 보탬의 '1:1,000 자료가 있는 곳' 판단에도 뺀 뒤의 등고선을 씀
+    const contourChk = checkContours(project, st.ctx, lines('ngii:contour'))
     const spotChk = checkSpots(project, st.ctx, nfeats('ngii:spot'))
     const spotFeats = spotChk.keep
-    const spotExtra = checkSpots(project, st.ctx, supplementSpots(project, st, { contour: nfeats('ngii:contour'), spot: spotFeats }))
+    const spotExtra = checkSpots(project, st.ctx, supplementSpots(project, st, { contour: contourChk.keep, spot: spotFeats }))
     const spotAll = [...spotFeats, ...spotExtra.keep]
     const spotsDropped = [...spotChk.dropped, ...spotExtra.dropped].map(({ lon, lat, z, near }) => ({ lon, lat, z, near }))
     ngii = {
@@ -696,7 +700,8 @@ export function buildDiagramData(project: Project): DiagramData | null {
       roads: nfeats('ngii:road').filter((f) => isAreal(f.geometry)).map((f) => f.geometry as Areal),
       walks: nfeats('ngii:walk').filter((f) => isAreal(f.geometry)).map((f) => f.geometry as Areal),
       walkLines: lines('ngii:walkline').map((f) => ({ geom: f.geometry as Lines, width: num(f.properties.width) })),
-      contours: lines('ngii:contour').map((f) => ({ geom: f.geometry as Lines, z: Number(f.properties.z), major: !!f.properties.major })),
+      contours: contourChk.keep.map((f) => ({ geom: f.geometry as Lines, z: Number(f.properties.z), major: !!f.properties.major })),
+      contoursDropped: contourChk.dropped,
       spots: spotAll
         .filter((f) => f.geometry?.type === 'Point')
         .map((f) => {
