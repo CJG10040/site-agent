@@ -28,6 +28,11 @@
 //  견줘 보니 자연 이웃 보간(Sibson)도 오차가 거의 같음(중앙값 0.94 → 0.90m, 위 10% 3.42 → 3.02m) — 자료가 없는 높낮이는 어느 쪽도 모름.
 //  그래서 정확도가 아니라 모양 문제로 보고, 가장 가까운 자료 점(등고선·표고점)이 20m 넘게 먼 곳만 8m 칸 자연 이웃 면으로 서서히 바꾼다
 //  (50m 넘으면 모두). 옹벽 단절선 50m 안·등고선이 촘촘한 곳은 그대로. 자료 점 높이는 그대로 지나고, 삼각망 밖으로 넓히지 않음.
+// 1:5,000 반 섞기(2026-12-10 사용자 선택 — docs/지형-등고선-조사.md): 정밀도로지도 노면 높이(차량 측량) 11,639점으로 재 보니 도로 위에서는
+//  1:5,000만으로 만든 지형(중앙값 0.68m)이 1:1,000(1.22m)보다 현실에 가깝고, 두 측량의 지형을 반씩 평균하면 1:1,000 + 1:5,000 표고점(지금까지 기본,
+//  0.81m · 위 10% 3.23m) → 0.71m · 2.90m로 줄면서 꺾임은 늘지 않음(두 등고선을 한 삼각망에 섞으면 0.70m지만 측량이 어긋나는 곳에 주름 — 꺾임 위 1% 0.29 → 0.64).
+//  → 1:1,000으로 지형을 고르고 1:5,000도 올렸으면 1:5,000 등고선·표고점만으로 면을 하나 더 만들어(같은 거르기·평평한 삼각형 보정·성긴 곳 부드럽게)
+//    '1:5,000 면 − 1:1,000 면'(옹벽 없이)의 절반을 더한다 — 옹벽 단차는 1:1,000 면 그대로. 1:5,000이 덮는 가장자리 30m는 서서히 0으로.
 // 인공 구조물 거르기(2026-12-03 사용자 결정 — lib/structures): 지하주차장 출입구 6m·지하차도 10m 둘레의 표고점·옹벽 단절선과
 //  다리·고가 상판 위 표고점(상판 높이)은 쓰지 않는다 — 땅은 주변과 자연스럽게 이어짐.
 
@@ -595,6 +600,53 @@ function smoothSparse(z: Float32Array, g: Spec, xs: number[], zs: number[], nBas
 /** 마지막 성긴 곳 부드럽게 결과 (시험·확인용) — 바꾼 몫(0~1)·가장 크게 바뀐 높이(m)와 그 자리(5179)·자료 점까지 거리 */
 export let lastSmooth: { share: number; maxDiff: number; maxAt: P; maxR: number } | null = null
 
+/** 1:5,000 반 섞기 무게 (파일 머리 설명) */
+const ALT_W = 0.5
+/** 1:5,000이 덮는 가장자리에서 섞기를 0까지 줄이는 폭(m) */
+const ALT_FADE = 30
+
+/** 마지막 1:5,000 반 섞기 결과 (시험·확인용) — 섞은 칸 몫, 두 면 차이 중앙값·위 10%(m) */
+export let lastAlt: { share: number; medDiff: number; p90Diff: number } | null = null
+
+/** 등고선(10m마다 채움)·표고점(구조물 둘레 뺌)을 삼각망 점으로 */
+function gatherPoints(contours: { geom: NgiiData['contours'][number]['geom']; z: number }[], spotsIn: { lon: number; lat: number; z: number }[], near: (x: number, y: number) => boolean, skipSpot: (x: number, y: number) => boolean) {
+  const xs: number[] = []
+  const zs: number[] = []
+  const seen = new Set<string>()
+  const add = (x: number, y: number, z: number) => {
+    if (!near(x, y) || !Number.isFinite(z)) return
+    const k = `${Math.round(x * 2)}_${Math.round(y * 2)}`
+    if (seen.has(k)) return
+    seen.add(k)
+    xs.push(x, y)
+    zs.push(z)
+  }
+  const lines: { pts: P[]; z: number }[] = []
+  for (const c of contours)
+    for (const line of linesOf(c.geom)) {
+      const pts = line.map(([lo, la]) => wgs84ToUtmk(lo, la)) as P[]
+      if (Number.isFinite(c.z) && pts.some(([x, y]) => near(x, y))) lines.push({ pts, z: c.z })
+      for (let i = 0; i < pts.length; i++) {
+        const [x, y] = pts[i]
+        add(x, y, c.z)
+        if (i + 1 < pts.length) {
+          const [bx, by] = pts[i + 1]
+          const k = Math.floor(Math.hypot(bx - x, by - y) / 10)
+          for (let j = 1; j <= k; j++) add(x + ((bx - x) * j) / (k + 1), y + ((by - y) * j) / (k + 1), c.z)
+        }
+      }
+    }
+  const nContour = zs.length
+  const spots: { x: number; y: number; z: number }[] = []
+  for (const s of spotsIn) {
+    const [x, y] = wgs84ToUtmk(s.lon, s.lat)
+    if (skipSpot(x, y)) continue
+    add(x, y, s.z)
+    if (near(x, y)) spots.push({ x, y, z: s.z })
+  }
+  return { xs, zs, nContour, lines, spots }
+}
+
 /** 마지막 평평한 삼각형 보정 결과 (시험·확인용) */
 export let lastFlatFix: { flat: number; added: number; domes: number; same: number } | null = null
 
@@ -611,41 +663,8 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
   const near = (x: number, y: number) => Math.abs(x - cx) <= lim && Math.abs(y - cy) <= lim
 
   // ── 점: 등고선 꼭짓점(긴 변은 10m마다 채움) + 표고점·기준점, 0.5m 안 겹친 점은 하나만
-  const xs: number[] = []
-  const zs: number[] = []
-  const seen = new Set<string>()
-  const add = (x: number, y: number, z: number) => {
-    if (!near(x, y) || !Number.isFinite(z)) return
-    const k = `${Math.round(x * 2)}_${Math.round(y * 2)}`
-    if (seen.has(k)) return
-    seen.add(k)
-    xs.push(x, y)
-    zs.push(z)
-  }
-  const lines5179: { pts: P[]; z: number }[] = []
-  for (const c of n.contours)
-    for (const line of linesOf(c.geom)) {
-      const pts = line.map(([lo, la]) => wgs84ToUtmk(lo, la)) as P[]
-      if (Number.isFinite(c.z) && pts.some(([x, y]) => near(x, y))) lines5179.push({ pts, z: c.z })
-      for (let i = 0; i < pts.length; i++) {
-        const [x, y] = pts[i]
-        add(x, y, c.z)
-        if (i + 1 < pts.length) {
-          const [bx, by] = pts[i + 1]
-          const k = Math.floor(Math.hypot(bx - x, by - y) / 10)
-          for (let j = 1; j <= k; j++) add(x + ((bx - x) * j) / (k + 1), y + ((by - y) * j) / (k + 1), c.z)
-        }
-      }
-    }
-  const nContour = zs.length
-  const spots: { x: number; y: number; z: number }[] = []
   const zones = structureZones(n, (p) => wgs84ToUtmk(p[0], p[1]))
-  for (const s of n.spots) {
-    const [x, y] = wgs84ToUtmk(s.lon, s.lat)
-    if (zones.nearRamp(x, y) || zones.onDeck(x, y)) continue
-    add(x, y, s.z)
-    if (near(x, y)) spots.push({ x, y, z: s.z })
-  }
+  const { xs, zs, nContour, lines: lines5179, spots } = gatherPoints(n.contours, n.spots, near, (x, y) => zones.nearRamp(x, y) || zones.onDeck(x, y))
   if (zs.length < 10) return null
 
   // 올린 도엽 안인지 (경위도 사각형 → 5179에서 1차식으로 충분)
@@ -767,6 +786,73 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
   const sm = smoothSparse(z, spec, bx, bz, zs.length)
   lastSmooth = sm
 
+  // ── 1:5,000 반 섞기 (파일 머리 설명)
+  lastAlt = null
+  const alt = n.alt5000
+  const sheets5 = n.sheets.filter((s) => s.scale === 5000)
+  if (alt && sheets5.length && alt.contours.length + alt.spots.length >= 10) {
+    const in5 = (x: number, y: number) => {
+      const [lo, la] = lonAt(x, y)
+      return sheets5.some(({ bounds: b }) => lo >= b[0] && lo <= b[2] && la >= b[1] && la <= b[3])
+    }
+    const A = gatherPoints(alt.contours, alt.spots, near, (x, y) => zones.nearRamp(x, y) || zones.onDeck(x, y))
+    if (A.zs.length >= 10) {
+      const delA = new Delaunator(Float64Array.from(A.xs))
+      const fixA = flatFixPoints(A.xs, A.zs, A.nContour, delA, A.lines, A.spots, spec, in5)
+      for (let i = 0; i < fixA.zs.length; i++) {
+        A.xs.push(fixA.xs[2 * i], fixA.xs[2 * i + 1])
+        A.zs.push(fixA.zs[i])
+      }
+      const z5 = tinGrid(A.xs, A.zs, spec)
+      smoothSparse(z5, spec, A.xs, A.zs, A.zs.length)
+      // 견줄 1:1,000 면: 옹벽 없이, 같은 부드럽게
+      let z1s = z
+      if (walls) {
+        z1s = Float32Array.from(z1)
+        smoothSparse(z1s, spec, xs, zs, zs.length)
+      }
+      const N = nx * ny
+      const d = new Float32Array(N)
+      const ok = new Uint8Array(N)
+      for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) {
+          const k = j * nx + i
+          if (Number.isFinite(z5[k]) && Number.isFinite(z1s[k]) && in5(x0 + (i + 0.5) * cell, y0 - (j + 0.5) * cell)) {
+            d[k] = z5[k] - z1s[k]
+            ok[k] = 1
+          }
+        }
+      // 가장자리 서서히: ALT_FADE 반경 상자 안 '섞는 칸' 비율 r → 2r − 1 (곧은 가장자리 0, 30m 안쪽 1)
+      const R = Math.max(1, Math.round(ALT_FADE / cell))
+      const S = new Float64Array((nx + 1) * (ny + 1))
+      for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) {
+          const a = (j + 1) * (nx + 1) + i + 1
+          S[a] = ok[j * nx + i] + S[a - 1] + S[a - nx - 1] - S[a - nx - 2]
+        }
+      const diffs: number[] = []
+      let mixed = 0
+      for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) {
+          const k = j * nx + i
+          if (!ok[k] || !Number.isFinite(z[k])) continue
+          const i0 = Math.max(0, i - R)
+          const j0 = Math.max(0, j - R)
+          const i1 = Math.min(nx, i + R + 1)
+          const j1 = Math.min(ny, j + R + 1)
+          const box = (i1 - i0) * (j1 - j0)
+          const r = (S[j1 * (nx + 1) + i1] - S[j0 * (nx + 1) + i1] - S[j1 * (nx + 1) + i0] + S[j0 * (nx + 1) + i0]) / box
+          const f = Math.max(0, Math.min(1, 2 * r - 1))
+          if (f <= 0) continue
+          z[k] += ALT_W * f * d[k]
+          mixed++
+          if ((k & 7) === 0) diffs.push(Math.abs(d[k]))
+        }
+      diffs.sort((a, b) => a - b)
+      lastAlt = { share: mixed / N, medDiff: diffs[diffs.length >> 1] ?? 0, p90Diff: diffs[Math.floor(diffs.length * 0.9)] ?? 0 }
+    }
+  }
+
   // ── 올린 도엽 밖은 비움
   for (let j = 0; j < ny; j++)
     for (let i = 0; i < nx; i++) {
@@ -774,7 +860,7 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
       if (Number.isNaN(z[k])) continue
       if (!inSheets(x0 + (i + 0.5) * cell, y0 - (j + 0.5) * cell)) z[k] = NaN
     }
-  return { ...spec, z, source: 'map', version: n.terrainYear ?? n.year, smoothShare: sm.share }
+  return { ...spec, z, source: 'map', version: n.terrainYear ?? n.year, smoothShare: sm.share, altShare: lastAlt?.share ?? 0 }
 }
 
 const cache = new Map<string, TerrainGrid | null>()
@@ -782,7 +868,7 @@ const cache = new Map<string, TerrainGrid | null>()
 /** 같은 수치지도·범위면 다시 만들지 않는다 */
 export function fineTerrainCached(n: NgiiData | null, center: [number, number], half: number): TerrainGrid | null {
   if (!n) return null
-  const key = `${n.sheets.map((s) => s.code).join(',')}|${n.pickSig}|${n.contours.length}|${n.spots.length}|${n.walls.length}|${n.garages?.length ?? 0},${n.bridges?.length ?? 0}|${center[0].toFixed(6)},${center[1].toFixed(6)}|${half}`
+  const key = `${n.sheets.map((s) => s.code).join(',')}|${n.pickSig}|${n.contours.length}|${n.spots.length}|${n.alt5000 ? n.alt5000.contours.length + '+' + n.alt5000.spots.length : '-'}|${n.walls.length}|${n.garages?.length ?? 0},${n.bridges?.length ?? 0}|${center[0].toFixed(6)},${center[1].toFixed(6)}|${half}`
   if (!cache.has(key)) {
     if (cache.size > 6) cache.clear()
     cache.set(key, fineTerrain(n, center, half))
@@ -908,5 +994,5 @@ export function compositeGrid(base: TerrainGrid | null, fine: TerrainGrid | null
       z[k] = bz[k] + off + (Number.isFinite(dist[k]) ? val[k] * t * t * (3 - 2 * t) : 0)
     }
   }
-  return { x0, y0, cell, nx, ny, z, source: 'map', version: fine.version, smoothShare: fine.smoothShare }
+  return { x0, y0, cell, nx, ny, z, source: 'map', version: fine.version, smoothShare: fine.smoothShare, altShare: fine.altShare }
 }

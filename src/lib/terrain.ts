@@ -45,6 +45,8 @@ export interface TerrainGrid {
   version: string | null
   /** 수치지도 세밀 지형에서 표고점이 드물어 부드럽게 이은 칸의 몫(0~1, terrainFine.smoothSparse) */
   smoothShare?: number
+  /** 1:1,000 지형에 1:5,000 지형을 반 섞은 칸의 몫(0~1, terrainFine 1:5,000 반 섞기) */
+  altShare?: number
 }
 
 /** 도판·파일 출처 글 */

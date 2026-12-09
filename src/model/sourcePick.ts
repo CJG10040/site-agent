@@ -276,6 +276,19 @@ export const SPOT_FILL_M = 40
  * 표고점을 1:1,000으로 고른 경우 1:1,000 자료가 성긴 곳에 보탤 1:5,000 표고점 (고른 등고선·표고점에서 40m 넘게 떨어진 것만).
  * @param chosen 이미 고른 등고선·표고점 (selectNgii 결과)
  */
+/**
+ * 지형(등고선)을 1:1,000으로 골랐고 1:5,000도 올렸으면, 지형에 반씩 섞을 1:5,000 등고선·표고점 전부 (2026-12-10 — lib/terrainFine 1:5,000 반 섞기,
+ * docs/지형-등고선-조사.md). 도판에 그리는 등고선은 고른 자료 그대로이고 이것은 지형 면에만 씀
+ */
+export function other5000Terrain(project: Project, st: PickState): { contour: Feat[]; spot: Feat[] } | null {
+  const { ctx, picks } = st
+  if (picks.contour !== '1000' || !ctx.cover5000.length || !ctx.cover1000.length) return null
+  const of5 = (k: 'contour' | 'spot') => ((project.collected[ngiiLayer(k)]?.features ?? []) as Feat[]).filter((f) => f.geometry && (ctx.scaleOf.get(String(f.properties.sheet)) ?? 5000) !== 1000)
+  const contour = of5('contour')
+  const spot = of5('spot')
+  return contour.length + spot.length ? { contour, spot } : null
+}
+
 export function supplementSpots(project: Project, st: PickState, chosen: { contour: Feat[]; spot: Feat[] }): Feat[] {
   const { ctx, picks } = st
   if (picks.spot !== '1000' || !ctx.cover5000.length || !ctx.cover1000.length) return []

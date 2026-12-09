@@ -16,7 +16,7 @@ import type { NgiiKey } from '../sources/ngiiMap'
 import { heightOfFloors, WRONG_REG_RATIO, type HeightGrade } from '../lib/heightRule'
 export { FLOOR_RULES, HEIGHT_GRADE_LABEL, heightOfFloors, useClassOf, WRONG_REG_RATIO, type FloorRules, type HeightGrade, type UseClass } from '../lib/heightRule'
 import { railKind, railLines, railLinesFill, type RailKind } from '../lib/rail'
-import { pickSig, pickState, pickText, selectNgii, supplementBridges, supplementPlatforms, supplementSpots, type Picks } from '../model/sourcePick'
+import { other5000Terrain, pickSig, pickState, pickText, selectNgii, supplementBridges, supplementPlatforms, supplementSpots, type Picks } from '../model/sourcePick'
 import { checkContours, checkSpots } from '../model/spotCheck'
 import { isPlaceholderStop } from '../sources/transit'
 import type { WindResult } from '../sources/wind'
@@ -157,6 +157,8 @@ export interface NgiiData {
   /** 옹벽·석축·제방: '상단' 선은 그린 방향의 오른쪽이 낮은 쪽 */
   walls: { geom: Lines; kind: string; top: boolean; h: number | null }[]
   cutfill: { geom: Lines; kind: string; top: boolean }[]
+  /** 지형을 1:1,000으로 골랐을 때 반씩 섞는 1:5,000 등고선·표고점 (2026-12-10, lib/terrainFine — 1:5,000을 함께 올렸을 때만) */
+  alt5000?: { contours: { geom: Lines; z: number }[]; spots: { lon: number; lat: number; z: number }[] } | null
   /** 아래는 1:1,000 수치지도에만 (15-F) */
   centers: { geom: Lines; width: number | null; lanes: number | null; name: string }[]
   crosswalks: Areal[]
@@ -702,6 +704,17 @@ export function buildDiagramData(project: Project): DiagramData | null {
       walkLines: lines('ngii:walkline').map((f) => ({ geom: f.geometry as Lines, width: num(f.properties.width) })),
       contours: contourChk.keep.map((f) => ({ geom: f.geometry as Lines, z: Number(f.properties.z), major: !!f.properties.major })),
       contoursDropped: contourChk.dropped,
+      alt5000: (() => {
+        const o = other5000Terrain(project, st)
+        if (!o) return null
+        return {
+          contours: checkContours(project, st.ctx, o.contour.filter((f) => isLinear(f.geometry))).keep.map((f) => ({ geom: f.geometry as Lines, z: Number(f.properties.z) })),
+          spots: checkSpots(project, st.ctx, o.spot.filter((f) => f.geometry?.type === 'Point')).keep.map((f) => {
+            const c = (f.geometry as { coordinates: number[] }).coordinates
+            return { lon: c[0], lat: c[1], z: Number(f.properties.z) }
+          }),
+        }
+      })(),
       spots: spotAll
         .filter((f) => f.geometry?.type === 'Point')
         .map((f) => {
