@@ -174,6 +174,8 @@ export interface NgiiData {
   bridges: { geom: Areal; name: string; kind: string; length: number | null; width: number | null; height: number | null; deck: 'bridge' | 'overpass' | 'underpass'; river: string }[]
   /** 지하주차장 출입구 (2026-12-03, 기타경계 G003) — 대개 경사로 둘레 U자 선 (lib/structures) */
   garages: { geom: Lines | Areal }[]
+  /** 정밀도로지도 노면 높이(실측, 5m 칸 — 고가 위 층 뺀 땅 노면) — 지형을 도로에서 실측에 맞춤 (2026-12-10, lib/terrainFine). 정밀도로지도를 올렸을 때만 */
+  hdGround?: { lon: number; lat: number; z: number }[]
   /** 철도 선로 (A015, 선로 한 줄마다 — 지하 구간 없음): lines = 노선 이름(lib/rail로 맞춤), kind = 종류 */
   rails: { geom: Lines; lines: string[]; kind: RailKind }[]
   /** 철도중심선 (A017, 노선마다 한 줄 — 복선이면 두 선로 가운데) — 도판의 철도 기호 */
@@ -903,6 +905,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
 
   // 화살표 진행 방향이 저장되지 않은 노면표시(화살표 고치기 전에 올린 정밀도로지도)는 저장된 중앙선으로 정함 — 다시 올리지 않아도
   if (hd) fillArrowAz(hd)
+  if (ngii && hd?.ground.length) ngii.hdGround = hd.ground
 
   // ④ 횡단보도 자료: 정밀도로지도를 고르면 1:1,000 횡단보도는 정밀도로지도가 덮지 않는 곳(차선이 15m 안에 없음)만, 안 씀이면 둘 다 뺌
   if (ngii) {

@@ -33,6 +33,13 @@
 //  0.81m · 위 10% 3.23m) → 0.71m · 2.90m로 줄면서 꺾임은 늘지 않음(두 등고선을 한 삼각망에 섞으면 0.70m지만 측량이 어긋나는 곳에 주름 — 꺾임 위 1% 0.29 → 0.64).
 //  → 1:1,000으로 지형을 고르고 1:5,000도 올렸으면 1:5,000 등고선·표고점만으로 면을 하나 더 만들어(같은 거르기·평평한 삼각형 보정·성긴 곳 부드럽게)
 //    '1:5,000 면 − 1:1,000 면'(옹벽 없이)의 절반을 더한다 — 옹벽 단차는 1:1,000 면 그대로. 1:5,000이 덮는 가장자리 30m는 서서히 0으로.
+// 정밀도로지도 노면 높이에 맞춤(2026-12-10 사용자 선택 — docs/지형-등고선-조사.md 후보 B): 차량 측량 노면 높이(5m 칸)와 지형의 차이를 도로 위에서
+//  매끈한 보정 면으로 만들어 더한다. 3D 모형(groundShape)은 2.5m 넘게 어긋난 점을 버렸는데, 그것이 바로 깎은 길·쌓은 둑이라 여기서는 15m까지 씀.
+//  - 도로 면(수치지도 도로경계) 안: 가장 가까운 실측점에서 60m까지 서서히 줄임 — 실측 구간을 100~300m씩 빼고 재 보니 10~20m 밖 오차 중앙값 0.46 → 0.17m,
+//    20~40m 0.54 → 0.38m(60m보다 멀면 효과 없음)
+//  - 도로 밖: 도로 가장자리에서 20m 안에서 0까지(깎은 비탈·둑 비탈 폭 어림), 옹벽·석축 선은 넘지 않음(옹벽 위 땅은 그대로), 다리 상판 밑은 안 고침
+//    무게는 3×3 평균 두 번 — 옹벽 선을 2m 칸으로 칠한 계단이 톱니로 보였음(옹벽 단차 변화 중앙값 0.03m)
+//  - 지형과 정밀도로지도의 높이 기준 차이(중앙값, 광주 −0.1m 안팎)는 먼저 뺌, 다리·고가 위와 지하차도·지하주차장 경사로 둘레 점은 안 씀
 // 인공 구조물 거르기(2026-12-03 사용자 결정 — lib/structures): 지하주차장 출입구 6m·지하차도 10m 둘레의 표고점·옹벽 단절선과
 //  다리·고가 상판 위 표고점(상판 높이)은 쓰지 않는다 — 땅은 주변과 자연스럽게 이어짐.
 
@@ -647,6 +654,235 @@ function gatherPoints(contours: { geom: NgiiData['contours'][number]['geom']; z:
   return { xs, zs, nContour, lines, spots }
 }
 
+/** 정밀도로지도 맞춤: 도로 면 안에서 실측점부터 줄여 가는 거리(m) · 도로 밖으로 줄여 가는 폭(m) · 이보다 크게 어긋난 점은 안 씀(m) · 보정 면 칸(m) */
+const HD_REACH = 60
+const HD_SIDE = 20
+const HD_MAX = 15
+const HD_CELL = 4
+
+/** 마지막 정밀도로지도 맞춤 결과 (시험·확인용) — 쓴 점 수, 기준 차이, 고친 칸 몫, 맞추기 전 차이 중앙값·위 10%(m) */
+export let lastRoadFit: { pts: number; offset: number; share: number; med: number; p90: number } | null = null
+
+/** 링(평면 m)들을 칸에 칠함 — 짝홀 규칙, 칸 가운데 기준 */
+function fillRings(rings: P[][], g: Spec, mask: Uint8Array, v = 1) {
+  let ymin = Infinity
+  let ymax = -Infinity
+  for (const r of rings) for (const [, y] of r) {
+    if (y < ymin) ymin = y
+    if (y > ymax) ymax = y
+  }
+  const j0 = Math.max(0, Math.floor((g.y0 - ymax) / g.cell))
+  const j1 = Math.min(g.ny - 1, Math.ceil((g.y0 - ymin) / g.cell))
+  const xsAt: number[] = []
+  for (let j = j0; j <= j1; j++) {
+    const y = g.y0 - (j + 0.5) * g.cell
+    xsAt.length = 0
+    for (const r of rings)
+      for (let i = 0, k = r.length - 1; i < r.length; k = i++) {
+        const [ax, ay] = r[k]
+        const [bx, by] = r[i]
+        if (ay > y !== by > y) xsAt.push(ax + ((y - ay) * (bx - ax)) / (by - ay))
+      }
+    xsAt.sort((a, b) => a - b)
+    for (let t = 0; t + 1 < xsAt.length; t += 2) {
+      const i0 = Math.max(0, Math.ceil((xsAt[t] - g.x0) / g.cell - 0.5))
+      const i1 = Math.min(g.nx - 1, Math.floor((xsAt[t + 1] - g.x0) / g.cell - 0.5))
+      for (let i = i0; i <= i1; i++) mask[j * g.nx + i] = v
+    }
+  }
+}
+
+/** 면 도형(경위도)의 링들을 평면 m로 */
+function ringsXY(geom: NgiiData['roads'][number]): P[][] {
+  const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates
+  return polys.flatMap((poly) => poly.map((r) => r.map(([lo, la]) => wgs84ToUtmk(lo, la) as P)))
+}
+
+/** 상자 흐림 (가로·세로, 합) */
+function boxSum(src: Float32Array, W: number, H: number, rad: number): Float32Array {
+  const tmp = new Float32Array(W * H)
+  const out = new Float32Array(W * H)
+  for (let r = 0; r < H; r++) {
+    let s = 0
+    const o = r * W
+    for (let c = -rad; c < W + rad; c++) {
+      if (c + rad < W && c + rad >= 0) s += src[o + c + rad]
+      if (c - rad - 1 >= 0 && c - rad - 1 < W) s -= src[o + c - rad - 1]
+      if (c >= 0 && c < W) tmp[o + c] = s
+    }
+  }
+  for (let c = 0; c < W; c++) {
+    let s = 0
+    for (let r = -rad; r < H + rad; r++) {
+      if (r + rad < H && r + rad >= 0) s += tmp[(r + rad) * W + c]
+      if (r - rad - 1 >= 0 && r - rad - 1 < H) s -= tmp[(r - rad - 1) * W + c]
+      if (r >= 0 && r < H) out[r * W + c] = s
+    }
+  }
+  return out
+}
+
+/** 정밀도로지도 노면 높이에 맞춤 (파일 머리 설명) — z를 바로 고침 */
+function fitRoadHeights(
+  z: Float32Array,
+  g: Spec,
+  hd: { x: number; y: number; z: number }[],
+  roads: P[][][],
+  decks: P[][][],
+  wallLines: P[][],
+): typeof lastRoadFit {
+  const { nx, ny, cell, x0, y0 } = g
+  const N = nx * ny
+  // 1) 차이 (노면 − 지형)
+  const pts: { x: number; y: number; r: number }[] = []
+  for (const p of hd) {
+    const i = Math.floor((p.x - x0) / cell)
+    const j = Math.floor((y0 - p.y) / cell)
+    if (i < 0 || j < 0 || i >= nx || j >= ny) continue
+    const v = z[j * nx + i]
+    if (Number.isFinite(v)) pts.push({ x: p.x, y: p.y, r: p.z - v })
+  }
+  if (pts.length < 20) return null
+  const sorted = pts.map((p) => p.r).sort((a, b) => a - b)
+  const offset = sorted[sorted.length >> 1]
+  const absd = pts.map((p) => Math.abs(p.r - offset)).sort((a, b) => a - b)
+  const use = pts.filter((p) => Math.abs(p.r - offset) <= HD_MAX)
+  // 2) 보정 면 (4m 칸): 가까운 점 평균(12m 창), 점이 없는 칸은 넓은 창(68m) 평균, 가장 가까운 점에서 HD_REACH까지 줄임
+  const C = HD_CELL
+  const W = Math.ceil((nx * cell) / C) + 1
+  const H = Math.ceil((ny * cell) / C) + 1
+  const S = new Float32Array(W * H)
+  const K = new Float32Array(W * H)
+  for (const p of use) {
+    const i = Math.floor((p.x - x0) / C)
+    const j = Math.floor((y0 - p.y) / C)
+    if (i < 0 || j < 0 || i >= W || j >= H) continue
+    S[j * W + i] += p.r - offset
+    K[j * W + i] += 1
+  }
+  const s1 = boxSum(S, W, H, 1)
+  const k1 = boxSum(K, W, H, 1)
+  const RB = Math.round(34 / C)
+  const s2 = boxSum(S, W, H, RB)
+  const k2 = boxSum(K, W, H, RB)
+  const dist = new Float32Array(W * H).fill(1e9)
+  for (let i = 0; i < W * H; i++) if (K[i] > 0) dist[i] = 0
+  for (let r = 0; r < H; r++)
+    for (let c = 0; c < W; c++) {
+      const i = r * W + c
+      if (c > 0) dist[i] = Math.min(dist[i], dist[i - 1] + 1)
+      if (r > 0) dist[i] = Math.min(dist[i], dist[i - W] + 1)
+      if (r > 0 && c > 0) dist[i] = Math.min(dist[i], dist[i - W - 1] + 1.414)
+      if (r > 0 && c + 1 < W) dist[i] = Math.min(dist[i], dist[i - W + 1] + 1.414)
+    }
+  for (let r = H - 1; r >= 0; r--)
+    for (let c = W - 1; c >= 0; c--) {
+      const i = r * W + c
+      if (c + 1 < W) dist[i] = Math.min(dist[i], dist[i + 1] + 1)
+      if (r + 1 < H) dist[i] = Math.min(dist[i], dist[i + W] + 1)
+      if (r + 1 < H && c + 1 < W) dist[i] = Math.min(dist[i], dist[i + W + 1] + 1.414)
+      if (r + 1 < H && c > 0) dist[i] = Math.min(dist[i], dist[i + W - 1] + 1.414)
+    }
+  const V = new Float32Array(W * H)
+  for (let i = 0; i < W * H; i++) {
+    const t = 1 - (dist[i] * C) / HD_REACH
+    if (t <= 0) continue
+    const fade = t * t * (3 - 2 * t)
+    const a = Math.min(1, k1[i])
+    const v1 = k1[i] > 0 ? s1[i] / k1[i] : 0
+    const v2 = k2[i] > 0 ? s2[i] / k2[i] : 0
+    V[i] = fade * (a * v1 + (1 - a) * v2)
+  }
+  // 3) 도로 면·다리 상판·옹벽 칸
+  const road = new Uint8Array(N)
+  for (const rr of roads) fillRings(rr, g, road, 1)
+  const block = new Uint8Array(N)
+  for (const rr of decks) fillRings(rr, g, block, 1)
+  for (const line of wallLines)
+    for (let t = 0; t + 1 < line.length; t++) {
+      const [ax, ay] = line[t]
+      const [bx, by] = line[t + 1]
+      const k = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (cell / 2)))
+      for (let q = 0; q <= k; q++) {
+        const i = Math.floor((ax + ((bx - ax) * q) / k - x0) / cell)
+        const j = Math.floor((y0 - (ay + ((by - ay) * q) / k)) / cell)
+        if (i >= 0 && j >= 0 && i < nx && j < ny) block[j * nx + i] = 1
+      }
+    }
+  // 도로 밖 거리: 도로 칸에서 넓혀 감(8방향, 옹벽·상판 칸은 못 지남)
+  const steps = Math.ceil(HD_SIDE / cell)
+  const side = new Uint8Array(N).fill(255)
+  let front: number[] = []
+  for (let k = 0; k < N; k++)
+    if (road[k] && !block[k]) {
+      side[k] = 0
+      front.push(k)
+    }
+  for (let s = 1; s <= steps && front.length; s++) {
+    const next: number[] = []
+    for (const k of front) {
+      const j = Math.floor(k / nx)
+      const i = k - j * nx
+      for (let dj = -1; dj <= 1; dj++)
+        for (let di = -1; di <= 1; di++) {
+          const ii = i + di
+          const jj = j + dj
+          if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue
+          const q = jj * nx + ii
+          if (side[q] <= s || block[q]) continue
+          side[q] = s
+          next.push(q)
+        }
+    }
+    front = next
+  }
+  // 무게: 도로 밖 거리로 줄이고, 2m 칸 계단(옹벽 선을 칸으로 칠한 것)이 톱니로 보이지 않게 3×3 평균 두 번
+  let wgt = new Float32Array(N)
+  for (let k = 0; k < N; k++) {
+    if (side[k] === 255) continue
+    const t = 1 - (side[k] * cell) / HD_SIDE
+    if (t > 0) wgt[k] = t * t * (3 - 2 * t)
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    const nw = new Float32Array(N)
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        let sum = 0
+        let cnt = 0
+        for (let dj = -1; dj <= 1; dj++)
+          for (let di = -1; di <= 1; di++) {
+            const ii = i + di
+            const jj = j + dj
+            if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue
+            sum += wgt[jj * nx + ii]
+            cnt++
+          }
+        nw[j * nx + i] = sum / cnt
+      }
+    wgt = nw
+  }
+  // 4) 더하기 (보정 면은 겹선형으로 읽음)
+  let fixed = 0
+  for (let j = 0; j < ny; j++)
+    for (let i = 0; i < nx; i++) {
+      const k = j * nx + i
+      const f = wgt[k]
+      if (f <= 0 || !Number.isFinite(z[k])) continue
+      const fx = (((i + 0.5) * cell) / C) - 0.5
+      const fy = (((j + 0.5) * cell) / C) - 0.5
+      const ci = Math.max(0, Math.min(W - 2, Math.floor(fx)))
+      const cj = Math.max(0, Math.min(H - 2, Math.floor(fy)))
+      const u = Math.max(0, Math.min(1, fx - ci))
+      const w = Math.max(0, Math.min(1, fy - cj))
+      const v =
+        (1 - w) * ((1 - u) * V[cj * W + ci] + u * V[cj * W + ci + 1]) + w * ((1 - u) * V[(cj + 1) * W + ci] + u * V[(cj + 1) * W + ci + 1])
+      if (v === 0) continue
+      z[k] += f * v
+      fixed++
+    }
+  return { pts: use.length, offset, share: fixed / N, med: absd[absd.length >> 1], p90: absd[Math.floor(absd.length * 0.9)] }
+}
+
 /** 마지막 평평한 삼각형 보정 결과 (시험·확인용) */
 export let lastFlatFix: { flat: number; added: number; domes: number; same: number } | null = null
 
@@ -853,6 +1089,20 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
     }
   }
 
+  // ── 정밀도로지도 노면 높이에 맞춤 (파일 머리 설명)
+  lastRoadFit = null
+  if (n.hdGround?.length) {
+    const hdPts = n.hdGround
+      .map((q) => {
+        const [x, y] = wgs84ToUtmk(q.lon, q.lat)
+        return { x, y, z: q.z }
+      })
+      .filter((q) => near(q.x, q.y) && !zones.nearRamp(q.x, q.y) && !zones.onDeck(q.x, q.y))
+    const decks = (n.bridges ?? []).filter((b) => b.deck !== 'underpass').map((b) => ringsXY(b.geom))
+    const wallLines = n.walls.filter((w) => w.top && (w.h ?? 0) >= 0.2).flatMap((w) => linesOf(w.geom).map((l) => l.map(([lo, la]) => wgs84ToUtmk(lo, la) as P)))
+    lastRoadFit = fitRoadHeights(z, spec, hdPts, n.roads.map(ringsXY), decks, wallLines)
+  }
+
   // ── 올린 도엽 밖은 비움
   for (let j = 0; j < ny; j++)
     for (let i = 0; i < nx; i++) {
@@ -860,7 +1110,7 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
       if (Number.isNaN(z[k])) continue
       if (!inSheets(x0 + (i + 0.5) * cell, y0 - (j + 0.5) * cell)) z[k] = NaN
     }
-  return { ...spec, z, source: 'map', version: n.terrainYear ?? n.year, smoothShare: sm.share, altShare: lastAlt?.share ?? 0 }
+  return { ...spec, z, source: 'map', version: n.terrainYear ?? n.year, smoothShare: sm.share, altShare: lastAlt?.share ?? 0, roadFitShare: lastRoadFit?.share ?? 0 }
 }
 
 const cache = new Map<string, TerrainGrid | null>()
@@ -868,7 +1118,7 @@ const cache = new Map<string, TerrainGrid | null>()
 /** 같은 수치지도·범위면 다시 만들지 않는다 */
 export function fineTerrainCached(n: NgiiData | null, center: [number, number], half: number): TerrainGrid | null {
   if (!n) return null
-  const key = `${n.sheets.map((s) => s.code).join(',')}|${n.pickSig}|${n.contours.length}|${n.spots.length}|${n.alt5000 ? n.alt5000.contours.length + '+' + n.alt5000.spots.length : '-'}|${n.walls.length}|${n.garages?.length ?? 0},${n.bridges?.length ?? 0}|${center[0].toFixed(6)},${center[1].toFixed(6)}|${half}`
+  const key = `${n.sheets.map((s) => s.code).join(',')}|${n.pickSig}|${n.contours.length}|${n.spots.length}|${n.alt5000 ? n.alt5000.contours.length + '+' + n.alt5000.spots.length : '-'}|${n.walls.length}|${n.hdGround?.length ?? 0}|${n.garages?.length ?? 0},${n.bridges?.length ?? 0}|${center[0].toFixed(6)},${center[1].toFixed(6)}|${half}`
   if (!cache.has(key)) {
     if (cache.size > 6) cache.clear()
     cache.set(key, fineTerrain(n, center, half))
@@ -994,5 +1244,5 @@ export function compositeGrid(base: TerrainGrid | null, fine: TerrainGrid | null
       z[k] = bz[k] + off + (Number.isFinite(dist[k]) ? val[k] * t * t * (3 - 2 * t) : 0)
     }
   }
-  return { x0, y0, cell, nx, ny, z, source: 'map', version: fine.version, smoothShare: fine.smoothShare, altShare: fine.altShare }
+  return { x0, y0, cell, nx, ny, z, source: 'map', version: fine.version, smoothShare: fine.smoothShare, altShare: fine.altShare, roadFitShare: fine.roadFitShare }
 }

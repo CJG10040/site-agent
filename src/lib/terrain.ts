@@ -47,6 +47,8 @@ export interface TerrainGrid {
   smoothShare?: number
   /** 1:1,000 지형에 1:5,000 지형을 반 섞은 칸의 몫(0~1, terrainFine 1:5,000 반 섞기) */
   altShare?: number
+  /** 정밀도로지도 노면 높이에 맞춰 고친 칸의 몫(0~1, terrainFine 정밀도로지도 맞춤) */
+  roadFitShare?: number
 }
 
 /** 도판·파일 출처 글 */
