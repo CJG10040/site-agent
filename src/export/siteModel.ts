@@ -116,7 +116,7 @@ export interface SiteModel {
   roadsOnDeck: { poly: Poly; deck: Deck }[]
   walksOnDeck: { poly: Poly; deck: Deck }[]
   /** 땅 다듬기 결과 (groundShape.ts) */
-  shapeInfo: { roadCells: number; waterCells: number; hdCells: number; hdOffset: number | null } | null
+  shapeInfo: { roadCells: number; waterCells: number; hdCells: number; hdOffset: number | null; pads: number; padsSkipped: number } | null
   /** 아래는 수치지도를 올렸을 때만 (없으면 빈 배열) */
   walks: Poly[]
   /** 무벽건물(지붕만)·가건물 발자국 */
@@ -1084,6 +1084,15 @@ export async function buildSiteModel(
         bankSlope: dm.bankSlope,
         soften: [...banks.flatMap((b) => b.polys), ...parks.flatMap((p) => p.polys)],
         softR: dm.groundSoft,
+        // 건물 자리 평평하게 (2026-12-10 사용자 결정, 모형 사본만) — 아래 건물 목록과 같은 건물
+        pads: [...d.buildings, ...d.siteExisting]
+          .filter((b) => !b.underground && b.src !== 'design')
+          .map((b) => polysOf(b.geom, f))
+          .filter((parts) => {
+            if (!parts.length) return false
+            const o = parts[0].outer
+            return inSquare([o.reduce((s, p) => s + p[0], 0) / o.length, o.reduce((s, p) => s + p[1], 0) / o.length])
+          }),
       })
     : null
   const sg = shaped?.grid ?? null
@@ -1680,6 +1689,14 @@ export function modelNotes(m: SiteModel, meta: { title: string; address: string;
         ? `도로 면 안 높이를 약 18m 범위로 평균해 매끈하게 고르고 도로 밖 4m는 원래 땅으로 이음${m.shapeInfo.hdCells ? ` — 정밀도로지도 노면 실측 높이 ${m.shapeInfo.hdCells}칸을 기준점으로(지형과 높이 기준 차이 ${f(m.shapeInfo.hdOffset ?? 0, 2)}m를 뺌)` : ''}`
         : '지형 그대로',
     ],
+    ...(m.shapeInfo?.pads || m.shapeInfo?.padsSkipped
+      ? ([
+          [
+            '건물 자리',
+            `수치지도 등고선은 건물에서 끊겨 건물 밑 땅이 비탈로 메워져 있어, 발자국 둘레 땅의 가운뎃값으로 평평하게 고름(${m.shapeInfo.pads}동, 밖 3m는 원래 땅으로 이음)${m.shapeInfo.padsSkipped ? ` — 둘레 땅 높이 차가 1.5m 넘는 ${m.shapeInfo.padsSkipped}동은 반지하·단진 건물로 보고 비탈 그대로` : ''}. 도판·분석 지형은 그대로`,
+          ],
+        ] as [string, string][])
+      : []),
     [
       '하천',
       `물 면 ${m.rivers.length}곳 — 수치지도에 하천 바닥 높이가 없어 물 높이는 어림: ${m.riverDepth > 0 ? `물가 땅과 '둑 마루 평균 - 깊이(물 폭 10m ${f(2.1 * m.riverDepth, 1)}m ~ 50m 이상 ${f(4.5 * m.riverDepth, 1)}m, 깊이 강조 ${Math.round(m.riverDepth * 100)}%)' 중 낮은 쪽` : '가까운 물가 땅 중 가장 낮은 높이 그대로(깊이 강조 0%)'}, 물 밑 땅은 0.6m 파냄${m.banks.length ? `, 둔치 ${m.banks.length}곳(하천경계 — 물가에서 둑 쪽으로 30% 비탈)` : ''}, 다리 밑 땅은 상판 밑 1m 아래까지. 수치지도가 있으면 그 도엽 안 브이월드 하천은 뺌`,

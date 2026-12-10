@@ -5,6 +5,9 @@
 //  - 도로: 도로 면 안 높이를 넓게(약 18m) 평균한 매끈한 면으로 바꾸고, 도로 밖 4m는 원래 땅으로 서서히 이음.
 //    정밀도로지도 노면 실측 높이(5m 칸)가 있으면 그 칸은 6배 무게 — 지형과의 높이 기준 차이(중앙값)를 먼저 빼고, 2.5m 넘게 어긋난 점(고가·지하차도)은 뺌.
 //    교량 상판 밑은 고르지 않음 (하천 바닥이 그대로 보이게).
+//  - 건물 자리(2026-12-10 사용자 결정 — docs/지형-등고선-조사.md 후보 E, 모형 사본만): 수치지도 등고선은 건물에서 끊겨 건물 밑 땅은 비탈로 메워져 있음 →
+//    발자국 둘레(외곽선 위 1m마다) 땅의 가운뎃값으로 발자국 안을 평평한 판으로, 밖 3m는 원래 땅으로 서서히 이음.
+//    발자국 둘레·안 땅 높이 차가 1.5m(반 층) 넘으면 반지하·단진 건물로 보고 그대로. 도로·물 칸은 안 건드림. 칸이 4m보다 크면(수치지도 없음) 안 함.
 
 import type { TerrainGrid } from '../lib/terrain'
 import { waterLevelFn, type WaterData } from './samplers'
@@ -36,6 +39,8 @@ export interface ShapeInput {
   /** 땅을 부드럽게 할 곳 (둔치·공원·녹지)과 평균 내는 반경(m) — 2026-12-03 사용자 요청, 0이면 그대로 */
   soften?: Poly[]
   softR?: number
+  /** 평평하게 할 건물 발자국 (모형 좌표) — 2026-12-10 사용자 결정 */
+  pads?: Poly[][]
 }
 
 export interface ShapeResult {
@@ -44,12 +49,16 @@ export interface ShapeResult {
   waterLevel: (x: number, y: number) => number | null
   /** 같은 물 높이의 자료 (일꾼에 넘길 때 — samplers.ts), 물이 없으면 null */
   water: WaterData | null
-  stats: { roadCells: number; waterCells: number; hdCells: number; hdOffset: number | null }
+  stats: { roadCells: number; waterCells: number; hdCells: number; hdOffset: number | null; pads: number; padsSkipped: number }
 }
 
 const MARGIN = 40
 const WATER_DEPTH = 0.6
 const BLEND = 4
+/** 건물 자리: 둘레·안 땅 높이 차가 이보다 크면 그대로(m, 반 층) · 판 밖 이음 폭(m) · 이보다 큰 칸이면 안 함(m) */
+const PAD_MAX_DROP = 1.5
+const PAD_BLEND = 3
+const PAD_MAX_CELL = 4
 
 /** 가로·세로 상자 흐림 (밖은 0) — 무게를 같이 흐려 나누면 정규화된 평균 */
 function boxBlur(src: Float32Array, W: number, H: number, rad: number): Float32Array {
@@ -112,7 +121,7 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
   const W = c1 - c0 + 1
   const H = r1 - r0 + 1
   // 늘 사본 (모형 만들기에서 다리 밑을 파는 등 고쳐 써도 지형 캐시가 바뀌지 않게)
-  const none: ShapeResult = { grid: { ...g, z: g.z.slice() }, waterLevel: () => null, water: null, stats: { roadCells: 0, waterCells: 0, hdCells: 0, hdOffset: null } }
+  const none: ShapeResult = { grid: { ...g, z: g.z.slice() }, waterLevel: () => null, water: null, stats: { roadCells: 0, waterCells: 0, hdCells: 0, hdOffset: null, pads: 0, padsSkipped: 0 } }
   if (W < 3 || H < 3) return none
   const N = W * H
   // 칸 가운데 (모형 좌표)
@@ -124,7 +133,7 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
   const Z = Z0.slice()
 
   /** 면 → 칸 (칸 가운데가 안에 있으면 val, 홀짝 규칙이라 구멍도 바르게) */
-  const raster = (polys: Poly[], mask: Uint8Array, val: number) => {
+  const raster = (polys: Poly[], mask: Uint8Array | Int32Array, val: number) => {
     for (const p of polys) {
       const rings = [p.outer, ...p.holes]
       let ymin = Infinity
@@ -466,9 +475,116 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
     }
   }
 
+  // ── 건물 자리 평평하게 (파일 머리 설명)
+  let pads = 0
+  let padsSkipped = 0
+  if (inp.pads?.length && cell <= PAD_MAX_CELL) {
+    const owner = new Int32Array(N).fill(-1)
+    inp.pads.forEach((polys, k) => raster(polys, owner, k))
+    const cellsOf = new Map<number, number[]>()
+    for (let i = 0; i < N; i++) {
+      const k = owner[i]
+      if (k < 0 || mR[i] || mW[i] || !Number.isFinite(Z[i])) continue
+      const a = cellsOf.get(k)
+      if (a) a.push(i)
+      else cellsOf.set(k, [i])
+    }
+    const bil = (x: number, y: number) => {
+      const fc = colOf(x)
+      const fr = rowOf(y)
+      const c = Math.floor(fc)
+      const r = Math.floor(fr)
+      if (c < 0 || r < 0 || c + 1 >= W || r + 1 >= H) return NaN
+      const u = fc - c
+      const v = fr - r
+      const i = r * W + c
+      return (Z[i] * (1 - u) + Z[i + 1] * u) * (1 - v) + (Z[i + W] * (1 - u) + Z[i + W + 1] * u) * v
+    }
+    const padZ = new Float32Array(N).fill(NaN)
+    inp.pads.forEach((polys, k) => {
+      const cells = cellsOf.get(k)
+      if (!cells?.length) return
+      // 둘레 땅: 외곽선 위 1m마다
+      const ring: number[] = []
+      for (const p of polys)
+        for (let i = 0, j = p.outer.length - 1; i < p.outer.length; j = i++) {
+          const [ax, ay] = p.outer[j]
+          const [bx, by] = p.outer[i]
+          const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay)))
+          for (let t = 0; t < n; t++) {
+            const z = bil(ax + ((bx - ax) * t) / n, ay + ((by - ay) * t) / n)
+            if (Number.isFinite(z)) ring.push(z)
+          }
+        }
+      if (!ring.length) return
+      let lo = Infinity
+      let hi = -Infinity
+      for (const z of ring) {
+        lo = Math.min(lo, z)
+        hi = Math.max(hi, z)
+      }
+      for (const i of cells) {
+        lo = Math.min(lo, Z[i])
+        hi = Math.max(hi, Z[i])
+      }
+      if (hi - lo > PAD_MAX_DROP) {
+        padsSkipped++
+        return
+      }
+      ring.sort((a, b) => a - b)
+      const level = ring[ring.length >> 1]
+      for (const i of cells) padZ[i] = level
+      pads++
+    })
+    if (pads) {
+      // 판 밖 PAD_BLEND m: 가장 가까운 판 높이에서 원래 땅으로 (거리와 판 높이를 함께 옮김, 3-4 거리 근사)
+      const dist = new Float32Array(N).fill(1e9)
+      const near = new Float32Array(N).fill(NaN)
+      for (let i = 0; i < N; i++)
+        if (!Number.isNaN(padZ[i])) {
+          dist[i] = 0
+          near[i] = padZ[i]
+        }
+      const relax = (i: number, j: number, d: number) => {
+        if (dist[j] + d < dist[i]) {
+          dist[i] = dist[j] + d
+          near[i] = near[j]
+        }
+      }
+      for (let r = 0; r < H; r++)
+        for (let c = 0; c < W; c++) {
+          const i = r * W + c
+          if (c > 0) relax(i, i - 1, 1)
+          if (r > 0) relax(i, i - W, 1)
+          if (r > 0 && c > 0) relax(i, i - W - 1, 1.414)
+          if (r > 0 && c + 1 < W) relax(i, i - W + 1, 1.414)
+        }
+      for (let r = H - 1; r >= 0; r--)
+        for (let c = W - 1; c >= 0; c--) {
+          const i = r * W + c
+          if (c + 1 < W) relax(i, i + 1, 1)
+          if (r + 1 < H) relax(i, i + W, 1)
+          if (r + 1 < H && c + 1 < W) relax(i, i + W + 1, 1.414)
+          if (r + 1 < H && c > 0) relax(i, i + W - 1, 1.414)
+        }
+      for (let i = 0; i < N; i++) {
+        if (!Number.isNaN(padZ[i])) {
+          Z[i] = padZ[i]
+          continue
+        }
+        if (mR[i] || mW[i] || owner[i] >= 0 || !Number.isFinite(Z[i]) || Number.isNaN(near[i])) continue
+        const d = dist[i] * cell
+        if (d >= PAD_BLEND) continue
+        const t = d / PAD_BLEND
+        const k = t * t * (3 - 2 * t)
+        Z[i] = near[i] + (Z[i] - near[i]) * k
+      }
+    }
+  }
+
   const z = g.z.slice()
   for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) z[(r0 + r) * g.nx + c0 + c] = Z[r * W + c]
   // 물 높이: 자료로 두고 계산식은 samplers.ts (colOf·rowOf와 같은 칸 위치)
   const water: WaterData | null = waterCells ? { level, W, H, cell, ox: X0 - g.x0, oy: g.y0 - Y0, c0, r0 } : null
-  return { grid: { ...g, z }, waterLevel: waterLevelFn(water), water, stats: { roadCells, waterCells, hdCells, hdOffset } }
+  return { grid: { ...g, z }, waterLevel: waterLevelFn(water), water, stats: { roadCells, waterCells, hdCells, hdOffset, pads, padsSkipped } }
 }
