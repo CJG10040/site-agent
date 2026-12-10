@@ -53,7 +53,13 @@
 //  등고선 하나 걸러 빼고(무등산 자락 1:5,000, 10m 간격) 뺀 등고선 높이로 재 보니: 골짜기 꺾임에서 지형이 1.24m 높게(메워짐) → 0.76m, 오차 1.27 → 0.80m,
 //  위 10% 3.63 → 2.40m, 곧은 곳·완만한 꺾임은 그대로. 능선도 이으면 능선 중앙값은 1.34 → 1.13m지만 수가 훨씬 많은 완만한 꺾임이 0.42 → 0.46m로 나빠져 골짜기만.
 //  도심 등고선 꺾임은 대개 도로·옹벽이라(광산 노면 실측 1.08 → 1.13m로 나빠졌음) 도로 면 안·옹벽 10m 안을 지나는 선은 안 씀 → 1.08m 그대로.
-//  능선이 1m쯤 낮게 깎이는 것은 삼각망이 둥근 등성이를 평면으로 잇는 탓이라 이 방법으로는 안 고쳐짐
+//  능선이 1m쯤 낮게 깎이는 것은 삼각망이 둥근 등성이를 평면으로 잇는 탓이라 이 방법으로는 안 고쳐짐 → 아래 곡면 보간
+// 곡면 보간(2026-12-10, 사용자 '능선 곡면 보간' — docs/지형-등고선-조사.md §11): 삼각형 안을 평면 대신 Clough–Tocher 3차 곡면(SciPy
+//  CloughTocher2DInterpolator와 같은 식, 꼭짓점 기울기 = 2겹 이웃 점에 2차 곡면 거리² 무게 맞춤)으로 — 평면과의 차이를 등고선 간격의 0.3배로 묶어 더함.
+//  옹벽 높이는 평면에서 읽고(곡면에서 읽으면 옹벽 둘레가 한도의 1.7배까지 출렁였음), 차이는 옹벽 단절선 8m 안에서 0으로 줄임.
+//  등고선 하나 걸러 빼고 잰 무등산 자락: 1:5,000만 — 능선 1.34 → 0.96m(깎임 −1.07 → −0.54m), 골짜기 0.80 → 0.58m, 전체 위 10% 1.25 → 1.18m.
+//  1:1,000이 있는 곳은 모두 쓰면 위 10%가 2.37 → 2.47m로 나빠져(1:1,000은 축대·깎은 비탈까지 그려 매끈한 땅 가정이 덜 맞음)
+//  평평한 삼각형일수록만 씀(꼭짓점 높이 차가 간격의 1.5배면 0) → 능선 1.46 → 1.34m, 골짜기 0.92 → 0.71m, 곧은 곳·위 10% 그대로. 도심(광천동) 노면 실측 그대로
 // 인공 구조물 거르기(2026-12-03 사용자 결정 — lib/structures): 지하주차장 출입구 6m·지하차도 10m 둘레의 표고점·옹벽 단절선과
 //  다리·고가 상판 위 표고점(상판 높이)은 쓰지 않는다 — 땅은 주변과 자연스럽게 이어짐.
 
@@ -1337,6 +1343,228 @@ function fitRoadHeights(z: Float32Array, g: Spec, hd: { x: number; y: number; z:
 /** 마지막 평평한 삼각형 보정 결과 (시험·확인용) */
 export let lastFlatFix: { flat: number; added: number; domes: number; same: number } | null = null
 
+/**
+ * 곡면 보간 설정 (시험에서 바꿔 봄): on · 고침 한도(등고선 간격의 몇 배) · 옹벽 단절선에서 이 거리(m)까지 고침을 줄임 · 변이 이보다 긴 삼각형은 안 고침(m)
+ * · flatW: 1:1,000 등고선 면에서는 평평한 삼각형일수록 다 쓰고, 세 꼭짓점 높이 차가 간격의 flatW배면 0 (1:5,000만 쓰는 면은 모두 다 씀)
+ */
+export const CURVE = { on: true, clamp: 0.3, wallFade: 8, maxEdge: 150, flatW: 1.5 }
+
+/** 마지막 곡면 보간 결과 (시험·확인용) — 고친 칸 몫, 바뀐 높이 중앙값·위 10%(m) */
+export let lastCurve: { share: number; med: number; p90: number; max: number; step: number } | null = null
+
+/**
+ * 곡면 보간(Clough–Tocher, SciPy CloughTocher2DInterpolator와 같은 식)과 선형 삼각망의 차이 — 칸마다 (곡면 − 평면), 등고선 간격 × CURVE.clamp로 묶음.
+ * 꼭짓점 기울기는 2겹 이웃 점에 2차 곡면을 거리 무게로 맞춘 기울기. 평면 삼각형은 둥근 등성이를 깎고 골짜기를 메우는데(등고선 걸러 빼기 시험 — 능선 −1.07m, 골짜기 +1.24m),
+ * 삼각형 안을 이웃 기울기에 맞는 3차 곡면으로 바꾸면 등성이는 볼록·골짜기는 오목하게 이어진다
+ */
+function curveDelta(xs: number[], zs: number[], del: Delaunator<ArrayLike<number>>, g: Spec, step: number, flatW = 0): Float32Array {
+  const { x0, y0, nx, ny, cell } = g
+  const out = new Float32Array(nx * ny)
+  const tri = del.triangles
+  const he = del.halfedges
+  const nP = zs.length
+  // 꼭짓점 이웃 (한 겹)
+  const deg = new Int32Array(nP + 1)
+  for (let e = 0; e < tri.length; e++) deg[tri[e] + 1]++
+  for (let i = 0; i < nP; i++) deg[i + 1] += deg[i]
+  const adj = new Int32Array(tri.length)
+  const fill = deg.slice(0, nP)
+  for (let e = 0; e < tri.length; e++) {
+    const a = tri[e]
+    const b = tri[e % 3 === 2 ? e - 2 : e + 1]
+    adj[fill[a]++] = b
+  }
+  // 경계 변(반대편이 없는 변)은 거꾸로 이웃이 빠지므로 채움
+  const extra = new Map<number, number[]>()
+  for (let e = 0; e < tri.length; e++)
+    if (he[e] < 0) {
+      const a = tri[e]
+      const b = tri[e % 3 === 2 ? e - 2 : e + 1]
+      const l = extra.get(b)
+      if (l) l.push(a)
+      else extra.set(b, [a])
+    }
+  const nb1 = (i: number): number[] => {
+    const r: number[] = []
+    for (let k = deg[i]; k < deg[i + 1]; k++) r.push(adj[k])
+    const ex = extra.get(i)
+    if (ex) r.push(...ex)
+    return r
+  }
+  const gx = new Float64Array(nP).fill(NaN)
+  const gy = new Float64Array(nP).fill(NaN)
+  const grad = (i: number) => {
+    if (!Number.isNaN(gx[i])) return
+    const set = new Set<number>()
+    for (const a of nb1(i)) {
+      set.add(a)
+      for (const b of nb1(a)) set.add(b)
+    }
+    set.delete(i)
+    const px = xs[2 * i]
+    const py = xs[2 * i + 1]
+    const pz = zs[i]
+    // 가중 최소제곱: dz = b dx + c dy + d dx² + e dx dy + f dy² (5×5), 점이 모자라면 평면 (2×2)
+    const quad = set.size >= 7
+    const m = quad ? 5 : 2
+    const A = new Float64Array(m * m)
+    const B = new Float64Array(m)
+    const v = new Float64Array(5)
+    for (const j of set) {
+      const dx = xs[2 * j] - px
+      const dy = xs[2 * j + 1] - py
+      const r2 = dx * dx + dy * dy
+      if (r2 < 1e-6) continue
+      const w = 1 / r2
+      v[0] = dx
+      v[1] = dy
+      v[2] = dx * dx
+      v[3] = dx * dy
+      v[4] = dy * dy
+      const dz = zs[j] - pz
+      for (let a = 0; a < m; a++) {
+        B[a] += w * v[a] * dz
+        for (let b = 0; b < m; b++) A[a * m + b] += w * v[a] * v[b]
+      }
+    }
+    // 가우스 소거
+    const x = new Float64Array(m)
+    let ok = true
+    for (let c = 0; c < m && ok; c++) {
+      let piv = c
+      for (let r = c + 1; r < m; r++) if (Math.abs(A[r * m + c]) > Math.abs(A[piv * m + c])) piv = r
+      if (Math.abs(A[piv * m + c]) < 1e-12) ok = false
+      else {
+        if (piv !== c) {
+          for (let k = 0; k < m; k++) [A[c * m + k], A[piv * m + k]] = [A[piv * m + k], A[c * m + k]]
+          ;[B[c], B[piv]] = [B[piv], B[c]]
+        }
+        for (let r = c + 1; r < m; r++) {
+          const f = A[r * m + c] / A[c * m + c]
+          for (let k = c; k < m; k++) A[r * m + k] -= f * A[c * m + k]
+          B[r] -= f * B[c]
+        }
+      }
+    }
+    if (ok)
+      for (let r = m - 1; r >= 0; r--) {
+        let sum = B[r]
+        for (let k = r + 1; k < m; k++) sum -= A[r * m + k] * x[k]
+        x[r] = sum / A[r * m + r]
+      }
+    gx[i] = ok && Number.isFinite(x[0]) ? x[0] : 0
+    gy[i] = ok && Number.isFinite(x[1]) ? x[1] : 0
+  }
+  const lim = CURVE.clamp * step
+  const cen = (t: number): [number, number] => {
+    const a = tri[t]
+    const b = tri[t + 1]
+    const c = tri[t + 2]
+    return [(xs[2 * a] + xs[2 * b] + xs[2 * c]) / 3, (xs[2 * a + 1] + xs[2 * b + 1] + xs[2 * c + 1]) / 3]
+  }
+  for (let t = 0; t < tri.length; t += 3) {
+    const a = tri[t]
+    const b = tri[t + 1]
+    const c = tri[t + 2]
+    const ax = xs[2 * a]
+    const ay = xs[2 * a + 1]
+    const bx = xs[2 * b]
+    const by = xs[2 * b + 1]
+    const qx = xs[2 * c]
+    const qy = xs[2 * c + 1]
+    if (Math.max(Math.hypot(bx - ax, by - ay), Math.hypot(qx - bx, qy - by), Math.hypot(ax - qx, ay - qy)) > CURVE.maxEdge) continue
+    const det = (by - qy) * (ax - qx) + (qx - bx) * (ay - qy)
+    if (Math.abs(det) < 1e-9) continue
+    const i0 = Math.max(0, Math.floor((Math.min(ax, bx, qx) - x0) / cell))
+    const i1 = Math.min(nx - 1, Math.ceil((Math.max(ax, bx, qx) - x0) / cell))
+    const j0 = Math.max(0, Math.floor((y0 - Math.max(ay, by, qy)) / cell))
+    const j1 = Math.min(ny - 1, Math.ceil((y0 - Math.min(ay, by, qy)) / cell))
+    if (i0 > i1 || j0 > j1) continue
+    const f1 = zs[a]
+    const f2 = zs[b]
+    const f3 = zs[c]
+    // 평평한 삼각형(같은 높이 세 점)도 곡면으로 — 등성이·골짜기 끝이 판으로 남지 않게
+    grad(a)
+    grad(b)
+    grad(c)
+    const e12x = bx - ax
+    const e12y = by - ay
+    const e23x = qx - bx
+    const e23y = qy - by
+    const e31x = ax - qx
+    const e31y = ay - qy
+    const df12 = gx[a] * e12x + gy[a] * e12y
+    const df21 = -(gx[b] * e12x + gy[b] * e12y)
+    const df23 = gx[b] * e23x + gy[b] * e23y
+    const df32 = -(gx[c] * e23x + gy[c] * e23y)
+    const df31 = gx[c] * e31x + gy[c] * e31y
+    const df13 = -(gx[a] * e31x + gy[a] * e31y)
+    const c3000 = f1
+    const c2100 = (df12 + 3 * c3000) / 3
+    const c2010 = (df13 + 3 * c3000) / 3
+    const c0300 = f2
+    const c1200 = (df21 + 3 * c0300) / 3
+    const c0210 = (df23 + 3 * c0300) / 3
+    const c0030 = f3
+    const c1020 = (df31 + 3 * c0030) / 3
+    const c0120 = (df32 + 3 * c0030) / 3
+    const c2001 = (c2100 + c2010 + c3000) / 3
+    const c0201 = (c1200 + c0300 + c0210) / 3
+    const c0021 = (c1020 + c0120 + c0030) / 3
+    // 이웃 삼각형 무게중심으로 C1 조건 (꼭짓점 k 맞은편 변의 이웃)
+    const gk = [-0.5, -0.5, -0.5]
+    const opp = [t + 1, t + 2, t] // a 맞은편 = b→c, b 맞은편 = c→a, c 맞은편 = a→b
+    for (let k = 0; k < 3; k++) {
+      const h = he[opp[k]]
+      if (h < 0) continue
+      const [yx, yy] = cen(h - (h % 3))
+      const l1 = ((by - qy) * (yx - qx) + (qx - bx) * (yy - qy)) / det
+      const l2 = ((qy - ay) * (yx - qx) + (ax - qx) * (yy - qy)) / det
+      const l3 = 1 - l1 - l2
+      const cc = [l1, l2, l3]
+      let v: number
+      if (k === 0) v = (2 * cc[2] + cc[1] - 1) / (2 - 3 * cc[2] - 3 * cc[1])
+      else if (k === 1) v = (2 * cc[0] + cc[2] - 1) / (2 - 3 * cc[0] - 3 * cc[2])
+      else v = (2 * cc[1] + cc[0] - 1) / (2 - 3 * cc[1] - 3 * cc[0])
+      if (Number.isFinite(v)) gk[k] = v
+    }
+    const c0111 = (gk[0] * (-c0300 + 3 * c0210 - 3 * c0120 + c0030) + (-c0300 + 2 * c0210 - c0120 + c0021 + c0201)) / 2
+    const c1011 = (gk[1] * (-c0030 + 3 * c1020 - 3 * c2010 + c3000) + (-c0030 + 2 * c1020 - c2010 + c2001 + c0021)) / 2
+    const c1101 = (gk[2] * (-c3000 + 3 * c2100 - 3 * c1200 + c0300) + (-c3000 + 2 * c2100 - c1200 + c2001 + c0201)) / 2
+    const c1002 = (c1101 + c1011 + c2001) / 3
+    const c0102 = (c1101 + c0111 + c0201) / 3
+    const c0012 = (c1011 + c0111 + c0021) / 3
+    const c0003 = (c1002 + c0102 + c0012) / 3
+    // 평평한 삼각형일수록 다 씀: 세 꼭짓점 높이 차가 등고선 간격의 flatW배면 0 (flatW 0이면 모두 다 씀)
+    const fw = flatW > 0 ? Math.max(0, 1 - (Math.max(f1, f2, f3) - Math.min(f1, f2, f3)) / (step * flatW)) : 1
+    if (fw <= 0) continue
+    for (let j = j0; j <= j1; j++) {
+      const py = y0 - (j + 0.5) * cell
+      for (let i = i0; i <= i1; i++) {
+        const px = x0 + (i + 0.5) * cell
+        const l1 = ((by - qy) * (px - qx) + (qx - bx) * (py - qy)) / det
+        const l2 = ((qy - ay) * (px - qx) + (ax - qx) * (py - qy)) / det
+        const l3 = 1 - l1 - l2
+        if (l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9) continue
+        const mn = Math.min(l1, l2, l3)
+        const b1 = l1 - mn
+        const b2 = l2 - mn
+        const b3 = l3 - mn
+        const b4 = 3 * mn
+        const w =
+          b1 ** 3 * c3000 + 3 * b1 ** 2 * b2 * c2100 + 3 * b1 ** 2 * b3 * c2010 + 3 * b1 ** 2 * b4 * c2001 + 3 * b1 * b2 ** 2 * c1200 +
+          6 * b1 * b2 * b4 * c1101 + 3 * b1 * b3 ** 2 * c1020 + 6 * b1 * b3 * b4 * c1011 + 3 * b1 * b4 ** 2 * c1002 + b2 ** 3 * c0300 +
+          3 * b2 ** 2 * b3 * c0210 + 3 * b2 * b3 ** 2 * c0120 + 3 * b2 ** 2 * b4 * c0201 + 6 * b2 * b3 * b4 * c0111 + 3 * b2 * b4 ** 2 * c0102 + b3 ** 3 * c0030 +
+          3 * b3 ** 2 * b4 * c0021 + 3 * b3 * b4 ** 2 * c0012 + b4 ** 3 * c0003
+        const lin = l1 * f1 + l2 * f2 + l3 * f3
+        const d = (w - lin) * fw
+        if (Number.isFinite(d)) out[j * nx + i] = Math.max(-lim, Math.min(lim, d))
+      }
+    }
+  }
+  return out
+}
+
 /** 대지 중심 ±half 범위의 2m 격자. 수치지도가 없거나 점이 모자라면 null */
 export function fineTerrain(n: NgiiData, center: [number, number], half: number): TerrainGrid | null {
   const [cx, cy] = wgs84ToUtmk(center[0], center[1])
@@ -1396,7 +1624,14 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
   }
 
   // ── 1차 삼각망 (옹벽 없이)
-  const z1 = tinGrid(xs, zs, spec)
+  const del1 = new Delaunator(Float64Array.from(xs))
+  const z1 = tinGrid(xs, zs, spec, del1)
+  // ── 곡면 보간 (파일 머리 설명): 평면 삼각형과의 차이 — 옹벽 높이는 평면에서 읽고, 차이는 옹벽 단절선을 넣은 뒤 더함
+  lastCurve = null
+  // 1:1,000 등고선은 옹벽·축대·깎은 비탈까지 그려 매끈한 땅이라는 가정이 덜 맞음 — 평평한 삼각형(등성이·골짜기 끝)에만 (파일 머리 설명)
+  const detailed = n.pick?.contour !== '5000' && n.sheets.some((s) => s.scale === 1000)
+  const step1 = contourStep(lines5179.map((l) => l.z))
+  const curve = CURVE.on ? curveDelta(xs, zs, del1, spec, step1, detailed ? CURVE.flatW : 0) : null
   const g1: TerrainGrid = { ...spec, z: z1, source: 'map', version: n.terrainYear ?? n.year }
 
   // ── 옹벽·석축·제방을 단절선으로: 양옆 0.3m에 h만큼 벌어진 점
@@ -1477,6 +1712,34 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
     }
   }
   const z = walls ? tinGrid(bx, bz, spec) : z1
+  if (curve) {
+    // 옹벽이 있으면 단절선 삼각망에 같은 곡면 차이를 더하되, 옹벽 점에서 CURVE.wallFade m까지는 0에서 서서히
+    const seed = new Uint8Array(nx * ny)
+    for (let p = xs.length; p < bx.length; p += 2) {
+      const i = Math.floor((bx[p] - x0) / cell)
+      const j = Math.floor((y0 - bx[p + 1]) / cell)
+      if (i >= 0 && j >= 0 && i < nx && j < ny) seed[j * nx + i] = 1
+    }
+    const dw = walls ? distCells(seed, nx, ny) : null
+    let fixed = 0
+    let maxMove = 0
+    const moved: number[] = []
+    for (let k = 0; k < z.length; k++) {
+      let d = curve[k]
+      if (!d) continue
+      const f = dw ? Math.min(1, (dw[k] * cell) / CURVE.wallFade) : 1
+      d *= f
+      z[k] += d
+      if (walls) z1[k] += d // 1차 면(옹벽 없는, 1:5,000 섞기에서 견줌)도 같은 몫
+      if (Math.abs(d) > 0.01) {
+        fixed++
+        maxMove = Math.max(maxMove, Math.abs(d))
+        if ((k & 7) === 0) moved.push(Math.abs(d))
+      }
+    }
+    moved.sort((p, q) => p - q)
+    lastCurve = { share: fixed / z.length, med: moved[moved.length >> 1] ?? 0, p90: moved[Math.floor(moved.length * 0.9)] ?? 0, max: maxMove, step: step1 }
+  }
 
   // ── 성긴 곳 부드럽게 (자료 점에서 먼 칸만)
   const sm = smoothSparse(z, spec, bx, bz, zs.length)
@@ -1502,7 +1765,12 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
         A.xs.push(fixA.xs[2 * i], fixA.xs[2 * i + 1])
         A.zs.push(fixA.zs[i])
       }
-      const z5 = tinGrid(A.xs, A.zs, spec)
+      const delA2 = new Delaunator(Float64Array.from(A.xs))
+      const z5 = tinGrid(A.xs, A.zs, spec, delA2)
+      if (CURVE.on) {
+        const c5 = curveDelta(A.xs, A.zs, delA2, spec, contourStep(A.lines.map((l) => l.z)))
+        for (let k = 0; k < z5.length; k++) z5[k] += c5[k]
+      }
       smoothSparse(z5, spec, A.xs, A.zs, A.zs.length)
       // 견줄 1:1,000 면: 옹벽 없이, 같은 부드럽게
       let z1s = z
