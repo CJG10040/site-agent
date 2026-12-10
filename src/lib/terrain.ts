@@ -49,6 +49,8 @@ export interface TerrainGrid {
   altShare?: number
   /** 정밀도로지도 노면 높이에 맞춰 고친 칸의 몫(0~1, terrainFine 정밀도로지도 맞춤) */
   roadFitShare?: number
+  /** 도로 위 표고점끼리 이어 고친 칸의 몫(0~1, terrainFine 도로 위 표고점 잇기) */
+  roadSpotShare?: number
 }
 
 /** 도판·파일 출처 글 */

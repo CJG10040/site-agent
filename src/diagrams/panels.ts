@@ -1578,7 +1578,8 @@ function altNote(g: TerrainAnalysis['grid']): string {
 }
 
 function roadFitNote(g: TerrainAnalysis['grid']): string {
-  return (g.roadFitShare ?? 0) > 0 ? ' · 정밀도로지도를 올린 도로와 그 둘레 20m는 노면 실측 높이에 맞춤' : ''
+  const a = (g.roadSpotShare ?? 0) >= 0.01 ? ' · 도로 위는 도로 위 표고점끼리 이음(등고선만으로는 깎은 길·인터체인지가 메워짐)' : ''
+  return a + ((g.roadFitShare ?? 0) > 0 ? ' · 정밀도로지도를 올린 도로와 그 둘레 20m는 노면 실측 높이에 맞춤' : '')
 }
 
 function terrainCaption(t: TerrainAnalysis, extra = '', d?: DiagramData): string {
