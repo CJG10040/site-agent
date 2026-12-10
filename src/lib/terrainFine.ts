@@ -47,6 +47,13 @@
 //  다 맞추면 이미 맞던 곳이 나빠짐). 도로 밖은 정밀도로지도 맞춤과 같은 무게(20m·옹벽·상판). 정밀도로지도가 있으면 그다음 실측으로 다시 맞춤.
 //  평면 삼각망으로 이으면 블록 건너 높은 길의 표고점과 이어져 낮은 도로가 9m 솟았음 → 도로를 따라 잇기로 바꿈.
 //  노면 실측과 견줘(앱): 광천동 중앙값 0.62 그대로, 위 10% 2.77 → 1.99m, 3m 넘게 틀린 곳 98 → 50 / 광산 인터체인지 1.22 → 1.08m, 120 → 88
+// 골짜기 잇기(2026-12-10, 남은 후보 D — docs/지형-등고선-조사.md §9): ArcGIS Topo to Raster(ANUDEM)처럼 등고선이 가장 많이 꺾인 점으로 골짜기 선을 잡아 삼각망에 넣는다.
+//  등고선마다 앞뒤 12m 점과 130°보다 날카롭게 꺾인 점 → 꺾인 끝이 가리키는 쪽 첫 다른 높이 등고선이 높으면 골짜기. 한 간격 아래 골짜기 꺾임 중
+//  내리막 쪽 150m 안 가장 가까운 것과 이어(다른 등고선을 건너거나 6m 안에 두 끝 높이 밖 등고선이 있으면 안 이음) 4m마다 직선 높이 점.
+//  등고선 하나 걸러 빼고(무등산 자락 1:5,000, 10m 간격) 뺀 등고선 높이로 재 보니: 골짜기 꺾임에서 지형이 1.24m 높게(메워짐) → 0.76m, 오차 1.27 → 0.80m,
+//  위 10% 3.63 → 2.40m, 곧은 곳·완만한 꺾임은 그대로. 능선도 이으면 능선 중앙값은 1.34 → 1.13m지만 수가 훨씬 많은 완만한 꺾임이 0.42 → 0.46m로 나빠져 골짜기만.
+//  도심 등고선 꺾임은 대개 도로·옹벽이라(광산 노면 실측 1.08 → 1.13m로 나빠졌음) 도로 면 안·옹벽 10m 안을 지나는 선은 안 씀 → 1.08m 그대로.
+//  능선이 1m쯤 낮게 깎이는 것은 삼각망이 둥근 등성이를 평면으로 잇는 탓이라 이 방법으로는 안 고쳐짐
 // 인공 구조물 거르기(2026-12-03 사용자 결정 — lib/structures): 지하주차장 출입구 6m·지하차도 10m 둘레의 표고점·옹벽 단절선과
 //  다리·고가 상판 위 표고점(상판 높이)은 쓰지 않는다 — 땅은 주변과 자연스럽게 이어짐.
 
@@ -622,6 +629,301 @@ const ALT_FADE = 30
 /** 마지막 1:5,000 반 섞기 결과 (시험·확인용) — 섞은 칸 몫, 두 면 차이 중앙값·위 10%(m) */
 export let lastAlt: { share: number; medDiff: number; p90Diff: number } | null = null
 
+/** 골짜기·능선 잇기 설정 (시험에서 바꿔 봄): on · 꺾임으로 볼 각(°, 앞뒤 win m 점과 이루는 각이 이보다 작으면) · 앞뒤 거리(m) · 아래 등고선 꺾임을 찾는 거리(m) · 이은 선 둘레에 다른 높이 등고선이 없어야 할 거리(m) */
+export const SKEL = { on: true, maxAng: 130, win: 12, reach: 150, clear: 6, ridges: false }
+
+/** 마지막 골짜기·능선 잇기 결과 (시험·확인용) — 찾은 꺾임 수, 이은 선 수(골짜기·능선), 더한 점 수 */
+export let lastSkel: { bends: number; valleys: number; ridges: number; added: number } | null = null
+
+/** 골짜기·능선 잇기를 하지 않을 곳: 도로 면 안, 옹벽·석축 선 10m 안 */
+function skeletonAvoid(n: NgiiData, near: (x: number, y: number) => boolean): (x: number, y: number) => boolean {
+  const GC = 50
+  const polys = new Map<string, P[][][]>()
+  const bbox = (rings: P[][]) => {
+    let x0 = Infinity
+    let y0 = Infinity
+    let x1 = -Infinity
+    let y1 = -Infinity
+    for (const r of rings)
+      for (const [x, y] of r) {
+        x0 = Math.min(x0, x)
+        y0 = Math.min(y0, y)
+        x1 = Math.max(x1, x)
+        y1 = Math.max(y1, y)
+      }
+    return [x0, y0, x1, y1]
+  }
+  const put = <T,>(m: Map<string, T[]>, b: number[], v: T, pad: number) => {
+    for (let i = Math.floor((b[0] - pad) / GC); i <= Math.floor((b[2] + pad) / GC); i++)
+      for (let j = Math.floor((b[1] - pad) / GC); j <= Math.floor((b[3] + pad) / GC); j++) {
+        const k = `${i}_${j}`
+        const a = m.get(k)
+        if (a) a.push(v)
+        else m.set(k, [v])
+      }
+  }
+  for (const g of n.roads) {
+    const rings = ringsXY(g)
+    const b = bbox(rings)
+    if (!near((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) && !near(b[0], b[1]) && !near(b[2], b[3])) continue
+    // 다각형 하나 = 바깥 고리 + 구멍 (ringsXY는 모든 고리를 펼침 — 짝홀 규칙으로 판정)
+    put(polys, b, rings, 0)
+  }
+  const walls = new Map<string, [number, number, number, number][]>()
+  for (const w of n.walls) {
+    if ((w.h ?? 0) < 0.2) continue
+    for (const line of linesOf(w.geom)) {
+      const pts = line.map(([lo, la]) => wgs84ToUtmk(lo, la)) as P[]
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const sg: [number, number, number, number] = [pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]]
+        if (!near(sg[0], sg[1])) continue
+        put(walls, [Math.min(sg[0], sg[2]), Math.min(sg[1], sg[3]), Math.max(sg[0], sg[2]), Math.max(sg[1], sg[3])], sg, 10)
+      }
+    }
+  }
+  const inRings = (rings: P[][], x: number, y: number) => {
+    let c = false
+    for (const r of rings)
+      for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+        const [xi, yi] = r[i]
+        const [xj, yj] = r[j]
+        if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c
+      }
+    return c
+  }
+  return (x, y) => {
+    const k = `${Math.floor(x / GC)}_${Math.floor(y / GC)}`
+    for (const rings of polys.get(k) ?? []) if (inRings(rings, x, y)) return true
+    for (const [ax, ay, bx, by] of walls.get(k) ?? []) if (segDist(x, y, x, y, ax, ay, bx, by) < 10) return true
+    return false
+  }
+}
+
+/** 두 선분 사이 가장 짧은 거리 (만나면 0) */
+function segDist(px: number, py: number, qx: number, qy: number, ax: number, ay: number, bx: number, by: number): number {
+  const ptSeg = (x: number, y: number, x1: number, y1: number, x2: number, y2: number) => {
+    const dx = x2 - x1
+    const dy = y2 - y1
+    const L2 = dx * dx + dy * dy
+    const t = L2 > 0 ? Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / L2)) : 0
+    return Math.hypot(x - x1 - t * dx, y - y1 - t * dy)
+  }
+  const d1 = (qx - px) * (ay - py) - (qy - py) * (ax - px)
+  const d2 = (qx - px) * (by - py) - (qy - py) * (bx - px)
+  const d3 = (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+  const d4 = (bx - ax) * (qy - ay) - (by - ay) * (qx - ax)
+  if (d1 * d2 < 0 && d3 * d4 < 0) return 0
+  return Math.min(ptSeg(px, py, ax, ay, bx, by), ptSeg(qx, qy, ax, ay, bx, by), ptSeg(ax, ay, px, py, qx, qy), ptSeg(bx, by, px, py, qx, qy))
+}
+
+/**
+ * 등고선 꺾임으로 골짜기·능선 선을 만들어 그 위 점을 돌려줌 (파일 머리 설명 — ArcGIS Topo to Raster(ANUDEM)의 생각을 단순하게).
+ * 등고선마다 가장 많이 꺾인 점을 찾고, 꺾인 끝이 오르막을 가리키면 골짜기·내리막이면 능선. 한 간격 아래 등고선의 같은 종류 꺾임 중
+ * 내리막 쪽으로 가장 가까운 것과 이어(사이에 다른 등고선을 지나지 않을 때만) 4m마다 직선 높이 점을 둔다.
+ */
+function skeletonPoints(lines: { pts: P[]; z: number }[], near: (x: number, y: number) => boolean, avoid: (x: number, y: number) => boolean): { xs: number[]; zs: number[]; bends: number; valleys: number; ridges: number } {
+  const out = { xs: [] as number[], zs: [] as number[], bends: 0, valleys: 0, ridges: 0 }
+  if (!SKEL.on || lines.length < 3) return out
+  const step = contourStep(lines.map((l) => l.z))
+  // 선분 칸 색인 (20m)
+  const GC = 20
+  const segs: [number, number, number, number, number][] = [] // ax, ay, bx, by, z
+  const grid = new Map<string, number[]>()
+  for (const { pts, z } of lines)
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [ax, ay] = pts[i]
+      const [bx, by] = pts[i + 1]
+      const id = segs.length
+      segs.push([ax, ay, bx, by, z])
+      const i0 = Math.floor(Math.min(ax, bx) / GC)
+      const i1 = Math.floor(Math.max(ax, bx) / GC)
+      const j0 = Math.floor(Math.min(ay, by) / GC)
+      const j1 = Math.floor(Math.max(ay, by) / GC)
+      for (let ii = i0; ii <= i1; ii++)
+        for (let jj = j0; jj <= j1; jj++) {
+          const k = `${ii}_${jj}`
+          const a = grid.get(k)
+          if (a) a.push(id)
+          else grid.set(k, [id])
+        }
+    }
+  /** 선분 p→q와 만나는 등고선 선분들: [p에서의 비율, 높이] */
+  const crossings = (px: number, py: number, qx: number, qy: number): [number, number][] => {
+    const ids = new Set<number>()
+    const i0 = Math.floor(Math.min(px, qx) / GC)
+    const i1 = Math.floor(Math.max(px, qx) / GC)
+    const j0 = Math.floor(Math.min(py, qy) / GC)
+    const j1 = Math.floor(Math.max(py, qy) / GC)
+    const L = Math.hypot(qx - px, qy - py)
+    for (let ii = i0; ii <= i1; ii++)
+      for (let jj = j0; jj <= j1; jj++) {
+        // 선분에서 먼 칸은 건너뜀
+        const cx = (ii + 0.5) * GC
+        const cy = (jj + 0.5) * GC
+        if (L > 0 && Math.abs((qx - px) * (cy - py) - (qy - py) * (cx - px)) / L > GC) continue
+        for (const id of grid.get(`${ii}_${jj}`) ?? []) ids.add(id)
+      }
+    const res: [number, number][] = []
+    const rx = qx - px
+    const ry = qy - py
+    for (const id of ids) {
+      const [ax, ay, bx, by, z] = segs[id]
+      const sx = bx - ax
+      const sy = by - ay
+      const den = rx * sy - ry * sx
+      if (Math.abs(den) < 1e-12) continue
+      const t = ((ax - px) * sy - (ay - py) * sx) / den
+      const u = ((ax - px) * ry - (ay - py) * rx) / den
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) res.push([t, z])
+    }
+    return res.sort((a, b) => a[0] - b[0])
+  }
+  /** 선분 p→q에서 SKEL.clear m 안에 높이가 [lo, hi] 밖인 등고선이 지나는지 */
+  const nearOther = (px: number, py: number, qx: number, qy: number, lo: number, hi: number): boolean => {
+    const r = SKEL.clear
+    const i0 = Math.floor((Math.min(px, qx) - r) / GC)
+    const i1 = Math.floor((Math.max(px, qx) + r) / GC)
+    const j0 = Math.floor((Math.min(py, qy) - r) / GC)
+    const j1 = Math.floor((Math.max(py, qy) + r) / GC)
+    const seen = new Set<number>()
+    for (let ii = i0; ii <= i1; ii++)
+      for (let jj = j0; jj <= j1; jj++)
+        for (const id of grid.get(`${ii}_${jj}`) ?? []) {
+          if (seen.has(id)) continue
+          seen.add(id)
+          const [ax, ay, bx, by, z] = segs[id]
+          if (z >= lo && z <= hi) continue
+          if (segDist(px, py, qx, qy, ax, ay, bx, by) < r) return true
+        }
+    return false
+  }
+  // ── 꺾임 찾기 (4m 간격으로 다시 나눈 점에서)
+  const RS = 4
+  const W = Math.max(2, Math.round(SKEL.win / RS))
+  type Bend = { x: number; y: number; z: number; dx: number; dy: number; kind: 1 | -1 } // kind 1 = 골짜기, −1 = 능선, (dx, dy) = 내리막 방향
+  const bends: Bend[] = []
+  const cosMax = Math.cos((SKEL.maxAng * Math.PI) / 180)
+  for (const { pts, z } of lines) {
+    const rs: P[] = [pts[0]]
+    let carry = 0
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, ay] = pts[i - 1]
+      const [bx, by] = pts[i]
+      const d = Math.hypot(bx - ax, by - ay)
+      let t = RS - carry
+      while (t <= d) {
+        rs.push([ax + ((bx - ax) * t) / d, ay + ((by - ay) * t) / d])
+        t += RS
+      }
+      carry = d - (t - RS)
+    }
+    const closed = pts.length > 3 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1
+    const n = rs.length
+    if (n < 2 * W + 3) continue
+    const at = (i: number) => rs[closed ? ((i % n) + n) % n : i]
+    const cosAt = new Float64Array(n).fill(-1)
+    for (let i = closed ? 0 : W; i < (closed ? n : n - W); i++) {
+      const [x, y] = at(i)
+      const [ax, ay] = at(i - W)
+      const [bx, by] = at(i + W)
+      const ux = ax - x
+      const uy = ay - y
+      const wx = bx - x
+      const wy = by - y
+      const lu = Math.hypot(ux, uy)
+      const lw = Math.hypot(wx, wy)
+      if (lu < 1e-6 || lw < 1e-6) continue
+      cosAt[i] = (ux * wx + uy * wy) / (lu * lw)
+    }
+    for (let i = 0; i < n; i++) {
+      const c = cosAt[i]
+      if (c < cosMax) continue
+      // 앞뒤 W 안에서 가장 날카로운 점만
+      let best = true
+      for (let k = -W; k <= W && best; k++) {
+        if (!k) continue
+        const j = closed ? (((i + k) % n) + n) % n : i + k
+        if (j < 0 || j >= n) continue
+        if (cosAt[j] > c || (cosAt[j] === c && k < 0)) best = false
+      }
+      if (!best) continue
+      const [x, y] = at(i)
+      if (!near(x, y)) continue
+      const [ax, ay] = at(i - W)
+      const [bx, by] = at(i + W)
+      const lu = Math.hypot(ax - x, ay - y)
+      const lw = Math.hypot(bx - x, by - y)
+      let tx = -((ax - x) / lu + (bx - x) / lw)
+      let ty = -((ay - y) / lu + (by - y) / lw)
+      const tl = Math.hypot(tx, ty)
+      if (tl < 1e-6) continue
+      tx /= tl
+      ty /= tl
+      // 꺾인 끝이 가리키는 쪽으로 처음 만나는 다른 높이 등고선
+      const hit = crossings(x + tx * 0.5, y + ty * 0.5, x + tx * SKEL.reach, y + ty * SKEL.reach).find(([, hz]) => Math.abs(hz - z) > 0.01)
+      if (!hit) continue
+      const kind: 1 | -1 = hit[1] > z ? 1 : -1
+      bends.push({ x, y, z, dx: kind === 1 ? -tx : tx, dy: kind === 1 ? -ty : ty, kind })
+    }
+  }
+  out.bends = bends.length
+  // ── 한 간격 아래 같은 종류 꺾임과 잇기
+  const byLevel = new Map<number, Bend[]>()
+  for (const b of bends) {
+    const k = Math.round(b.z * 100)
+    const a = byLevel.get(k)
+    if (a) a.push(b)
+    else byLevel.set(k, [b])
+  }
+  for (const b of bends) {
+    if (b.kind === -1 && !SKEL.ridges) continue
+    const lower = byLevel.get(Math.round((b.z - step) * 100))
+    if (!lower) continue
+    let best: Bend | null = null
+    let bd = Infinity
+    for (const c of lower) {
+      if (c.kind !== b.kind) continue
+      const vx = c.x - b.x
+      const vy = c.y - b.y
+      const d = Math.hypot(vx, vy)
+      if (d < 1 || d > SKEL.reach || d >= bd) continue
+      // b의 내리막 쪽에 있고, c에서 보면 b가 오르막 쪽
+      if ((vx * b.dx + vy * b.dy) / d < 0.5 || (vx * c.dx + vy * c.dy) / d < 0.5) continue
+      bd = d
+      best = c
+    }
+    if (!best) continue
+    const vx = best.x - b.x
+    const vy = best.y - b.y
+    // 끝 1m씩 빼고 다른 등고선을 지나면 안 이음
+    const f = 1 / bd
+    if (crossings(b.x + vx * f, b.y + vy * f, best.x - vx * f, best.y - vy * f).length) continue
+    // 이은 선 SKEL.clear m 안에 두 끝 높이 밖의 등고선이 있으면 안 이음 — 등고선이 몰린 깎은 비탈에서 엉뚱한 높이가 들어갔음(광산 6.4m 솟음)
+    if (nearOther(b.x, b.y, best.x, best.y, best.z - 0.01, b.z + 0.01)) continue
+    const k = Math.max(1, Math.round(bd / RS))
+    const px: number[] = []
+    const pz: number[] = []
+    let bad = false
+    for (let j = 0; j <= k && !bad; j++) {
+      const t = j / k
+      const x = b.x + vx * t
+      const y = b.y + vy * t
+      // 도로 면·옹벽 둘레는 안 씀 — 도심 등고선 꺾임은 대개 골짜기가 아니라 도로·옹벽 (광산 도로 위 오차 1.08 → 1.13m로 나빠졌음)
+      if (avoid(x, y)) bad = true
+      else if (j > 0 && j < k && near(x, y)) {
+        px.push(x, y)
+        pz.push(b.z + (best.z - b.z) * t)
+      }
+    }
+    if (bad) continue
+    if (b.kind === 1) out.valleys++
+    else out.ridges++
+    out.xs.push(...px)
+    out.zs.push(...pz)
+  }
+  return out
+}
+
 /** 등고선(10m마다 채움)·표고점(구조물 둘레 뺌)을 삼각망 점으로 */
 function gatherPoints(contours: { geom: NgiiData['contours'][number]['geom']; z: number }[], spotsIn: { lon: number; lat: number; z: number }[], near: (x: number, y: number) => boolean, skipSpot: (x: number, y: number) => boolean) {
   const xs: number[] = []
@@ -1052,6 +1354,15 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
   const { xs, zs, nContour, lines: lines5179, spots } = gatherPoints(n.contours, n.spots, near, (x, y) => zones.nearRamp(x, y) || zones.onDeck(x, y))
   if (zs.length < 10) return null
 
+  // ── 골짜기·능선 잇기 (파일 머리 설명): 등고선 꺾임을 이은 선 위 점을 더함 (평평한 삼각형 보정 앞)
+  const skAvoid = skeletonAvoid(n, near)
+  {
+    const sk = skeletonPoints(lines5179, near, skAvoid)
+    lastSkel = { bends: sk.bends, valleys: sk.valleys, ridges: sk.ridges, added: sk.zs.length }
+    xs.push(...sk.xs)
+    zs.push(...sk.zs)
+  }
+
   // 올린 도엽 안인지 (경위도 사각형 → 5179에서 1차식으로 충분)
   const lonAt = (() => {
     const p0 = wgs84ToUtmk(center[0], center[1])
@@ -1182,6 +1493,9 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
     }
     const A = gatherPoints(alt.contours, alt.spots, near, (x, y) => zones.nearRamp(x, y) || zones.onDeck(x, y))
     if (A.zs.length >= 10) {
+      const skA = skeletonPoints(A.lines, near, skAvoid)
+      A.xs.push(...skA.xs)
+      A.zs.push(...skA.zs)
       const delA = new Delaunator(Float64Array.from(A.xs))
       const fixA = flatFixPoints(A.xs, A.zs, A.nContour, delA, A.lines, A.spots, spec, in5)
       for (let i = 0; i < fixA.zs.length; i++) {
