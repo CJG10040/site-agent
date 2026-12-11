@@ -11,7 +11,8 @@ import { collectedDate, panelFileName, renderPanel } from '../diagrams/render'
 import { CARD_TYPE_LABEL, evidenceOf, evidenceText, hasEvidence, needsEvidence, NOT_MAP_PANELS, SYNTH_DEFAULT, SYNTH_PANEL, synthCtxOf, synthItemsSvg, TONES } from '../diagrams/synth'
 import { BUFFER_WIDTHS, DASH_LABEL, DIRECTION_TONES, SYM_GROUPS, SYM_ORDER, symGlyph, symOf, SYMS, VIEW_SPREADS, WEIGHT_LABEL } from '../diagrams/synthSymbols'
 import { useDiagrams } from '../diagrams/useDiagrams'
-import { fineHalfFor, fineTerrainCached } from '../lib/terrainFine'
+import { fineHalfFor } from '../lib/terrainFine'
+import { fineTerrainAsync } from '../lib/terrainFineAsync'
 import { analyzeTerrain } from '../lib/terrainSite'
 import { downloadBlob, nowIso } from '../model/project'
 import type { Project, SynthItem, SynthKind, SynthState, SynthSym, SynthTone } from '../model/types'
@@ -97,7 +98,7 @@ export default function SynthEditor({ project, update, config }: Props) {
     let alive = true
     let url = ''
     void (async () => {
-      const t = TERRAIN_BASES.has(state.base) ? await analyzeTerrain(data.center, data.boundary, data.R, fineTerrainCached(data.ngii, data.center, fineHalfFor(data.R))).catch(() => null) : null
+      const t = TERRAIN_BASES.has(state.base) ? await analyzeTerrain(data.center, data.boundary, data.R, await fineTerrainAsync(data.ngii, data.center, fineHalfFor(data.R))).catch(() => null) : null
       const r = await renderPanel(SYNTH_PANEL, data, settings, config.key, collectedDate(project), t, { synth: { ...synth, baseOnly: true } })
       if (!alive) return
       const m = r.svg.match(/viewBox="0 0 [\d.]+ ([\d.]+)"/)

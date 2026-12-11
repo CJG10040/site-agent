@@ -6,7 +6,8 @@
 
 import { pickSig } from '../model/sourcePick'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { fineHalfFor, fineTerrainCached } from '../lib/terrainFine'
+import { fineHalfFor } from '../lib/terrainFine'
+import { fineTerrainAsync } from '../lib/terrainFineAsync'
 import { analyzeTerrain, type TerrainAnalysis } from '../lib/terrainSite'
 import { observationsOf } from '../model/observations'
 import { siteKey } from '../model/project'
@@ -84,8 +85,9 @@ function usesOf(id: string, s: DiagramSettings): string[] {
   return o ? [o.base, o.top] : [id]
 }
 
-function terrainOf(data: DiagramData): Promise<TerrainAnalysis | null> {
-  const fine = fineTerrainCached(data.ngii, data.center, fineHalfFor(data.R))
+async function terrainOf(data: DiagramData): Promise<TerrainAnalysis | null> {
+  // 2m 지형 격자는 일꾼에서 (화면이 멈추지 않게, 2026-12-12)
+  const fine = await fineTerrainAsync(data.ngii, data.center, fineHalfFor(data.R))
   return analyzeTerrain(data.center, data.boundary, data.R, fine).catch(() => null)
 }
 

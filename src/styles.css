@@ -27,4 +27,6 @@
 @import './styles/screens/model.css';
 @import './styles/screens/law.css';
 
+@import './styles/motion.css';
+
 @import './styles/print.css';

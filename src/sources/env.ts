@@ -8,7 +8,8 @@ import type { LocalTerrain } from '../lib/env/grid'
 import { wgs84ToUtmk } from '../lib/proj'
 import { sunAt, sunAtDate, SUN_DAYS } from '../lib/sun'
 import { sampleAt, terrainAround, terrainSourceLabel, type TerrainGrid } from '../lib/terrain'
-import { baseOffset, fineHalfFor, fineTerrainCached } from '../lib/terrainFine'
+import { baseOffset, fineHalfFor } from '../lib/terrainFine'
+import { fineTerrainAsync } from '../lib/terrainFineAsync'
 import { arealRings, localProj } from '../lib/xy'
 import type { Project } from '../model/types'
 import type { VWorldConfig } from './vworld'
@@ -145,7 +146,7 @@ export async function computeEnv(project: Project, config: VWorldConfig | null, 
     .map((b) => ({ rings: arealRings(p, b.geom), h: bldHeight(b) ?? UNKNOWN_H }))
   const unknownHeights = d.buildings.filter((b) => !b.onSite && !b.underground && bldHeight(b) === null).length
   onProgress('지형 받는 중')
-  const fine = fineTerrainCached(d.ngii, d.center, fineHalfFor(R))
+  const fine = await fineTerrainAsync(d.ngii, d.center, fineHalfFor(R))
   const terr = await localTerrain(lon, lat, R + 2100, fine).catch(() => null)
   const wind = d.wind
   const winds: EnvJob['winds'] = []

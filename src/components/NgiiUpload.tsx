@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import DownloadHelper from './DownloadHelper'
 import { connectFolder, disconnectFolder, folderSupported, itemsForSite, regrantFolder, rescanFolder, useLocalData, type LocalItem } from '../lib/localData'
 import { centerOf, siteBoundary } from '../lib/geo'
-import { sheetsAround } from '../lib/mapSheet'
+import { sheetBounds, sheetsAround } from '../lib/mapSheet'
 import { FINE_EXTRA } from '../lib/terrainFine'
 import { applyEnv } from '../model/applyEnv'
 import { applyHdSets, hasHd, removeHd } from '../model/applyHd'
@@ -120,7 +120,15 @@ export default function NgiiUpload({ project, update, config }: Props) {
       else rec.nda = bytes
       ngiPairs.set(m[1], rec)
     }
+    // 1:5,000 도엽 ZIP은 파일 이름의 도엽 번호로 대지에서 먼 것을 풀기 전에 건너뜀 (2026-12-12: 9장을 올리면 먼 8장도 다 풀어 읽느라 한 장에 0.2~0.5초씩 멈췄음).
+    // 넉넉히 반경 + 300m 밖 도엽만 — 그 안은 예전처럼 읽어 보고 정함
+    const near5 = new Set(sheetsAround(center[0], center[1], R + 300))
     for (const f of usable) {
+      const code5 = /\.zip$/i.test(f.name) ? f.name.match(/(?<!\d)(\d{8})_\d{4}/)?.[1] : undefined
+      if (code5 && sheetBounds(code5) && !near5.has(code5)) {
+        problems.push(`${code5}: 대지 반경 ${R}m에 걸치지 않는 도엽`)
+        continue
+      }
       setBusy(`${f.name} 읽는 중`)
       await new Promise((r) => setTimeout(r, 20))
       try {

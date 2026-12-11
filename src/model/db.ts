@@ -4,7 +4,7 @@
 import Dexie, { type EntityTable } from 'dexie'
 import type { Project } from './types'
 import type { PanelOutput } from '../diagrams/compose'
-import { sameSnap, snapshotOf, type VersionRecord, type VersionTrigger } from './versions'
+import type { VersionRecord, VersionTrigger } from './versions'
 
 /** 현장 사진 — 프로젝트 문서와 따로 저장 (크기가 커서) */
 export interface PhotoRecord {
@@ -57,6 +57,22 @@ export interface PanelImageRecord {
   savedAt: string
 }
 
+/**
+ * 프로젝트의 큰 갈래(수집 원자료·설계안 매스)를 따로 둔 칸 (2026-12-12 최적화).
+ * 예전에는 글을 고칠 때마다 수십 MB 원자료까지 통째로 다시 써서 저장할 때마다 화면이 0.2초쯤 멈췄음 — 이제 그 갈래가 바뀐 때만 씀.
+ */
+export interface PartRecord {
+  /** `${projectId}|${key}` */
+  id: string
+  projectId: string
+  key: HeavyKey
+  value: unknown
+}
+
+/** 따로 저장하는 큰 갈래 */
+const HEAVY = ['collected', 'designs'] as const
+type HeavyKey = (typeof HEAVY)[number]
+
 const db = new Dexie('site-agent') as Dexie & {
   projects: EntityTable<Project, 'id'>
   photos: EntityTable<PhotoRecord, 'id'>
@@ -64,6 +80,7 @@ const db = new Dexie('site-agent') as Dexie & {
   fonts: EntityTable<FontRecord, 'id'>
   panelImages: EntityTable<PanelImageRecord, 'id'>
   kv: EntityTable<{ key: string; value: unknown }, 'key'>
+  parts: EntityTable<PartRecord, 'id'>
 }
 
 db.version(1).stores({
@@ -103,6 +120,33 @@ db.version(6).stores({
   panelImages: 'id, projectId',
   kv: 'key',
 })
+// 큰 갈래 따로 (2026-12-12): 있던 프로젝트는 열 때 한 번 나눔
+db.version(7)
+  .stores({
+    projects: 'id, updatedAt',
+    photos: 'id, projectId',
+    versions: 'id, projectId, createdAt',
+    fonts: 'id, family',
+    panelImages: 'id, projectId',
+    kv: 'key',
+    parts: 'id, projectId',
+  })
+  .upgrade(async (tx) => {
+    const projects = tx.table('projects')
+    const parts = tx.table('parts')
+    const all = (await projects.toArray()) as Record<string, unknown>[]
+    for (const p of all) {
+      const id = p.id as string
+      for (const k of HEAVY) {
+        if (p[k] !== undefined) await parts.put({ id: `${id}|${k}`, projectId: id, key: k, value: p[k] })
+        delete p[k]
+      }
+      await projects.put(p)
+    }
+  })
+
+/** 프로젝트마다 마지막으로 저장소와 맞춘 큰 갈래 (같은 물건이면 다시 쓰지 않음) */
+const savedHeavy = new Map<string, Partial<Record<HeavyKey, unknown>>>()
 
 export interface ProjectSummary {
   id: string
@@ -128,16 +172,38 @@ export async function listProjects(): Promise<ProjectSummary[]> {
 }
 
 export async function getProject(id: string): Promise<Project | undefined> {
-  return db.projects.get(id)
+  const [rec, parts] = await db.transaction('r', [db.projects, db.parts], () =>
+    Promise.all([db.projects.get(id), db.parts.where('projectId').equals(id).toArray()]),
+  )
+  if (!rec) return undefined
+  const p = { ...rec } as unknown as Record<string, unknown>
+  for (const part of parts) p[part.key] = part.value
+  if (!p.collected) p.collected = {}
+  savedHeavy.set(id, Object.fromEntries(HEAVY.map((k) => [k, p[k]])))
+  return p as unknown as Project
 }
 
 export async function putProject(project: Project): Promise<void> {
-  await db.projects.put(project)
+  const rec = project as unknown as Record<string, unknown>
+  const light: Record<string, unknown> = { ...rec }
+  for (const k of HEAVY) delete light[k]
+  const prev = savedHeavy.get(project.id)
+  const changed = HEAVY.filter((k) => !prev || !(k in prev) || prev[k] !== rec[k])
+  await db.transaction('rw', [db.projects, db.parts], async () => {
+    await db.projects.put(light as unknown as Project)
+    for (const k of changed) {
+      if (rec[k] === undefined) await db.parts.delete(`${project.id}|${k}`)
+      else await db.parts.put({ id: `${project.id}|${k}`, projectId: project.id, key: k, value: rec[k] })
+    }
+  })
+  savedHeavy.set(project.id, Object.fromEntries(HEAVY.map((k) => [k, rec[k]])))
 }
 
 export async function deleteProject(id: string): Promise<void> {
-  await db.transaction('rw', [db.projects, db.photos, db.versions, db.panelImages], async () => {
+  savedHeavy.delete(id)
+  await db.transaction('rw', [db.projects, db.parts, db.photos, db.versions, db.panelImages], async () => {
     await db.projects.delete(id)
+    await db.parts.where('projectId').equals(id).delete()
     await db.photos.where('projectId').equals(id).delete()
     await db.versions.where('projectId').equals(id).delete()
     await db.panelImages.where('projectId').equals(id).delete()
@@ -158,6 +224,8 @@ export async function listVersions(projectId: string): Promise<VersionRecord[]> 
  * 지금 해석을 버전으로 저장한다. 자동 저장은 바로 앞 버전과 해석이 같으면 건너뛴다(null).
  */
 export async function saveVersion(project: Project, name: string, trigger: VersionTrigger): Promise<VersionRecord | null> {
+  // 버전 요약 코드는 도형 라이브러리를 딸고 와서 쓸 때 불러옴 (첫 화면을 가볍게, 2026-12-12)
+  const { sameSnap, snapshotOf } = await import('./versions')
   const snap = snapshotOf(project)
   const list = await listVersions(project.id)
   if (trigger !== 'manual' && list[0] && sameSnap(list[0].snap, snap)) return null

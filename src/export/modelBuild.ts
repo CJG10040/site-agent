@@ -4,7 +4,8 @@ import { railTieCount } from './railMesh'
 import type { DiagramData } from '../diagrams/data'
 import { wgs84ToUtmk } from '../lib/proj'
 import { terrainAround, type TerrainGrid } from '../lib/terrain'
-import { compositeGrid, fineHalfFor, fineTerrainCached } from '../lib/terrainFine'
+import { compositeGrid, fineHalfFor } from '../lib/terrainFine'
+import { fineTerrainAsync } from '../lib/terrainFineAsync'
 import { buildSiteModel, ringArea, type Poly, type SiteModel } from './siteModel'
 
 /** 대지 경계 꼭짓점이 대지 중심에서 가장 먼 거리 (x·y 중 큰 쪽) — 내보낼 정사각형 범위의 최소값 */
@@ -40,8 +41,8 @@ export function defaultHalfIn(r: { min: number; max: number }): number {
 export async function buildModelFor(data: DiagramData, half: number, opts: { dims?: Partial<Record<string, number>> | null; envelope?: SiteModel['envelope'] } = {}): Promise<SiteModel> {
   let grid: TerrainGrid | null | undefined
   if (data.ngii) {
-    const fine = fineTerrainCached(data.ngii, data.center, fineHalfFor(data.R))
-    const base = await terrainAround(data.center[0], data.center[1], data.R).catch(() => null)
+    // 2m 지형 격자(일꾼)와 바탕 지형을 함께 받음
+    const [fine, base] = await Promise.all([fineTerrainAsync(data.ngii, data.center, fineHalfFor(data.R)), terrainAround(data.center[0], data.center[1], data.R).catch(() => null)])
     // 칸: 반경 300m까지 2m · 600m까지 4m · 1km까지 5m · 그보다 넓으면 10m (반경 3km에서 지형 면이 수백 MB가 되지 않게)
     grid = compositeGrid(base, fine, data.center, half + 20, half <= 300 ? 2 : half <= 600 ? 4 : half <= 1000 ? 5 : 10)
   }

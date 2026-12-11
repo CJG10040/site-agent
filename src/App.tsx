@@ -1,8 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { initLocalData } from './lib/localData'
+import { lazy, Suspense, useCallback, useEffect, useState, type ComponentType } from 'react'
 import { Monitor, Moon, Sun } from 'lucide-react'
-import DiagnosticsPanel from './components/DiagnosticsPanel'
-import SettingsDialog from './components/SettingsDialog'
 import Stepper from './components/Stepper'
 import { useHashRoute } from './lib/hashRoute'
 import { THEME_LABEL, useTheme } from './lib/theme'
@@ -11,21 +8,92 @@ import { exportProjectFile } from './model/transfer'
 import type { StepId } from './model/types'
 import { useProject, type SaveState } from './model/useProject'
 import BriefStep from './screens/BriefStep'
-import DataStep from './screens/DataStep'
-import DiagramStep from './screens/DiagramStep'
-import FactsStep from './screens/FactsStep'
 import Home from './screens/Home'
-import InterpretStep from './screens/InterpretStep'
 import VersionSave from './components/VersionSave'
-import ObserveStep from './screens/ObserveStep'
-import QuestionStep from './screens/QuestionStep'
-import ReportStep from './screens/ReportStep'
-import ModelStep from './screens/ModelStep'
-import LawStep from './screens/LawStep'
-import PastStep from './screens/PastStep'
-import SiteStep from './screens/SiteStep'
 import { loadKeys, saveKeys, type ApiKeys } from './sources/keys'
-import { loadConfig, saveConfig, type BaseMap, type VWorldConfig } from './sources/vworld'
+import { loadConfig, saveConfig, type BaseMap, type VWorldConfig } from './sources/vworldConfig'
+
+// 단계 화면은 들어갈 때 불러옴 (2026-12-12 최적화: 첫 화면에 받는 코드가 2.2MB였음 — 지도·도판·법규 코드까지 한꺼번에).
+// 첫 화면을 띄운 뒤 쉬는 틈에 나머지 화면도 미리 받아 두어 단계를 옮길 때 기다리지 않게 함.
+const screens = {
+  question: () => import('./screens/QuestionStep'),
+  site: () => import('./screens/SiteStep'),
+  data: () => import('./screens/DataStep'),
+  facts: () => import('./screens/FactsStep'),
+  diagrams: () => import('./screens/DiagramStep'),
+  observe: () => import('./screens/ObserveStep'),
+  interpret: () => import('./screens/InterpretStep'),
+  report: () => import('./screens/ReportStep'),
+  model: () => import('./screens/ModelStep'),
+  law: () => import('./screens/LawStep'),
+  past: () => import('./screens/PastStep'),
+  settings: () => import('./components/SettingsDialog'),
+  diagnostics: () => import('./components/DiagnosticsPanel'),
+}
+
+/** 미리 받기(쉬는 틈) 목록 — 받으면 그 화면이 '받아 둔 화면'이 됨 */
+const preloads: (() => Promise<unknown>)[] = []
+
+/**
+ * 받아 둔 화면은 바로 그리고, 아직이면 받는 동안 '불러오는 중'.
+ * (React.lazy만 쓰면 받아 둔 화면도 한 번 '불러오는 중'을 거쳐 약 0.16초 늦게 보였음 — 2026-12-12 잼)
+ * 한 번 그리기 시작한 화면은 끝까지 같은 방식으로 그려 중간에 새로 그려지며 입력이 사라지지 않게 함.
+ */
+function lazyScreen<P extends object>(load: () => Promise<{ default: ComponentType<P> }>): ComponentType<P> {
+  let ready: ComponentType<P> | null = null
+  const get = () =>
+    load().then((m) => {
+      ready = m.default
+      return m
+    })
+  const Lazy = lazy(get)
+  preloads.push(get)
+  return function Screen(props: P) {
+    const [C] = useState<ComponentType<P> | null>(() => ready)
+    return C ? <C {...props} /> : <Lazy {...props} />
+  }
+}
+
+const QuestionStep = lazyScreen(screens.question)
+const SiteStep = lazyScreen(screens.site)
+const DataStep = lazyScreen(screens.data)
+const FactsStep = lazyScreen(screens.facts)
+const DiagramStep = lazyScreen(screens.diagrams)
+const ObserveStep = lazyScreen(screens.observe)
+const InterpretStep = lazyScreen(screens.interpret)
+const ReportStep = lazyScreen(screens.report)
+const ModelStep = lazyScreen(screens.model)
+const LawStep = lazyScreen(screens.law)
+const PastStep = lazyScreen(screens.past)
+const SettingsDialog = lazyScreen(screens.settings)
+const DiagnosticsPanel = lazyScreen(screens.diagnostics)
+
+/** 쉬는 틈에 나머지 화면 코드를 미리 받음 (한 번만) */
+let prefetched = false
+function prefetchScreens() {
+  if (prefetched) return
+  prefetched = true
+  const idle = (cb: () => void) => (typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(cb, { timeout: 4000 }) : window.setTimeout(cb, 1500))
+  const list = [...preloads]
+  const next = () => {
+    const f = list.shift()
+    if (!f) return
+    void f()
+      .catch(() => undefined)
+      .then(() => idle(next))
+  }
+  idle(next)
+}
+
+/** 화면 코드를 받는 동안: 자리만 잡아 두고 잠깐 뒤에야 글을 보임 (빠르면 아무것도 깜빡이지 않게) */
+function ScreenLoading() {
+  return (
+    <div className="screen-loading" role="status" aria-live="polite">
+      <span className="screen-loading-bar" aria-hidden="true" />
+      <span className="screen-loading-text">화면을 불러오는 중…</span>
+    </div>
+  )
+}
 
 const SAVE_LABEL: Record<SaveState, string> = {
   idle: '',
@@ -45,7 +113,9 @@ export default function App() {
   const [theme, cycleTheme] = useTheme()
   // 내 PC 자료 폴더 (묶음 H2): 허락이 살아 있으면 열 때 알아서 훑음
   useEffect(() => {
-    void initLocalData()
+    // 내 PC 자료 폴더 코드는 지형 계산까지 딸려 와 무거워서 첫 화면 뒤에 불러옴
+    void import('./lib/localData').then((m) => m.initLocalData())
+    prefetchScreens()
   }, [])
   const ThemeIcon = theme === 'light' ? Sun : theme === 'dark' ? Moon : Monitor
 
@@ -162,7 +232,8 @@ export default function App() {
           {project && (
             <div className="workspace">
               <Stepper project={project} current={step} onSelect={go} />
-              <main className="workspace-main">
+              <main className="workspace-main" key={step}>
+                <Suspense fallback={<ScreenLoading />}>
                 {step === 'brief' && <BriefStep project={project} update={update} onNext={() => go('question')} />}
                 {step === 'question' && <QuestionStep project={project} update={update} onNext={() => go('site')} />}
                 {step === 'site' && (
@@ -201,13 +272,18 @@ export default function App() {
                 {step === 'model' && <ModelStep project={project} update={update} config={config} keys={keys} onGoData={() => go('data')} onGoSite={() => go('site')} />}
                 {step === 'law' && <LawStep project={project} update={update} onGoData={() => go('data')} onGoDiagrams={() => go('diagrams')} />}
                 {step === 'past' && <PastStep project={project} update={update} config={config} onGoData={() => go('data')} />}
+                </Suspense>
               </main>
             </div>
           )}
         </>
       )}
 
-      {settingsOpen && <SettingsDialog initial={config} initialKeys={keys} onSave={handleSave} onClose={closeSettings} />}
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsDialog initial={config} initialKeys={keys} onSave={handleSave} onClose={closeSettings} />
+        </Suspense>
+      )}
       {diagOpen && (
         <div className="dialog-backdrop" onClick={() => setDiagOpen(false)}>
           <div className="dialog" role="dialog" aria-modal="true" aria-label="연결 진단" onClick={(e) => e.stopPropagation()}>
@@ -217,7 +293,9 @@ export default function App() {
                 닫기
               </button>
             </div>
-            <DiagnosticsPanel config={config} keys={keys} />
+            <Suspense fallback={<ScreenLoading />}>
+              <DiagnosticsPanel config={config} keys={keys} />
+            </Suspense>
           </div>
         </div>
       )}

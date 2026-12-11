@@ -7,32 +7,13 @@ import { area as turfArea, bbox as turfBbox, bboxPolygon, featureCollection, int
 import type { Geometry, Polygon } from 'geojson'
 import { queryPolygonWkt } from '../lib/geo'
 import { jsonp, JsonpError } from '../lib/jsonp'
-import { readSetting, writeSetting } from '../lib/storage'
 
 const API = 'https://api.vworld.kr'
-const KEY_STORAGE = 'site-agent:vworld-key'
-const DOMAIN_STORAGE = 'site-agent:vworld-domain'
-
 export const SOURCE_NAME = '브이월드 (국토교통부 공간정보 오픈플랫폼)'
 
-export interface VWorldConfig {
-  key: string
-  /** 비워 두면 현재 접속 주소(origin)를 사용 */
-  domain: string
-}
-
-export function loadConfig(): VWorldConfig {
-  return {
-    key: readSetting(KEY_STORAGE) ?? '',
-    domain: readSetting(DOMAIN_STORAGE) ?? '',
-  }
-}
-
-export function saveConfig(config: VWorldConfig): boolean {
-  const a = writeSetting(KEY_STORAGE, config.key.trim())
-  const b = writeSetting(DOMAIN_STORAGE, config.domain.trim())
-  return a && b
-}
+// 인증키 설정은 sources/vworldConfig로 옮김 (첫 화면이 가볍게) — 예전 이름 그대로 씀
+export { loadConfig, saveConfig, type BaseMap, type VWorldConfig } from './vworldConfig'
+import type { BaseMap, VWorldConfig } from './vworldConfig'
 
 export function effectiveDomain(config: VWorldConfig): string {
   return config.domain.trim() || window.location.origin
@@ -117,8 +98,6 @@ async function call<R>(path: string, config: VWorldConfig, params: Record<string
 }
 
 // ───────────────────────── 지도 타일 ─────────────────────────
-
-export type BaseMap = 'Base' | 'Satellite' | 'white' | 'midnight'
 
 export const BASE_MAPS: { id: BaseMap; label: string }[] = [
   { id: 'Base', label: '일반' },

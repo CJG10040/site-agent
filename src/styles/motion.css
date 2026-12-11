@@ -1,0 +1,123 @@
+/* ─────────────────────────────────────────────
+   움직임 (2026-12-12 다듬기) — 곡선 하나(--ease), 시간 둘(--t-fast 140ms · --t-med 220ms).
+   원칙: 자리를 옮기지 않는 짧은 투명도·4px 이내 움직임만, 끝나면 아무 흔적도 남기지 않음(fill 없음 —
+   변형이 남으면 지도·고정 위치 대화상자의 기준이 바뀜). 움직임 줄이기 설정이면 base.css가 모두 끔.
+   ───────────────────────────────────────────── */
+
+/* 단계를 옮기면 내용이 짧게 떠오름 (main은 단계마다 새로 그려짐 — App.tsx key) */
+.workspace-main > * {
+  animation: screen-in var(--t-med) var(--ease);
+}
+
+@keyframes screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* 화면 코드를 받는 동안: 위에 가는 선 하나, 글은 늦게 받을 때만(0.4초 뒤) 보임 — 빠르면 깜빡임 없음 */
+.screen-loading {
+  position: relative;
+  min-height: 40vh;
+  padding: 24px;
+}
+
+.screen-loading-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  overflow: hidden;
+  opacity: 0;
+  animation: fade-in var(--t-fast) linear 120ms forwards;
+}
+
+.screen-loading-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  background: var(--text);
+  animation: loading-slide 1.1s var(--ease) infinite;
+}
+
+.screen-loading-text {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  opacity: 0;
+  animation: fade-in var(--t-med) var(--ease) 400ms forwards;
+}
+
+@keyframes loading-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+@keyframes fade-in {
+  to {
+    opacity: 1;
+  }
+}
+
+/* 대화상자: 바탕이 툭 나타나지 않고 짧게 어두워짐 (상자는 components.css dialog-in) */
+.dialog-backdrop {
+  animation: backdrop-in var(--t-fast) var(--ease);
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* 펼침: 접은 내용을 열면 안쪽이 짧게 나타남 (높이는 바로 — 아래 내용이 미끄러지며 흔들리지 않게) */
+details[open] > :not(summary) {
+  animation: reveal var(--t-med) var(--ease);
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+
+/* 펼침 표시: 기본 삼각형 대신 돌아가는 꺾쇠 (글 앞 자리 그대로 · 지도 레이어 메뉴는 제 꺾쇠가 있음) */
+details:not(.layer-menu) > summary {
+  list-style: none;
+}
+
+details:not(.layer-menu) > summary::-webkit-details-marker {
+  display: none;
+}
+
+details:not(.layer-menu) > summary::before {
+  content: '';
+  display: inline-block;
+  width: 0.38em;
+  height: 0.38em;
+  margin: 0 0.55em 0.12em 0.1em;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  opacity: 0.6;
+  transition: transform var(--t-fast) var(--ease);
+}
+
+details[open]:not(.layer-menu) > summary::before {
+  transform: rotate(45deg);
+}
+
+/* 저장 상태 글: 바뀔 때 툭 바뀌지 않게 */
+.save-state {
+  transition: color var(--t-med) var(--ease);
+}
+
+/* 막대형 진행 표시: 값이 바뀔 때 부드럽게 (도판 생성·모형 만들기) */
+progress::-webkit-progress-value {
+  transition: width var(--t-med) var(--ease);
+}

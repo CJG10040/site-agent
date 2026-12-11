@@ -1866,14 +1866,27 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
 
 const cache = new Map<string, TerrainGrid | null>()
 
-/** 같은 수치지도·범위면 다시 만들지 않는다 */
+/** 같은 수치지도·범위인지 가리는 열쇠 */
+export function fineKey(n: NgiiData, center: [number, number], half: number): string {
+  return `${n.sheets.map((s) => s.code).join(',')}|${n.pickSig}|${n.contours.length}|${n.spots.length}|${n.alt5000 ? n.alt5000.contours.length + '+' + n.alt5000.spots.length : '-'}|${n.walls.length}|${n.hdGround?.length ?? 0}|${n.garages?.length ?? 0},${n.bridges?.length ?? 0}|${center[0].toFixed(6)},${center[1].toFixed(6)}|${half}`
+}
+
+/** 이미 만든 격자 (없으면 undefined) — 일꾼이 만든 것도 여기 */
+export function fineCacheGet(key: string): TerrainGrid | null | undefined {
+  return cache.get(key)
+}
+
+export function fineCachePut(key: string, grid: TerrainGrid | null): void {
+  if (cache.has(key)) return
+  if (cache.size > 6) cache.clear()
+  cache.set(key, grid)
+}
+
+/** 같은 수치지도·범위면 다시 만들지 않는다 (화면을 멈추지 않으려면 lib/terrainFineAsync의 fineTerrainAsync를 먼저) */
 export function fineTerrainCached(n: NgiiData | null, center: [number, number], half: number): TerrainGrid | null {
   if (!n) return null
-  const key = `${n.sheets.map((s) => s.code).join(',')}|${n.pickSig}|${n.contours.length}|${n.spots.length}|${n.alt5000 ? n.alt5000.contours.length + '+' + n.alt5000.spots.length : '-'}|${n.walls.length}|${n.hdGround?.length ?? 0}|${n.garages?.length ?? 0},${n.bridges?.length ?? 0}|${center[0].toFixed(6)},${center[1].toFixed(6)}|${half}`
-  if (!cache.has(key)) {
-    if (cache.size > 6) cache.clear()
-    cache.set(key, fineTerrain(n, center, half))
-  }
+  const key = fineKey(n, center, half)
+  if (!cache.has(key)) fineCachePut(key, fineTerrain(n, center, half))
   return cache.get(key)!
 }
 
