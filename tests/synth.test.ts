@@ -487,3 +487,36 @@ describe('큰 스케일(56) · 작은 스케일(57)', () => {
     expect(siteMissing).not.toContain('기후·바람')
   })
 })
+
+// ───────────────────────── 어느 스케일에든 넣기 (2026-12-13 사용자 요청: 나눈 것은 기본 추천일 뿐) ─────────────────────────
+
+describe('다른 스케일 후보도 지금 탭에', () => {
+  test('작은 스케일 탭의 "더 보기": 큰 흐름 후보가 작은 반경에 맞춰 나오고, 틀 밖 역은 가장자리에 방향·거리', async () => {
+    const { candidateForScale } = await import('../src/diagrams/synthCandidates')
+    const R = 30 // 시험역(36m)이 틀 밖이 되게
+    const more = synthCandidates({ ...d, wind: WIND }, { R, scale: 'wide', edgeFar: true, year: 2026 }).flatMap((g) => g.items)
+    const keys = more.map((c) => c.key)
+    expect(keys).toEqual(expect.arrayContaining(['sun:winter', 'wind:4', 'station:시험역']))
+    // 해 궤적·바람도 이 반경 안에 다시 그림
+    for (const c of more) for (const p of c.item.pts) expect(bearingTo(p).r, c.key).toBeLessThanOrEqual(R * 1.001)
+    const st = more.find((c) => c.key === 'station:시험역')!
+    expect(st.item.label).toMatch(/^시험역 → (북동|동) 36m$/)
+    expect(Math.abs(bearingTo(st.item.pts[0]).r - R * 0.92)).toBeLessThan(0.5)
+    // 지금 탭(작은 스케일)에 넣으면 작은 스케일 기호
+    expect(candidateForScale(st, 'site').scale).toBe('site')
+    // 기본 목록(edgeFar 없음)에는 틀 밖 역이 없음
+    expect(synthCandidates(d, { R, scale: 'wide', year: 2026 }).flatMap((g) => g.items.map((c) => c.key))).not.toContain('station:시험역')
+  })
+
+  test('작은 스케일로 추천된 후보를 큰 스케일 탭에 넣으면 큰 스케일 기호, 넣음 표시는 스케일마다', async () => {
+    const { candidateForScale } = await import('../src/diagrams/synthCandidates')
+    const entry = synthCandidates(d, { R: d.R, scale: 'site', year: 2026 }).flatMap((g) => g.items).find((c) => c.key.startsWith('entry:'))!
+    expect(entry.item.scale).toBe('site')
+    const wideItem = candidateForScale(entry, 'wide')
+    expect(wideItem.scale).toBeUndefined()
+    expect('scale' in wideItem).toBe(false)
+    const items: SynthItem[] = [{ ...wideItem, id: 'w1' }]
+    expect(insertedKeys(items, 'wide').has(entry.key)).toBe(true)
+    expect(insertedKeys(items, 'site').has(entry.key)).toBe(false)
+  })
+})
