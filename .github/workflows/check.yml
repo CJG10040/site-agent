@@ -1,10 +1,13 @@
 # 합치기 요청(PR)마다 빌드(타입 검사 포함)와 자동 시험을 돌립니다 (2026-12-12 작업 방식 2단계).
 # 사이트에 올리지 않고 확인만 함 — 배포는 deploy.yml(main에 올렸을 때).
 # 비밀 값을 쓰지 않으므로 조례 표·잠근 인증키 없이 빌드함.
+# 미리보기(2026-12-12 3단계): 검사를 통과하거나 PR을 합치지 않고 닫으면 deploy.yml을 main에서 다시 돌려 /site-agent/preview/ 를 새로 올림
+# (Pages 배포 환경은 main에서만 배포를 허락해서 여기서 바로 올리지 않음. 합치면 main에 올라가 deploy.yml이 저절로 돎).
 name: Check (build + test)
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
 
 permissions:
@@ -16,6 +19,7 @@ concurrency:
 
 jobs:
   check:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -27,3 +31,26 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+
+  # 미리보기 주소 새로 올리기 — 이 저장소의 가지에서 온 PR만 (남의 저장소에서 온 PR은 안 올림)
+  preview:
+    needs: check
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (needs.check.result == 'success' || (github.event.action == 'closed' && !github.event.pull_request.merged)) }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: 배포 작업 부르기 (실제 사이트 + 미리보기)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
+        run: |
+          if [ "$ACTION" = "closed" ]; then
+            gh workflow run deploy.yml --ref main -R "$GITHUB_REPOSITORY"
+          else
+            gh workflow run deploy.yml --ref main -R "$GITHUB_REPOSITORY" -f preview_pr="$PR"
+          fi

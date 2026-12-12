@@ -1,4 +1,8 @@
 # main 브랜치에 올리면 자동으로 빌드해서 GitHub Pages에 배포합니다.
+# 미리보기(2026-12-12 작업 방식 3단계): 열린 합치기 요청(PR) 하나를 실제 사이트와 함께 빌드해 /site-agent/preview/ 에 올림.
+#   PR 검사(check.yml)를 통과하거나 PR을 닫으면 check.yml이 이 작업을 main에서 다시 돌림(Pages 배포 환경은 main에서만 배포를 허락).
+#   이 저장소의 가지만(남의 저장소에서 온 PR은 안 올림 — 미리보기는 실제 사이트와 브라우저 저장소를 같이 쓰므로).
+#   합칠 수 있으면 합친 모습(main + PR)을, 부딪치면 그 가지를 그대로 빌드. 미리보기 빌드는 비밀 값 없이 따로 돌림.
 # 조례 표(2026-11-21 묶음 E2): 배포할 때마다 지금 사이트의 표를 받아 두고, 7일보다 오래됐거나 매주 정해진 때·손으로 '새로 받기'를
 # 고르면 국가법령정보센터에서 새로 받습니다(인증값은 저장소 비밀 값 LAW_OC — 사용자가 직접 넣음). 받기에 실패해도 배포는 지난 표로 계속.
 name: Deploy to GitHub Pages
@@ -15,6 +19,10 @@ on:
         description: '조례 표를 지금 새로 받기'
         type: boolean
         default: false
+      preview_pr:
+        description: '미리보기에 올릴 합치기 요청(PR) 번호 — 비우면 열린 것 중 가장 최근에 고친 것'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -26,7 +34,91 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 미리보기에 올릴 합치기 요청(PR) 고르기
+  pick-preview:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.pick.outputs.pr }}
+      ref: ${{ steps.pick.outputs.ref }}
+      sha: ${{ steps.pick.outputs.sha }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT: ${{ inputs.preview_pr }}
+        run: |
+          set -euo pipefail
+          pr=""
+          # 고른 번호가 있으면 그것 (열려 있고 이 저장소의 가지일 때만)
+          if [ -n "$WANT" ]; then
+            pr=$(gh pr view "$WANT" -R "$GITHUB_REPOSITORY" --json number,state,isCrossRepository \
+              --jq 'select(.state == "OPEN" and (.isCrossRepository | not)) | .number' || true)
+          fi
+          # 없으면 열린 것 중 가장 최근에 고친 것
+          if [ -z "$pr" ]; then
+            pr=$(gh pr list -R "$GITHUB_REPOSITORY" --state open --limit 100 --json number,isCrossRepository,updatedAt \
+              --jq 'map(select(.isCrossRepository | not)) | sort_by(.updatedAt) | last | .number // empty')
+          fi
+          if [ -z "$pr" ]; then
+            echo "열린 합치기 요청 없음 → '지금 미리볼 것 없음'"
+            echo "pr=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # 합칠 수 있으면 합친 모습(main + PR), 부딪치면 그 가지 그대로 (GitHub가 합칠 수 있는지 계산하는 동안 조금 기다림)
+          m=UNKNOWN
+          for i in 1 2 3 4 5 6; do
+            m=$(gh pr view "$pr" -R "$GITHUB_REPOSITORY" --json mergeable --jq .mergeable)
+            [ "$m" != "UNKNOWN" ] && break
+            sleep 5
+          done
+          if [ "$m" = "MERGEABLE" ]; then ref="refs/pull/$pr/merge"; else ref="refs/pull/$pr/head"; fi
+          sha=$(gh pr view "$pr" -R "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)
+          echo "미리보기: PR #$pr ($ref, 가지 끝 $sha)"
+          { echo "pr=$pr"; echo "ref=$ref"; echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
+
+  # 그 PR을 미리보기로 빌드 — 비밀 값 없이, 저장소(IndexedDB·localStorage) 이름을 따로 (src/lib/previewMode.ts)
+  build-preview:
+    needs: pick-preview
+    if: needs.pick-preview.outputs.pr != ''
+    # 실패해도 실제 사이트 배포는 계속 ('만들지 못했어요' 한 장)
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.pick-preview.outputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: 미리보기로 빌드
+        env:
+          VITE_PREVIEW_PR: ${{ needs.pick-preview.outputs.pr }}
+          VITE_PREVIEW_SHA: ${{ needs.pick-preview.outputs.sha }}
+          VITE_PREVIEW_PR_URL: ${{ github.server_url }}/${{ github.repository }}/pull/${{ needs.pick-preview.outputs.pr }}
+        run: npm run build
+      - name: 저장소를 따로 쓰는 빌드인지 확인 (아니면 올리지 않음 — 실제 사이트의 프로젝트를 건드릴 수 있어서)
+        run: |
+          grep -rqF "site-agent-preview" dist/assets || { echo "::error::미리보기 저장소 분리가 없는 판이라 올리지 않음 — 가지에 main을 합쳐 주세요"; exit 1; }
+          grep -qF "site-agent-preview:theme" dist/index.html || { echo "::error::index.html 테마 이름이 미리보기용이 아님"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: preview-site
+          path: dist
+          retention-days: 1
+
   build:
+    needs: [pick-preview, build-preview]
+    # 미리보기를 못 골랐거나 못 만들어도 실제 사이트는 배포
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -67,6 +159,34 @@ jobs:
           ITS_KEY: ${{ secrets.ITS_KEY }}
         run: node tools/keys/seal_keys.mjs public/keys.sealed.json
       - run: npm run build
+      - name: 미리보기 받기
+        if: needs.pick-preview.outputs.pr != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: preview-site
+          path: dist/preview
+      - name: 미리보기 칸 채우기 (조례 표·잠근 인증키도 함께, 없으면 안내 한 장)
+        env:
+          PR: ${{ needs.pick-preview.outputs.pr }}
+          PICK: ${{ needs.pick-preview.result }}
+        run: |
+          if [ -f dist/preview/index.html ]; then
+            if [ -f dist/law/ordinances.json ]; then mkdir -p dist/preview/law && cp dist/law/ordinances.json dist/preview/law/; fi
+            if [ -f dist/keys.sealed.json ]; then cp dist/keys.sealed.json dist/preview/; fi
+            echo "미리보기: PR #$PR"
+          else
+            rm -rf dist/preview && mkdir -p dist/preview
+            if [ -n "$PR" ]; then
+              msg="<h1>PR #$PR 미리보기를 만들지 못했어요</h1><p>빌드가 실패했어요. 그 합치기 요청을 만든 세션에 알려 주세요.</p>"
+            elif [ "$PICK" != "success" ]; then
+              msg="<h1>미리보기를 고르지 못했어요</h1><p>다음 배포 때 다시 골라요.</p>"
+            else
+              msg="<h1>지금 미리볼 것 없음</h1><p>열린 합치기 요청(PR)이 없어요. 세션이 PR을 열고 검사를 통과하면 몇 분 뒤 여기에 떠요.</p>"
+            fi
+            python3 -c 'import sys; s = open("tools/preview/empty.html", encoding="utf-8").read().replace("<!--MESSAGE-->", sys.argv[1]); open("dist/preview/index.html", "w", encoding="utf-8").write(s)' "$msg"
+            echo "미리보기 없음: $msg"
+          fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
@@ -74,6 +194,8 @@ jobs:
 
   deploy:
     needs: build
+    # 미리보기 작업이 건너뛰어져도(열린 PR 없음) 실제 사이트는 올림
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
