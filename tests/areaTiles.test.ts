@@ -68,13 +68,13 @@ describe('areaTiles (칸 나누기 계산)', () => {
 
 describe('queryFeaturesInArea (실제로 보내는 범위)', () => {
   test('9㎢ 이하(반경 1.5km, 7㎢)는 한 번에', async () => {
-    const r = await queryFeaturesInArea(config, { layerId: 'LT_C_BLDGINFO', area: disk(1.5) })
+    const r = await queryFeaturesInArea(config, { layerId: 'LT_C_BLDGINFO', geometry: true, area: disk(1.5) })
     expect(r.tiles).toBe(1)
     expect(sent).toHaveLength(1)
   })
 
   test('반경 3km: 보낸 범위마다 브이월드 10㎢ 한도 안, 모두 합치면 대지 전체를 덮음', async () => {
-    const r = await queryFeaturesInArea(config, { layerId: 'LT_C_BLDGINFO', area: disk(3) })
+    const r = await queryFeaturesInArea(config, { layerId: 'LT_C_BLDGINFO', geometry: true, area: disk(3) })
     expect(r.tiles).toBeGreaterThan(1)
     const polys = sent.map((p) => wktPolygon(p.geomFilter))
     expect(polys).toHaveLength(r.tiles)
@@ -92,7 +92,7 @@ describe('queryFeaturesInArea (실제로 보내는 범위)', () => {
       const own = { type: 'Feature', id: `B-own-${n}`, properties: {}, geometry: { type: 'Point', coordinates: CENTER } }
       return { response: { status: 'OK', record: { total: '2' }, result: { featureCollection: { features: [shared, own] } } } }
     }
-    const r = await queryFeaturesInArea(config, { layerId: 'LT_C_BLDGINFO', area: disk(3) })
+    const r = await queryFeaturesInArea(config, { layerId: 'LT_C_BLDGINFO', geometry: true, area: disk(3) })
     expect(r.tiles).toBeGreaterThan(1)
     expect(r.features.filter((f) => (f as unknown as { id: string }).id === 'B-1')).toHaveLength(1)
     expect(r.features).toHaveLength(r.tiles + 1)
