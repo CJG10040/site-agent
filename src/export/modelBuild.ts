@@ -1,4 +1,4 @@
-// 모형 만들기 공통 (⑥ 바로 내려받기 · 15-A 작업대): 지형 격자 고르기 + 대지 모형 + 물체 수·예상 크기.
+// 모형 만들기 공통 (15-A 작업대 · 15-B 콘타): 지형 격자 고르기 + 대지 모형(일꾼) + 물체 수·예상 크기.
 
 import { railTieCount } from './railMesh'
 import type { DiagramData } from '../diagrams/data'
@@ -6,7 +6,8 @@ import { wgs84ToUtmk } from '../lib/proj'
 import { terrainAround, type TerrainGrid } from '../lib/terrain'
 import { compositeGrid, fineHalfFor } from '../lib/terrainFine'
 import { fineTerrainAsync } from '../lib/terrainFineAsync'
-import { buildSiteModel, ringArea, type Poly, type SiteModel } from './siteModel'
+import { buildModelInWorker, JobCancelled } from './modelJob'
+import { modelDataOf, ringArea, type Poly, type SiteModel } from './siteModel'
 
 /** 대지 경계 꼭짓점이 대지 중심에서 가장 먼 거리 (x·y 중 큰 쪽) — 내보낼 정사각형 범위의 최소값 */
 export function siteFarOf(d: Pick<DiagramData, 'center' | 'boundary'>): number {
@@ -38,16 +39,26 @@ export function defaultHalfIn(r: { min: number; max: number }): number {
 
 /** 범위(정사각 반쪽)에 맞춘 지형 격자로 대지 모형을 만든다. 수치지도를 올렸으면 대지 주변 2m + 그 밖 10m를 섞은 격자 (범위가 크면 칸을 키움) */
 /** @param opts.dims 어림 치수 (고친 것만, 하천 깊이 강조 포함) — 렌더링 모델·콘타 모형이 같은 값 */
-export async function buildModelFor(data: DiagramData, half: number, opts: { dims?: Partial<Record<string, number>> | null; envelope?: SiteModel['envelope'] } = {}): Promise<SiteModel> {
-  let grid: TerrainGrid | null | undefined
+/** @param opts.signal 멈추기 (2026-12-12: 모형 계산은 일꾼에서 — 화면이 멈추지 않음. 멈추면 JobCancelled) */
+export async function buildModelFor(
+  data: DiagramData,
+  half: number,
+  opts: { dims?: Partial<Record<string, number>> | null; envelope?: SiteModel['envelope']; signal?: AbortSignal; onStep?: (label: string) => void } = {},
+): Promise<SiteModel> {
+  opts.onStep?.('지형 격자 준비')
+  let grid: TerrainGrid | null
   if (data.ngii) {
     // 2m 지형 격자(일꾼)와 바탕 지형을 함께 받음
     const [fine, base] = await Promise.all([fineTerrainAsync(data.ngii, data.center, fineHalfFor(data.R)), terrainAround(data.center[0], data.center[1], data.R).catch(() => null)])
     // 칸: 반경 300m까지 2m · 600m까지 4m · 1km까지 5m · 그보다 넓으면 10m (반경 3km에서 지형 면이 수백 MB가 되지 않게)
     grid = compositeGrid(base, fine, data.center, half + 20, half <= 300 ? 2 : half <= 600 ? 4 : half <= 1000 ? 5 : 10)
+  } else {
+    // 수치지도가 없으면 공개 지형 (예전엔 buildSiteModel 안에서 같은 값으로 받음 — 일꾼은 타일을 받지 않아 여기서)
+    grid = await terrainAround(data.center[0], data.center[1], data.R).catch(() => null)
   }
-  const o = { dims: opts.dims, envelope: opts.envelope }
-  return buildSiteModel(data, half, grid !== undefined ? { grid, ...o } : o)
+  if (opts.signal?.aborted) throw new JobCancelled()
+  opts.onStep?.('지형·도로·건물 모형 계산')
+  return buildModelInWorker(modelDataOf(data), half, grid, opts)
 }
 
 export interface ModelStats {

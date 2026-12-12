@@ -1,5 +1,6 @@
-// 15-A 작업대 3D 미리보기: 대지 모형(SiteModel)을 three.js 장면으로. 라이노 파일과 같은 자료·같은 어림(나무 높이·쉘터 크기 등)을 쓴다.
-// 이 파일은 미리보기를 열 때만 불러온다 (three.js가 함께 따라옴).
+// 15-A 작업대 3D 미리보기: 대지 모형(SiteModel)을 three.js 장면 자료로. 라이노 파일과 같은 자료·같은 어림(나무 높이·쉘터 크기 등)을 쓴다.
+// 2026-12-12 화면 멈춤 줄이기: 이 파일은 일꾼(siteModel.worker.ts)에서 돈다 — 삼각형·법선·나무 배치를 숫자 배열(PreviewSpec)로 만들어 넘기고,
+// 화면은 previewMesh.ts의 sceneFromSpec으로 그 배열을 그대로 three.js 물체로 놓기만 한다 (예전 buildPreview와 같은 장면).
 // 좌표: x 동쪽, y 북쪽, z 위 (m) — 카메라 up을 z로.
 
 import * as THREE from 'three'
@@ -10,15 +11,10 @@ import { SHAPE_LABEL, treeShapeTris, type TreeShape } from './trees'
 import { deckZ } from './bridges'
 import { deckTris } from './bridgeMesh'
 import { railTieTris, railTris, slabTris } from './railMesh'
+import type { PreviewItem, PreviewMat, PreviewSpec } from './previewMesh'
 
 const TREE_COLOR: Record<TreeShape, string> = { cone: '#5c8c4c', broad: '#6f9d5a', round: '#82ad66' }
 import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxes, poleBoxes, ribbon, shelterBoxes, signalBoxes, signPanels, type Box, type SignColor } from './streetDetail'
-
-export interface PreviewParts {
-  group: THREE.Group
-  triangles: number
-  dispose: () => void
-}
 
 const COLORS = {
   terrain: '#ddd3c1',
@@ -66,44 +62,35 @@ const COLORS = {
   platform: '#d2ccc0',
   platformRoof: '#7f8790',
 }
+/** 양면 (THREE.DoubleSide) */
+const DOUBLE = THREE.DoubleSide
+
 const SIGN_HEX: Record<SignColor, string> = { red: '#c8322a', yellow: '#f2c230', white: '#f4f4f2', blue: '#2a5bb0' }
 
 /** 그림자를 드리우는 면 이름 */
 const CASTS = /건물|층수 모름|지붕|파라펫|다리·고가|교각|난간|정류장 쉘터|승강장/
 
-export function buildPreview(m: SiteModel): PreviewParts {
-  const group = new THREE.Group()
-  const disposables: { dispose: () => void }[] = []
+/** 미리보기 장면 자료: 물체마다 삼각형(위치·법선)·선·나무 배치를 숫자 배열로 (일꾼에서 만들어 화면으로 옮김 — 배열은 넘겨줌) */
+export function previewSpec(m: SiteModel): PreviewSpec {
+  const items: PreviewItem[] = []
   let triangles = 0
-  const mat = (color: string, extra: THREE.MeshLambertMaterialParameters = {}) => {
-    const x = new THREE.MeshLambertMaterial({ color, ...extra })
-    disposables.push(x)
-    return x
-  }
-  const addMesh = (positions: number[], color: string, extra: THREE.MeshLambertMaterialParameters = {}, name = '') => {
-    if (!positions.length) return
+  /** 위치 배열의 면 법선 (three.js computeVertexNormals 그대로 — 예전에 화면에서 하던 계산) */
+  const normalsOf = (position: Float32Array): Float32Array => {
     const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    g.setAttribute('position', new THREE.BufferAttribute(position, 3))
     g.computeVertexNormals()
-    disposables.push(g)
-    const mesh = new THREE.Mesh(g, mat(color, extra))
-    mesh.name = name
+    return g.getAttribute('normal').array as Float32Array
+  }
+  const addMesh = (positions: number[], color: string, extra: PreviewMat = {}, name = '') => {
+    if (!positions.length) return
+    const position = new Float32Array(positions)
     // 그림자 (2026-12-03): 모든 면이 받고, 서 있는 것(건물·지붕·다리·고가·교각·난간)만 드리움 — 그림자가 없으면 고가가 땅 위 도로와 한 덩어리로 보였음
-    mesh.receiveShadow = true
-    mesh.castShadow = CASTS.test(name)
-    group.add(mesh)
+    items.push({ kind: 'mesh', name, color, mat: extra, position, normal: normalsOf(position), cast: CASTS.test(name), receive: true })
     triangles += positions.length / 9
   }
   const addLines = (segs: number[], color: string, name = '') => {
     if (!segs.length) return
-    const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.Float32BufferAttribute(segs, 3))
-    disposables.push(g)
-    const lm = new THREE.LineBasicMaterial({ color })
-    disposables.push(lm)
-    const ls = new THREE.LineSegments(g, lm)
-    ls.name = name
-    group.add(ls)
+    items.push({ kind: 'lines', name, color, position: new Float32Array(segs) })
   }
   /** 얹는 높이 (구간마다 바꿈: 땅 zAt / 도로 roadAt / 물 waterAt / 상판) */
   let Z: (x: number, y: number) => number = m.zAt
@@ -185,8 +172,8 @@ export function buildPreview(m: SiteModel): PreviewParts {
       for (const v of g.piers) slab.push(v)
       for (const v of g.rail) rail.push(v)
     }
-    addMesh(slab, COLORS.deck, { side: THREE.DoubleSide }, '다리·고가 상판·교각')
-    addMesh(rail, COLORS.rail, { side: THREE.DoubleSide }, '다리·고가 난간')
+    addMesh(slab, COLORS.deck, { side: DOUBLE }, '다리·고가 상판·교각')
+    addMesh(rail, COLORS.rail, { side: DOUBLE }, '다리·고가 난간')
   }
   // ── 철도 (2026-12-03): 자갈 둑·레일, 승강장·지붕
   if (m.rails.length || m.platforms.length || m.platformRoofs.length) {
@@ -197,19 +184,19 @@ export function buildPreview(m: SiteModel): PreviewParts {
       for (const v of g.bed) bed.push(v)
       for (const v of g.steel) steel.push(v)
     }
-    addMesh(bed, COLORS.ballast, { side: THREE.DoubleSide }, '철도 자갈 둑')
-    addMesh(steel, COLORS.railSteel, { side: THREE.DoubleSide }, '철도 레일')
+    addMesh(bed, COLORS.ballast, { side: DOUBLE }, '철도 자갈 둑')
+    addMesh(steel, COLORS.railSteel, { side: DOUBLE }, '철도 레일')
     if (m.railTies) {
       const ties: number[] = []
       for (const r of m.rails) for (const v of railTieTris(r, m.dims)) ties.push(v)
-      addMesh(ties, COLORS.railTie, { side: THREE.DoubleSide }, '철도 침목')
+      addMesh(ties, COLORS.railTie, { side: DOUBLE }, '철도 침목')
     }
     const plat: number[] = []
     for (const p of m.platforms) for (const v of slabTris(p.poly, p.bottom, p.top)) plat.push(v)
-    addMesh(plat, COLORS.platform, { side: THREE.DoubleSide }, '승강장')
+    addMesh(plat, COLORS.platform, { side: DOUBLE }, '승강장')
     const roof: number[] = []
     for (const p of m.platformRoofs) for (const v of slabTris(p.poly, p.bottom, p.top)) roof.push(v)
-    addMesh(roof, COLORS.platformRoof, { side: THREE.DoubleSide }, '승강장 지붕')
+    addMesh(roof, COLORS.platformRoof, { side: DOUBLE }, '승강장 지붕')
   }
   // ── 거리 디테일 (2026-11-13): 인도·교통섬 단차, 횡단보도 줄무늬, 안전지대 빗금, 차선·연석 띠
   const R = m.dims.roadLift
@@ -245,7 +232,7 @@ export function buildPreview(m: SiteModel): PreviewParts {
     const out: number[] = []
     drapedPolys(polys, R + H, e, out)
     for (const p of polys) for (const r of [p.outer, ...p.holes]) sideTris(r, R, R + H, out)
-    addMesh(out, color, { side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name)
+    addMesh(out, color, { side: DOUBLE, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name)
   }
   raised(m.walks, COLORS.walk, '인도', WALK_EDGE)
   for (const o of m.walksOnDeck) {
@@ -290,7 +277,7 @@ export function buildPreview(m: SiteModel): PreviewParts {
       sideTris(left, R, R + H, out, false)
       sideTris(right, R, R + H, out, false)
     }
-    addMesh(out, COLORS.curb, { side: THREE.DoubleSide }, '연석')
+    addMesh(out, COLORS.curb, { side: DOUBLE }, '연석')
     const lanes: Record<'white' | 'yellow' | 'blue', number[]> = { white: [], yellow: [], blue: [] }
     for (const l of m.lanes)
       for (const line of l.double ? [offsetLine(l.pts, m.dims.laneDouble / 2), offsetLine(l.pts, -m.dims.laneDouble / 2)] : [l.pts])
@@ -340,17 +327,17 @@ export function buildPreview(m: SiteModel): PreviewParts {
         for (const k of [tris[i], tris[i + 1], tris[i + 2]]) out.push(pts[k][0], pts[k][1], top)
     }
   }
-  addMesh(walls.bldg, COLORS.bldg, { side: THREE.DoubleSide }, '주변 건물')
-  addMesh(walls.bldgSite, COLORS.bldgSite, { side: THREE.DoubleSide }, '대지 안 건물')
-  addMesh(walls.bldgUnknown, COLORS.bldgUnknown, { side: THREE.DoubleSide }, '층수 모름')
-  addMesh(roofTris, '#a8705c', { side: THREE.DoubleSide }, '경사 지붕')
+  addMesh(walls.bldg, COLORS.bldg, { side: DOUBLE }, '주변 건물')
+  addMesh(walls.bldgSite, COLORS.bldgSite, { side: DOUBLE }, '대지 안 건물')
+  addMesh(walls.bldgUnknown, COLORS.bldgUnknown, { side: DOUBLE }, '층수 모름')
+  addMesh(roofTris, '#a8705c', { side: DOUBLE }, '경사 지붕')
   // ── 보는 설계안 (올린 매스 그대로)
   if (m.design) {
     const P = m.design.positions
     const I = m.design.indices
     const tris: number[] = []
     for (let i = 0; i + 2 < I.length; i += 3) for (const k of [I[i], I[i + 1], I[i + 2]]) tris.push(P[3 * k], P[3 * k + 1], P[3 * k + 2])
-    addMesh(tris, '#d42a1e', { side: THREE.DoubleSide }, `설계안 ${m.design.name}`)
+    addMesh(tris, '#d42a1e', { side: DOUBLE }, `설계안 ${m.design.name}`)
   }
   // ── ⑪ 건축 가능 영역 (참고용, 주황). 단이 층층이 겹쳐 반투명은 거의 불투명해지고 겹침 순서가 어긋나므로 불투명으로
   if (m.envelope?.slabs.length) {
@@ -360,7 +347,7 @@ export function buildPreview(m: SiteModel): PreviewParts {
       const I = s.indices
       for (let i = 0; i + 2 < I.length; i += 3) for (const k of [I[i], I[i + 1], I[i + 2]]) tris.push(P[3 * k], P[3 * k + 1], P[3 * k + 2])
     }
-    addMesh(tris, '#e68c28', { side: THREE.DoubleSide }, '법규_가능영역')
+    addMesh(tris, '#e68c28', { side: DOUBLE }, '법규_가능영역')
   }
 
   // ── 담장·가드레일 (세운 면)
@@ -377,7 +364,7 @@ export function buildPreview(m: SiteModel): PreviewParts {
         out.push(x1, y1, z1, x2, y2, z2, x2, y2, z2 + h, x1, y1, z1, x2, y2, z2 + h, x1, y1, z1 + h)
       }
     }
-    addMesh(out, COLORS.fence, { side: THREE.DoubleSide }, '담장·가드레일')
+    addMesh(out, COLORS.fence, { side: DOUBLE }, '담장·가드레일')
   }
 
   // ── 선: 등고선·옹벽·연석·차선·대지 경계
@@ -450,17 +437,17 @@ export function buildPreview(m: SiteModel): PreviewParts {
         for (let i = 1; i + 1 < r.length; i++) sc[pan.color].push(r[0][0], r[0][1], g + r[0][2], r[i][0], r[i][1], g + r[i][2], r[i + 1][0], r[i + 1][1], g + r[i + 1][2])
       }
     }
-    for (const c of ['red', 'yellow', 'white', 'blue'] as SignColor[]) addMesh(sc[c], SIGN_HEX[c], { side: THREE.DoubleSide }, '교통안전표지')
+    for (const c of ['red', 'yellow', 'white', 'blue'] as SignColor[]) addMesh(sc[c], SIGN_HEX[c], { side: DOUBLE }, '교통안전표지')
     const bar: number[] = []
     for (const b of m.barriers) {
       for (const pb of barrierPosts(b.pts, m.dims)) boxTris([pb], z(pb.c[0], pb.c[1]) + R, bar)
       sideTris(b.pts, R + barrierRail(m.dims)[0], R + barrierRail(m.dims)[1], bar, false)
     }
-    addMesh(bar, COLORS.barrier, { side: THREE.DoubleSide }, '방호시설')
+    addMesh(bar, COLORS.barrier, { side: DOUBLE }, '방호시설')
     const bump: number[] = []
     drapedPolys(m.bumps, R + m.dims.bumpH, 1.5, bump)
     for (const p of m.bumps) for (const r of [p.outer, ...p.holes]) sideTris(r, R, R + m.dims.bumpH, bump)
-    addMesh(bump, COLORS.bump, { side: THREE.DoubleSide }, '과속방지턱')
+    addMesh(bump, COLORS.bump, { side: DOUBLE }, '과속방지턱')
     const bs: number[] = []
     drapedPolys(
       m.bumps.flatMap((p) => hatchStripes(p)),
@@ -479,34 +466,34 @@ export function buildPreview(m: SiteModel): PreviewParts {
     const list = m.trees.filter((t) => t.shape === shape)
     if (!list.length) continue
     const { crown, trunk } = treeShapeTris(shape)
-    const crownG = new THREE.BufferGeometry()
-    crownG.setAttribute('position', new THREE.Float32BufferAttribute(crown, 3))
-    crownG.computeVertexNormals()
-    const trunkG = new THREE.BufferGeometry()
-    trunkG.setAttribute('position', new THREE.Float32BufferAttribute(trunk, 3))
-    trunkG.computeVertexNormals()
-    disposables.push(crownG, trunkG)
-    const crowns = new THREE.InstancedMesh(crownG, mat(TREE_COLOR[shape], { flatShading: true }), list.length)
-    const trunks = new THREE.InstancedMesh(trunkG, mat(COLORS.trunk), list.length)
+    const crownP = new Float32Array(crown)
+    const trunkP = new Float32Array(trunk)
+    // 배치 행렬: InstancedMesh.setMatrixAt과 같게 (matrix.toArray(배열, i × 16))
+    const matrices = new Float32Array(list.length * 16)
     list.forEach((tr, i) => {
       const k = tr.h / 10
       dummy.position.set(tr.x, tr.y, z(tr.x, tr.y))
       dummy.scale.set(k, k, k)
       dummy.rotation.set(0, 0, 0)
       dummy.updateMatrix()
-      crowns.setMatrixAt(i, dummy.matrix)
-      trunks.setMatrixAt(i, dummy.matrix)
+      dummy.matrix.toArray(matrices, i * 16)
     })
-    crowns.name = `나무 (${SHAPE_LABEL[shape]})`
-    crowns.castShadow = true
-    trunks.castShadow = true
-    group.add(crowns, trunks)
+    // 수관·줄기는 그림자를 드리우기만 (받지 않음 — 예전과 같게)
+    items.push({ kind: 'inst', name: `나무 (${SHAPE_LABEL[shape]})`, color: TREE_COLOR[shape], mat: { flatShading: true }, position: crownP, normal: normalsOf(crownP), matrices, count: list.length, cast: true })
+    items.push({ kind: 'inst', name: '', color: COLORS.trunk, mat: {}, position: trunkP, normal: normalsOf(trunkP), matrices: matrices.slice(), count: list.length, cast: true })
     triangles += list.length * (crown.length / 9 + trunk.length / 9)
   }
 
-  return {
-    group,
-    triangles: Math.round(triangles),
-    dispose: () => disposables.forEach((d) => d.dispose()),
+  return { items, triangles: Math.round(triangles), half: m.half }
+}
+
+/** 일꾼에서 화면으로 넘겨줄 큰 배열 (복사하지 않고 옮김) */
+export function specTransfer(spec: PreviewSpec): ArrayBuffer[] {
+  const out = new Set<ArrayBuffer>()
+  for (const it of spec.items) {
+    out.add(it.position.buffer as ArrayBuffer)
+    if (it.kind !== 'lines') out.add(it.normal.buffer as ArrayBuffer)
+    if (it.kind === 'inst') out.add(it.matrices.buffer as ArrayBuffer)
   }
+  return [...out]
 }

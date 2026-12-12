@@ -7,6 +7,8 @@ import type { DiagramData } from '../diagrams/data'
 import type { AerialTex } from '../export/aerialTexture'
 import { buildModelFor, modelStats } from '../export/modelBuild'
 import { filterModel, itemCounts, itemsOfLevel, LEVELS, MODEL_ITEMS } from '../export/modelItems'
+import { isCancelled, previewSpecInWorker } from '../export/modelJob'
+import type { PreviewSpec } from '../export/previewMesh'
 import { LAYER_MAT, MATERIAL_STYLES, materialSet, RENDER_HELP, texturesOf, type MaterialStyle, type MatId } from '../export/renderMaterials'
 import type { SiteModel } from '../export/siteModel'
 import { siteModelToDxf } from '../export/toDxf'
@@ -67,6 +69,11 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
   }, [half, halfRange.min, halfRange.max])
   const [model, setModel] = useState<SiteModel | null>(null)
   const [building, setBuilding] = useState(false)
+  // 모형 생성 진행 (2026-12-12 화면 멈춤 줄이기: 계산은 일꾼에서 — 그동안 단계·지난 시간과 멈추기 단추)
+  const [stage, setStage] = useState<string | null>(null)
+  const [genAt, setGenAt] = useState<number | null>(null)
+  /** 지금 돌고 있는 모형 계산 (멈추기·화면을 떠나면 닫음) */
+  const genRef = useRef<AbortController | null>(null)
   const [showPreview, setShowPreview] = useState(true)
   const [previewInfo, setPreviewInfo] = useState<{ triangles: number; ms: number } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -74,11 +81,18 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
   const [frac, setFrac] = useState<number | null>(null)
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [, setNow] = useState(0)
+  // 3D 미리보기 장면 자료 (일꾼에서 만듦): 어느 모형으로 만들었는지 + 만드는 데 걸린 시간
+  const [spec, setSpec] = useState<{ m: SiteModel; s: PreviewSpec; ms: number } | null>(null)
+  const [specBusy, setSpecBusy] = useState(false)
+  const [previewStopped, setPreviewStopped] = useState(false)
+  const [previewErr, setPreviewErr] = useState<string | null>(null)
+  const specRef = useRef<AbortController | null>(null)
+  const ticking = !!busy || building || specBusy
   useEffect(() => {
-    if (!busy) return
+    if (!ticking) return
     const id = window.setInterval(() => setNow(Date.now()), 500)
     return () => window.clearInterval(id)
-  }, [busy])
+  }, [ticking])
   const begin = (label: string) => {
     setBusy(label)
     setFrac(0)
@@ -127,7 +141,10 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
   const buildRun = useRef(0)
   useEffect(
     () => () => {
+      // 화면을 떠나면 하던 계산은 그만둠 (2026-12-12 사용자 결정)
       buildRun.current++
+      genRef.current?.abort()
+      specRef.current?.abort()
     },
     [],
   )
@@ -136,24 +153,42 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
     const run = ++buildRun.current
     const next = { data, base: baseSig, items: [...rs.items], itemsKey, half, level: rs.level }
     setMsg(null)
+    setPreviewStopped(false)
     if (model && built && built.data === data && built.base === baseSig) {
       setBuilt(next)
       return
     }
+    const ac = new AbortController()
+    genRef.current = ac
     setBuilding(true)
-    setPreviewInfo(null)
+    setGenAt(Date.now())
+    setStage(law ? '법규 가능 영역' : '지형 격자 준비')
     try {
-      await new Promise((r) => setTimeout(r, 30))
       // ⑪ 건축 가능 영역 (못 그려도 모형은 그대로)
       const envelope = law ? await envelopeForModel(data, law).catch(() => null) : null
-      const m = await buildModelFor(data, half, { dims: modelDims, envelope })
+      const m = await buildModelFor(data, half, { dims: modelDims, envelope, signal: ac.signal, onStep: (s) => run === buildRun.current && setStage(s) })
       if (run !== buildRun.current) return
       setModel(m)
       setBuilt(next)
+      setPreviewInfo(null)
     } catch (e) {
-      if (run === buildRun.current) setMsg({ kind: 'error', text: `모형을 만들지 못했습니다: ${e instanceof Error ? e.message : String(e)}` })
+      if (run !== buildRun.current) return
+      if (isCancelled(e)) setMsg({ kind: 'ok', text: '모형 생성을 멈췄습니다 — 전에 만든 모형은 그대로입니다.' })
+      else setMsg({ kind: 'error', text: `모형을 만들지 못했습니다: ${e instanceof Error ? e.message : String(e)}` })
     } finally {
-      if (run === buildRun.current) setBuilding(false)
+      if (run === buildRun.current) {
+        setBuilding(false)
+        setStage(null)
+        if (genRef.current === ac) genRef.current = null
+      }
+    }
+  }
+  /** 멈추기: 모형 계산·미리보기 만들기를 그만둠 (전에 만든 모형·미리보기는 그대로) */
+  const stop = () => {
+    genRef.current?.abort()
+    if (specRef.current) {
+      specRef.current.abort()
+      setPreviewStopped(true)
     }
   }
   const dataChanged = !!built && built.data !== data
@@ -174,6 +209,34 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
     return () => window.clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown])
+  // 미리보기 장면 자료는 일꾼에서 (2026-12-12 — 반경 1.5km에서 화면이 2초 넘게 굳었음). 새 자료가 올 때까지 앞 미리보기를 그대로 보여 줌
+  useEffect(() => {
+    if (!previewModel) {
+      setSpec(null)
+      return
+    }
+    if (!showPreview || previewStopped || spec?.m === previewModel) return
+    const ac = new AbortController()
+    specRef.current = ac
+    setSpecBusy(true)
+    setPreviewErr(null)
+    const t0 = performance.now()
+    previewSpecInWorker(previewModel, ac.signal)
+      .then((s) => {
+        if (!ac.signal.aborted) setSpec({ m: previewModel, s, ms: performance.now() - t0 })
+      })
+      .catch((e) => {
+        if (!isCancelled(e)) setPreviewErr(e instanceof Error ? e.message : String(e))
+      })
+      .finally(() => {
+        if (specRef.current === ac) {
+          specRef.current = null
+          setSpecBusy(false)
+        }
+      })
+    return () => ac.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewModel, showPreview, previewStopped])
   const stats = useMemo(() => (shown ? modelStats(shown) : null), [shown])
   // 파일 이름은 만든 모형 기준
   const bHalf = built?.half ?? half
@@ -305,9 +368,18 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
               <button type="button" className="btn primary" disabled={building || !!busy} onClick={() => void generate()}>
                 {building ? '모형 만드는 중…' : '모형 생성'}
               </button>
+              {(building || specBusy) && (
+                <button type="button" className="btn small" onClick={stop}>
+                  멈추기
+                </button>
+              )}
               <span className="small">
-                {building
-                  ? '범위가 넓거나 자세히면 몇십 초 걸릴 수 있습니다'
+                {building || specBusy
+                  ? <>
+                      {building ? stage ?? '모형 만드는 중' : '3D 미리보기 만드는 중'}
+                      {building && genAt !== null && <span className="muted"> · {Math.floor((Date.now() - genAt) / 1000)}초 지남</span>}
+                      <span className="muted"> — 계산하는 동안에도 화면을 쓸 수 있습니다{half > 1000 ? ' (반경이 넓어 몇십 초 걸릴 수 있음)' : ''}</span>
+                    </>
                   : !built
                     ? "아직 모형을 만들지 않았습니다 — 설정을 고른 뒤 '모형 생성'을 누르세요 (알아서 만들지 않음)"
                     : stale
@@ -493,14 +565,33 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
                 <input type="checkbox" checked={showPreview} onChange={(e) => setShowPreview(e.target.checked)} />
                 3D 미리보기
               </label>
-              <span className="muted small">끌어서 돌리기 · 휠로 확대 · 오른쪽 끌기로 옮기기</span>
+              <span className="muted small">{specBusy && spec ? '바뀐 미리보기 만드는 중…' : '끌어서 돌리기 · 휠로 확대 · 오른쪽 끌기로 옮기기'}</span>
             </div>
-            {showPreview && previewModel ? (
+            {showPreview && spec && previewModel ? (
               <Suspense fallback={<p className="model-preview-note">3D 미리보기 불러오는 중…</p>}>
-                <ModelPreview model={previewModel} onReady={setPreviewInfo} />
+                <ModelPreview spec={spec.s} onReady={(i) => setPreviewInfo({ triangles: i.triangles, ms: i.ms + spec.ms })} />
               </Suspense>
             ) : (
-              <div className="model-preview-empty muted">{building ? '모형 만드는 중…' : !showPreview ? '미리보기를 끈 상태' : "'모형 생성'을 누르면 여기에 3D로 보입니다"}</div>
+              <div className="model-preview-empty muted">
+                {building ? (
+                  '모형 만드는 중…'
+                ) : !showPreview ? (
+                  '미리보기를 끈 상태'
+                ) : specBusy ? (
+                  '3D 미리보기 만드는 중…'
+                ) : previewErr ? (
+                  <span className="error">미리보기를 만들지 못했습니다: {previewErr}</span>
+                ) : previewStopped && previewModel ? (
+                  <>
+                    미리보기를 멈췄습니다{' '}
+                    <button type="button" className="btn small" onClick={() => setPreviewStopped(false)}>
+                      미리보기 만들기
+                    </button>
+                  </>
+                ) : (
+                  "'모형 생성'을 누르면 여기에 3D로 보입니다"
+                )}
+              </div>
             )}
           </main>
         </div>
