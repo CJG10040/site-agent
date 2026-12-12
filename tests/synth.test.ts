@@ -387,3 +387,43 @@ describe('저장·옮기기 (예전 프로젝트가 깨지지 않음)', () => {
     expect(none.synth.findings).toBeNull()
   })
 })
+
+// ───────────────────────── 자리 (2026-12-13 사용자 지적: 분석 후보 위치가 안 맞음) ─────────────────────────
+
+describe('기호 자리', () => {
+  test('편집 화면 그리기 층 = 바탕 그림 크기 (A3 가로 판형 1414 × 1000에서 오른쪽으로 밀리던 것)', async () => {
+    const { svgViewSize } = await import('../src/diagrams/synthStage')
+    const side = await renderPanel(SYNTH_PANEL, d, DEFAULT_SETTINGS, '', '2026-12-01', null, { synth: { ...synthCtxFrom([], synthState()), baseOnly: true } })
+    expect(svgViewSize(side.svg)).toEqual({ W: 1414, H: 1000 })
+    const bottom = await renderPanel(SYNTH_PANEL, d, { ...DEFAULT_SETTINGS, sheetLayout: 'bottom' }, '', '2026-12-01', null, { synth: { ...synthCtxFrom([], synthState()), baseOnly: true } })
+    expect(svgViewSize(bottom.svg).W).toBe(1000)
+  })
+
+  test('분석 후보는 모두 도판 틀(반경) 안', () => {
+    for (const R of [d.R, 150]) {
+      const all = synthCandidates({ ...d, wind: WIND, env: ENV, ngii: NGII }, { R, terrain: TERRAIN, year: 2026 }).flatMap((g) => g.items)
+      for (const c of all) for (const p of c.item.pts) expect(bearingTo(p).r, `${c.key} (반경 ${R}m)`).toBeLessThanOrEqual(R * 1.001)
+    }
+  })
+
+  test('같은 곳에 몰린 기호의 글은 서로 비켜 놓임 (겹치지 않음)', async () => {
+    const { textWidth } = await import('../src/diagrams/compose')
+    const f = makeFrame(d.center[0], d.center[1], d.R, 'circle')
+    const names = ['광주종합버스터미널 정류장', '광천터미널 정류장', '역전 정류장', '차 소리 (32m 길)']
+    const items: SynthItem[] = names.map((label, i) => ({ id: `p${i}`, kind: 'point', sym: 'node', pts: [ll(i * 3, 0)], tone: 'neutral', label }))
+    const svg = synthItemsSvg(items, f, {}, null, false)
+    const boxes = [...svg.matchAll(/<text x="([\d.]+)" y="([\d.]+)" font-size="([\d.]+)"[^>]*text-anchor="start"[^>]*>([^<]+)<\/text>/g)].map(([, x, y, fs, t]) => {
+      const s = Number(fs)
+      return [Number(x), Number(y) - s * 0.9, Number(x) + textWidth(t, s), Number(y) + s * 0.25]
+    })
+    expect(boxes.length).toBe(4)
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const [a, b] = [boxes[i], boxes[j]]
+        const ov = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]))
+        expect(ov, `${names[i]} ↔ ${names[j]}`).toBe(0)
+      }
+    // 같은 입력 → 같은 자리
+    expect(synthItemsSvg(items, f, {}, null, false)).toBe(svg)
+  })
+})

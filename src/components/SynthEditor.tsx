@@ -8,6 +8,7 @@ import { makeFrame } from '../diagrams/frame'
 import { ORDERED_PANELS, panelNumber } from '../diagrams/panels'
 import { paletteFor, paletteKey } from '../diagrams/palette'
 import { collectedDate, panelFileName, renderPanel } from '../diagrams/render'
+import { svgViewSize } from '../diagrams/synthStage'
 import { CARD_TYPE_LABEL, evidenceOf, evidenceText, hasEvidence, itemName, needsEvidence, NOT_MAP_PANELS, SYNTH_DEFAULT, SYNTH_PANEL, synthCtxOf, synthItemsSvg, TONES } from '../diagrams/synth'
 import { MANY_SYMBOLS } from '../diagrams/synthCandidates'
 import { symNo } from '../diagrams/synthPrompt'
@@ -62,7 +63,7 @@ export default function SynthEditor({ project, update, config }: Props) {
   const [placingCard, setPlacingCard] = useState<string | null>(null)
   const [leaderFor, setLeaderFor] = useState<string | null>(null)
   const [dragItems, setDragItems] = useState<SynthItem[] | null>(null)
-  const [base, setBase] = useState<{ url: string; H: number } | null>(null)
+  const [base, setBase] = useState<{ url: string; W: number; H: number } | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   /** 분석 후보 미리 보기 (넣기 전) */
   const [preview, setPreview] = useState<SynthItem[]>([])
@@ -110,9 +111,9 @@ export default function SynthEditor({ project, update, config }: Props) {
       const t = TERRAIN_BASES.has(state.base) ? await analyzeTerrain(data.center, data.boundary, data.R, await fineTerrainAsync(data.ngii, data.center, fineHalfFor(data.R))).catch(() => null) : null
       const r = await renderPanel(SYNTH_PANEL, data, settings, config.key, collectedDate(project), t, { synth: { ...synth, baseOnly: true } })
       if (!alive) return
-      const m = r.svg.match(/viewBox="0 0 [\d.]+ ([\d.]+)"/)
+      const size = svgViewSize(r.svg)
       url = URL.createObjectURL(svgBlob(r.svg))
-      setBase({ url, H: m ? Number(m[1]) : 1300 })
+      setBase({ url, ...size })
     })()
     return () => {
       alive = false
@@ -373,7 +374,7 @@ export default function SynthEditor({ project, update, config }: Props) {
             <svg
               ref={svgRef}
               className={`synth-overlay tool-${tool}`}
-              viewBox={`0 0 1000 ${base.H}`}
+              viewBox={`0 0 ${base.W} ${base.H}`}
               fontFamily={FONT}
               onPointerDown={onDown}
               onPointerMove={onMove}

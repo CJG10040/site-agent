@@ -160,6 +160,14 @@ function clipToCircle(pl: XY[], r: number): XY[] {
   return pieces.filter((x) => x.length >= 2).sort((a, b) => len(b) - len(a))[0] ?? []
 }
 
+/** 면을 도판 틀 안으로: 반경 r 밖의 꼭짓점을 틀 가장자리로 당김 (틀 밖 부분은 어차피 잘려 보이지 않음 — 글 자리가 틀 밖으로 나가지 않게) */
+function clampToCircle(poly: XY[], r: number): XY[] {
+  return poly.map((p) => {
+    const d = Math.hypot(p[0], p[1])
+    return d > r ? ([(p[0] / d) * r, (p[1] / d) * r] as XY) : p
+  })
+}
+
 function hull(pts: XY[]): XY[] {
   const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1])
   if (p.length < 3) return p
@@ -385,7 +393,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
           cand(`shadow:${i}:${who}`, '기후', `동지 정오 그림자 — ${who} (대지의 ${pct(s.share)})`, {
             kind: 'area',
             sym: 'zone',
-            pts: toLL(simplify(s.hullXY, 1)),
+            pts: toLL(simplify(clampToCircle(s.hullXY, R * 0.98), 1)),
             label: `동지 12시 그림자 · ${who}`,
             evidence: { cards: [], panels: ['sun'] },
             basis: `동지 12시 해 고도 ${r0(w12.alt12)}° · ${who}${s.floors ? `(${s.floors}층` : '('}약 ${r0(s.h)}m) 그림자가 대지의 약 ${pct(s.share)}를 덮음 — 높이는 ${HEIGHT_SHORT}, 지형·나무는 빼고 어림`,
@@ -732,8 +740,9 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
   greens.slice(0, 2).forEach((x, i) => {
     const what = x.a.extra.kind === 'river' ? '하천' : '공원·녹지'
     const name = x.a.name.trim() || what
-    let pl = simplify(x.pl, 2)
-    if (pl.length > 60) pl = simplify(x.pl, 6)
+    const inside = clampToCircle(x.pl, R * 0.98)
+    let pl = simplify(inside, 2)
+    if (pl.length > 60) pl = simplify(inside, 6)
     add(
       cand(`green:${i}:${name}`, '도시·시선', `${what} — ${name} (${r0(x.dc)}m)`, {
         kind: 'area',
