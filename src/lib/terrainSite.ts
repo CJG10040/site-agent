@@ -7,6 +7,7 @@ import { utmkToWgs84 } from './proj'
 import { sampleAt, terrainAround, type TerrainGrid } from './terrain'
 import { attachGrids, type AnalyzeJob, type SentAnalysis } from './terrainAnalyze'
 import type { AnalyzeReply } from './terrainSite.worker'
+import { workerLoadFailed } from './siteVersion'
 
 export { FLAT_DEG, SLOPE_BINS } from './terrainAnalyze'
 const DIR8 = ['북', '북동', '동', '남동', '남', '남서', '서', '북서']
@@ -86,7 +87,7 @@ function analyzeInWorker(base: TerrainGrid | null, fine: TerrainGrid | null, cen
     w.onmessageerror = () => fail('보낸 자료를 읽지 못했습니다')
     w.onerror = (ev) => {
       ev.preventDefault()
-      fail(ev.message || '일꾼 파일을 불러오지 못했습니다')
+      fail(ev.message || workerLoadFailed('지형 분석'))
     }
     const job: AnalyzeJob = { base, fine, center, boundary, radiusM }
     try {

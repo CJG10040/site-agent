@@ -5,6 +5,7 @@ import type { Model3dmInput, Model3dmMessage } from './model3dm.worker'
 import { packModel } from './modelTransfer'
 import type { SiteModel } from './siteModel'
 import type { ExportMeta, ExportStep, RenderOptions } from './to3dm'
+import { checkSiteUpdate } from '../lib/siteVersion'
 
 async function onMainThread(m: SiteModel, meta: ExportMeta, onStep: ExportStep | undefined, ro: RenderOptions): Promise<Uint8Array> {
   const { siteModelTo3dm } = await import('./to3dm')
@@ -47,6 +48,7 @@ export function siteModelTo3dmInWorker(m: SiteModel, meta: ExportMeta, onStep?: 
       // 일꾼 파일을 못 불러온 것이면(아직 시작 전) 화면 쪽에서 다시
       if (!started) {
         console.warn('라이노 일꾼 파일을 불러오지 못해 화면 쪽에서 만듦', ev.message)
+        void checkSiteUpdate()
         onMainThread(m, meta, onStep, ro).then(resolve, reject)
       } else reject(new Error(ev.message || '라이노 파일을 만드는 중 오류가 났습니다'))
     }

@@ -2,6 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useState, type ComponentType } 
 import { Monitor, Moon, Sun } from 'lucide-react'
 import Stepper from './components/Stepper'
 import PreviewBanner from './components/PreviewBanner'
+import ScreenErrorBoundary from './components/ScreenErrorBoundary'
+import UpdateBanner from './components/UpdateBanner'
 import { useHashRoute } from './lib/hashRoute'
 import { THEME_LABEL, useTheme } from './lib/theme'
 import { downloadBlob, nowIso } from './model/project'
@@ -160,6 +162,7 @@ export default function App() {
   return (
     <div className="app">
       <PreviewBanner />
+      <UpdateBanner />
       <header className="topbar">
         <button type="button" className="brand" onClick={() => navigate({ name: 'home' })} aria-label="프로젝트 목록으로">
           {/* 표지: 필지 경계선 하나와 대지 중심점 하나 */}
@@ -233,6 +236,7 @@ export default function App() {
             <div className="workspace">
               <Stepper project={project} current={step} onSelect={go} />
               <main className="workspace-main" key={step}>
+                <ScreenErrorBoundary>
                 <Suspense fallback={<ScreenLoading />}>
                 {step === 'brief' && <BriefStep project={project} update={update} onNext={() => go('question')} />}
                 {step === 'question' && <QuestionStep project={project} update={update} onNext={() => go('site')} />}
@@ -272,6 +276,7 @@ export default function App() {
                 {step === 'model' && <ModelStep project={project} update={update} config={config} keys={keys} onGoData={() => go('data')} onGoSite={() => go('site')} />}
                 {step === 'law' && <LawStep project={project} update={update} onGoData={() => go('data')} onGoDiagrams={() => go('diagrams')} />}
                 </Suspense>
+                </ScreenErrorBoundary>
               </main>
             </div>
           )}

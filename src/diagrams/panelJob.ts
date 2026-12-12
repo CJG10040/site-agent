@@ -11,6 +11,7 @@ import type { PanelJob, PanelReply, Ref } from './panelWork'
 import { fillRasters } from './rasterPng'
 import type { RenderedPanel, RenderExtra } from './render'
 import type { DiagramSettings } from '../model/types'
+import { workerLoadFailed } from '../lib/siteVersion'
 
 /**
  * 일꾼이 아니라 화면에서 그리는 도판 (일부러 — 오류 대체가 아님):
@@ -41,7 +42,7 @@ export class PanelWorker {
     this.w.onmessageerror = () => this.fail(new Error('도판 일꾼이 보낸 그림을 읽지 못했습니다'))
     this.w.onerror = (ev) => {
       ev.preventDefault()
-      this.fail(new Error(`도판 일꾼 오류: ${ev.message || '일꾼 파일을 불러오지 못했습니다'}`))
+      this.fail(new Error(ev.message ? `도판 일꾼 오류: ${ev.message}` : workerLoadFailed('도판')))
     }
   }
 

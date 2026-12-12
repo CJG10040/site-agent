@@ -4,6 +4,7 @@ import type { ContourSettings } from '../model/types'
 import { SHEET_MARGIN, type ContourInput, type ContourPlan } from './contour'
 import type { ContourMessage } from './contour.worker'
 import type { SiteModel, XY } from './siteModel'
+import { workerLoadFailed } from '../lib/siteVersion'
 
 export const DEFAULT_CONTOUR: ContourSettings = { scale: 500, thickness: 3, sheetW: 600, sheetH: 900, sizeMm: 0, roads: 'engrave' }
 export const SCALE_OPTIONS = [200, 300, 500, 1000, 2000]
@@ -101,7 +102,7 @@ export function runContour(inp: ContourInput, onProgress?: (text: string) => voi
     }
     w.onerror = (e) => {
       w.terminate()
-      reject(new Error(e.message || '계산 중 오류'))
+      reject(new Error(e.message || workerLoadFailed('등고선')))
     }
     w.postMessage(inp, [inp.z.buffer])
   })

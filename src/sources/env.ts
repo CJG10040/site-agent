@@ -14,6 +14,7 @@ import { arealRings, localProj } from '../lib/xy'
 import type { Project } from '../model/types'
 import type { VWorldConfig } from './vworld'
 import { DIR16, prevailing } from './wind'
+import { workerLoadFailed } from '../lib/siteVersion'
 
 export const FLOOR_M = 3
 /** 층수를 모르는 건물 높이 */
@@ -106,7 +107,7 @@ function run(job: EnvJob, onProgress: (t: string) => void): Promise<EnvOutput> {
     }
     w.onerror = (e) => {
       w.terminate()
-      reject(new Error(e.message || '계산 중 오류'))
+      reject(new Error(e.message || workerLoadFailed('환경 계산')))
     }
     w.postMessage(job)
   })
