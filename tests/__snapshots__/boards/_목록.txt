@@ -1,0 +1,58 @@
+01 aerial 항공사진 — 빈 도판
+02 zoning 용도지역 — 그림
+03 districts 구역·지구 — 그림
+04 facilities 도시계획시설 — 그림
+05 cadastral 지적 — 그림
+06 plotsize 필지 규모 — 그림
+07 landuse 토지이용 현황 — 빈 도판
+08 jimok 지목 현황 — 그림
+09 law 법규 개요 (건폐율·용적률·정북 일조) — 오류 — document is not defined
+10 envelope 건축 가능 영역 (참고) — 빈 도판
+11 blocks 가구 (길로 둘러싸인 블록) — 빈 도판
+12 terrain 지형·등고선 — 빈 도판
+13 slopeWater 경사도·물길 — 빈 도판
+14 aspect 사면 방향(향) — 빈 도판
+15 sectionA 단면 1 (남북) — 그림
+16 sectionB 단면 2 (동서) — 그림
+17 figure 건물 (피겨-그라운드) — 그림
+18 use 건축물 용도 — 그림
+19 age 준공 연대 — 그림
+20 height 건축물 높이 (층수) — 그림
+21 high 고층 — 그림
+22 low 저층 — 그림
+23 density 밀도 (연면적) — 그림
+24 enclosure 가로 위요감 (D/H) — 그림
+25 viewshed 높이별 가시권 — 빈 도판
+26 green 공원·녹지·하천 — 그림
+27 roads 도로 위계 (폭) — 그림
+28 transit 철도·지하철·버스 — 그림
+29 choiceWalk 선택도 (걷는 규모 800m) — 빈 도판
+30 choiceWide 선택도 (넓은 규모) — 빈 도판
+31 walkshed 도보권 (5·10·15분) — 빈 도판
+32 speed 도로 혼잡 (거시, 제한속도 대비) — 빈 도판
+33 speedLocal 대지 주변 차량 속도 (미시, 보행 체감) — 빈 도판
+34 sun 태양 궤적·그림자 — 그림
+35 wind 바람장미 — 빈 도판
+36 sunSite 일조시간 (대지 주변) — 빈 도판
+37 sunWide 일조시간 (반경 전체) — 빈 도판
+38 skyDome 대지에서 올려다본 하늘 — 빈 도판
+39 svfMap 천공률 지도 (하늘이 보이는 비율) — 빈 도판
+40 windSummer 바람 흐름 실험 (여름, 보행 높이) — 빈 도판
+41 windWinter 바람 흐름 실험 (겨울, 보행 높이) — 빈 도판
+42 heat 여름 열쾌적 실험 (UTCI) — 빈 도판
+43 noise 교통소음 추정 (실험) — 오류 — document is not defined
+44 population 집계구 인구밀도 — 그림
+45 stores 상가 업종 — 그림
+46 storesTime 상가 낮·밤 성격 — 그림
+47 storesCompare 대지 주변 vs 동네 업종 — 그림
+48 poi 생활 시설 (걸어서 가장 가까운 곳) — 그림
+49 poiReach 생활권 (걸어서 5·10·15분 안) — 그림
+50 scaleIssues 스케일별 주요 이슈 (대한민국 → 대지 주변) — 빈 도판
+51 observations 현장 관찰 위치 — 빈 도판
+52 overlay1 겹쳐 보기 1 — 빈 도판
+53 overlay2 겹쳐 보기 2 — 빈 도판
+54 overlay3 겹쳐 보기 3 — 빈 도판
+55 exploded 분해 다이어그램 — 그림
+56 synth 종합 다이어그램 — 빈 도판
+57 compareSun 설계안 비교: 일조시간 (대지 주변) — 빈 도판
+58 compare3d 설계안 비교: 3D 매스 — 빈 도판
