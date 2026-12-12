@@ -3,12 +3,12 @@
 import { contours } from 'd3-contour'
 import type { Position } from 'geojson'
 import type { Areal } from './geo'
-import { utmkToWgs84, wgs84ToUtmk } from './proj'
-import { sampleAt, slopeAspect, smooth, terrainAround, type TerrainGrid } from './terrain'
-import { compositeGrid } from './terrainFine'
+import { utmkToWgs84 } from './proj'
+import { sampleAt, terrainAround, type TerrainGrid } from './terrain'
+import { attachGrids, type AnalyzeJob, type SentAnalysis } from './terrainAnalyze'
+import type { AnalyzeReply } from './terrainSite.worker'
 
-export const SLOPE_BINS = [5, 10, 15, 20] // 경계(°): 0–5, 5–10, 10–15, 15–20, 20 이상
-export const FLAT_DEG = 3 // 이보다 완만하면 경사 방향을 칠하지 않음
+export { FLAT_DEG, SLOPE_BINS } from './terrainAnalyze'
 const DIR8 = ['북', '북동', '동', '남동', '남', '남서', '서', '북서']
 
 /** 대지 안 높낮이 차 표현 (10m 격자로는 1m 미만 차이를 가리기 어려움) */
@@ -66,22 +66,36 @@ function gridId(g: TerrainGrid | null): string {
   return String(id)
 }
 
-function insideRing(x: number, y: number, ring: Position[]): boolean {
-  let inside = false
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i]
-    const [xj, yj] = ring[j]
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside
-  }
-  return inside
-}
-
-function polygons5179(b: Areal): Position[][][] {
-  const polys = b.type === 'Polygon' ? [b.coordinates] : b.coordinates
-  return polys.map((p) => p.map((ring) => ring.map(([lon, lat]) => wgs84ToUtmk(lon, lat))))
-}
-
 const cache = new Map<string, Promise<TerrainAnalysis | null>>()
+
+/** 분석 계산을 일꾼에서 (하나 띄워 쓰고 닫음). 일꾼 오류는 그대로 알림 — 화면에서 몰래 다시 계산하지 않음 */
+function analyzeInWorker(base: TerrainGrid | null, fine: TerrainGrid | null, center: [number, number], boundary: Areal, radiusM: number): Promise<SentAnalysis | null> {
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL('./terrainSite.worker.ts', import.meta.url), { type: 'module' })
+    const fail = (message: string) => {
+      w.terminate()
+      const e = new Error(`지형 분석 일꾼 오류: ${message}`)
+      console.error(e)
+      reject(e)
+    }
+    w.onmessage = (ev: MessageEvent<AnalyzeReply>) => {
+      w.terminate()
+      if (ev.data.ok) resolve(ev.data.t)
+      else fail(ev.data.message)
+    }
+    w.onmessageerror = () => fail('보낸 자료를 읽지 못했습니다')
+    w.onerror = (ev) => {
+      ev.preventDefault()
+      fail(ev.message || '일꾼 파일을 불러오지 못했습니다')
+    }
+    const job: AnalyzeJob = { base, fine, center, boundary, radiusM }
+    try {
+      w.postMessage(job)
+    } catch (e) {
+      fail(e instanceof Error ? e.message : String(e))
+    }
+  })
+}
 
 export function analyzeTerrain(center: [number, number], boundary: Areal, radiusM: number, fine: TerrainGrid | null = null): Promise<TerrainAnalysis | null> {
   const key = `${center[0].toFixed(6)},${center[1].toFixed(6)},${radiusM},${JSON.stringify(boundary).length},${gridId(fine)}`
@@ -89,122 +103,8 @@ export function analyzeTerrain(center: [number, number], boundary: Areal, radius
   if (!p) {
     p = (async () => {
       const base = await terrainAround(center[0], center[1], radiusM)
-      // 수치지도가 있으면 5m 칸으로 섞고(대지 주변 2m 자료) 평활하지 않는다 — 옹벽 단차가 남도록
-      const grid = fine ? compositeGrid(base, fine, center, radiusM + 150, 5) : base
-      if (!grid) return null
-      const s10 = fine ? Float32Array.from(grid.z) : smooth(grid, 10)
-      const s50 = smooth(grid, 25) // 표준편차 25m ≈ 폭 50m 평활
-      const { slope, aspect } = slopeAspect(grid, s50)
-      const [cx, cy] = wgs84ToUtmk(center[0], center[1])
-      const z0 = sampleAt(grid, s10, cx, cy)
-      if (!Number.isFinite(z0)) return null
-      const rel = new Float32Array(s10.length)
-      for (let i = 0; i < s10.length; i++) rel[i] = s10[i] - z0
-      const polys = polygons5179(boundary)
-      let high: TerrainAnalysis['high'] = null
-      let low: TerrainAnalysis['low'] = null
-      let siteMin = Infinity
-      let siteMax = -Infinity
-      let slopeSum = 0
-      let ex = 0
-      let ey = 0
-      let siteCells = 0
-      let inRadius = 0
-      let valid = 0
-      const share = [0, 0, 0, 0, 0]
-      for (let r = 0; r < grid.ny; r++)
-        for (let c = 0; c < grid.nx; c++) {
-          const x = grid.x0 + (c + 0.5) * grid.cell
-          const y = grid.y0 - (r + 0.5) * grid.cell
-          if (Math.hypot(x - cx, y - cy) > radiusM) continue
-          inRadius++
-          const k = r * grid.nx + c
-          const v = rel[k]
-          if (Number.isNaN(v)) continue
-          valid++
-          if (!high || v > high.rel) high = { rel: v, lon: x, lat: y }
-          if (!low || v < low.rel) low = { rel: v, lon: x, lat: y }
-          const sl = slope[k]
-          if (!Number.isNaN(sl)) share[SLOPE_BINS.filter((b) => sl >= b).length]++
-          const inSite = polys.some((poly) => insideRing(x, y, poly[0]) && !poly.slice(1).some((h) => insideRing(x, y, h)))
-          if (inSite) {
-            siteCells++
-            siteMin = Math.min(siteMin, grid.z[k])
-            siteMax = Math.max(siteMax, grid.z[k])
-            if (!Number.isNaN(sl)) {
-              slopeSum += sl
-              const a = (aspect[k] * Math.PI) / 180
-              ex += Math.sin(a) * sl
-              ey += Math.cos(a) * sl
-            }
-          }
-        }
-      // 대지가 너무 작아 칸이 없으면 중심 칸으로
-      if (siteCells === 0) {
-        const k = Math.round((grid.y0 - cy) / grid.cell - 0.5) * grid.nx + Math.round((cx - grid.x0) / grid.cell - 0.5)
-        siteCells = 1
-        siteMin = siteMax = grid.z[k]
-        slopeSum = slope[k] || 0
-        const a = ((aspect[k] || 0) * Math.PI) / 180
-        ex = Math.sin(a) * (slope[k] || 0)
-        ey = Math.cos(a) * (slope[k] || 0)
-      }
-      // 세밀 지형이 있으면 대지 안 높낮이 차는 2m 칸으로 다시 잰다
-      if (fine) {
-        let lo = Infinity
-        let hi = -Infinity
-        let n = 0
-        for (const poly of polys) {
-          const xs = poly[0].map((p) => p[0])
-          const ys = poly[0].map((p) => p[1])
-          const i0 = Math.max(0, Math.floor((Math.min(...xs) - fine.x0) / fine.cell))
-          const i1 = Math.min(fine.nx - 1, Math.ceil((Math.max(...xs) - fine.x0) / fine.cell))
-          const j0 = Math.max(0, Math.floor((fine.y0 - Math.max(...ys)) / fine.cell))
-          const j1 = Math.min(fine.ny - 1, Math.ceil((fine.y0 - Math.min(...ys)) / fine.cell))
-          for (let j = j0; j <= j1; j++)
-            for (let i = i0; i <= i1; i++) {
-              const x = fine.x0 + (i + 0.5) * fine.cell
-              const y = fine.y0 - (j + 0.5) * fine.cell
-              if (!insideRing(x, y, poly[0]) || poly.slice(1).some((h) => insideRing(x, y, h))) continue
-              const v = fine.z[j * fine.nx + i]
-              if (Number.isNaN(v)) continue
-              lo = Math.min(lo, v)
-              hi = Math.max(hi, v)
-              n++
-            }
-        }
-        if (n) {
-          siteMin = lo
-          siteMax = hi
-        }
-      }
-      const toLonLat = (o: { rel: number; lon: number; lat: number } | null) => {
-        if (!o) return null
-        const [lon, lat] = utmkToWgs84(o.lon, o.lat)
-        return { rel: o.rel, lon, lat }
-      }
-      const meanSlope = slopeSum / siteCells
-      const totalShare = share.reduce((a, b) => a + b, 0)
-      return {
-        grid,
-        z0,
-        rel,
-        slope,
-        aspect,
-        center,
-        radiusM,
-        high: toLonLat(high),
-        low: toLonLat(low),
-        site: {
-          range: Number.isFinite(siteMax - siteMin) ? siteMax - siteMin : 0,
-          meanSlope,
-          aspect: meanSlope >= FLAT_DEG ? ((Math.atan2(ex, ey) * 180) / Math.PI + 360) % 360 : null,
-          cells: siteCells,
-        },
-        slopeShare: share.map((n) => (totalShare ? n / totalShare : 0)),
-        coverage: inRadius ? valid / inRadius : 0,
-        fine,
-      }
+      // 계산은 일꾼에서 (2026-12-12 — 화면이 멈추지 않게). 격자는 화면에 있는 것을 그대로 다시 붙임 (예전과 같은 객체)
+      return attachGrids(await analyzeInWorker(base, fine, center, boundary, radiusM), base, fine)
     })()
     cache.set(key, p)
   }
