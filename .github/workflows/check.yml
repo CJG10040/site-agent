@@ -1,0 +1,29 @@
+# 합치기 요청(PR)마다 빌드(타입 검사 포함)와 자동 시험을 돌립니다 (2026-12-12 작업 방식 2단계).
+# 사이트에 올리지 않고 확인만 함 — 배포는 deploy.yml(main에 올렸을 때).
+# 비밀 값을 쓰지 않으므로 조례 표·잠근 인증키 없이 빌드함.
+name: Check (build + test)
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
