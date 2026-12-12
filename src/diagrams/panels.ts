@@ -37,6 +37,7 @@ import { SECTION_PANELS } from './panelsSection'
 import { SYNTH_PANEL, type SynthCtx } from './synth'
 import { terrainSourceNote } from '../lib/terrain'
 import { RAIL_KIND_LABEL, type RailKind } from '../lib/rail'
+import { newPixels, pngHref } from './rasterPng'
 
 export interface PanelCtx {
   d: DiagramData
@@ -1480,12 +1481,7 @@ function frameAffine(c: PanelCtx) {
 /** 지형 높이 단계 그림. 14-B: 매끄럽게(보간한 높이로 단계) + 음영 기복(북서쪽 빛) */
 function terrainRaster(c: PanelCtx, t: TerrainAnalysis, colorOf: (v: number) => string | null, values: ArrayLike<number> = t.rel, nearest = false): string {
   const S = MAP_R * 2
-  const canvas = document.createElement('canvas')
-  canvas.width = S
-  canvas.height = S
-  const g = canvas.getContext('2d')
-  if (!g) return ''
-  const img = g.createImageData(S, S)
+  const img = newPixels(S, S)
   const A = frameAffine(c)
   const grid = t.grid
   // 범주 값(향 방위 등)은 섞으면 뜻이 없어 늘 칸 그대로
@@ -1521,8 +1517,7 @@ function terrainRaster(c: PanelCtx, t: TerrainAnalysis, colorOf: (v: number) => 
       img.data[o + 2] = b
       img.data[o + 3] = 255
     }
-  g.putImageData(img, 0, 0)
-  return `<image href="${canvas.toDataURL('image/png')}" x="${MAP_CX - MAP_R}" y="${MAP_CY - MAP_R}" width="${S}" height="${S}" preserveAspectRatio="none"/>`
+  return `<image href="${pngHref(img)}" x="${MAP_CX - MAP_R}" y="${MAP_CY - MAP_R}" width="${S}" height="${S}" preserveAspectRatio="none"/>`
 }
 
 function contourSvg(c: PanelCtx, t: TerrainAnalysis, interval?: number): { svg: string; step: number | null } {

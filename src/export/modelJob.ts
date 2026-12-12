@@ -2,21 +2,14 @@
 // 일 하나마다 일꾼을 띄우고 끝나면 닫는다(콘타·라이노 일꾼과 같은 방식). 멈추기 = 일꾼째 닫기.
 // 일꾼에서 난 오류는 그대로 알림 — 화면 쪽에서 몰래 다시 계산하지 않음 (예전에 그런 대체 경로가 다리 상판을 못 넘기는 문제를 가렸음).
 
+import { isCancelled, JobCancelled } from '../lib/jobCancel'
 import type { TerrainGrid } from '../lib/terrain'
 import { packModel, unpackModel } from './modelTransfer'
 import type { ModelJob, ModelReply } from './modelWork'
 import type { PreviewSpec } from './previewMesh'
 import type { ModelData, SiteModel } from './siteModel'
 
-/** 학생이 '멈추기'를 눌러 그만둔 일 (오류로 알리지 않음) */
-export class JobCancelled extends Error {
-  constructor() {
-    super('멈춤')
-    this.name = 'JobCancelled'
-  }
-}
-
-export const isCancelled = (e: unknown): boolean => e instanceof JobCancelled
+export { isCancelled, JobCancelled }
 
 function runJob(job: ModelJob, signal?: AbortSignal): Promise<ModelReply> {
   return new Promise<ModelReply>((resolve, reject) => {

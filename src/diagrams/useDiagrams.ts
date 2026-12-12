@@ -23,6 +23,8 @@ import { isOverlayId, OVERLAY_IDS, overlaySpec } from './overlay'
 import { EXPLODED_ID, explodedAz, explodedLayers, SITE_LAYER } from './exploded'
 import { ORDERED_PANELS } from './panels'
 import { collectedDate, renderPanel, settingsOf, type RenderedPanel } from './render'
+import { drawsOnMain, PanelWorker } from './panelJob'
+import { isCancelled } from '../lib/jobCancel'
 import { panelRulesKey, rulesFor } from './panelRules'
 import { fontStyleBlob, svgBlobWithFont } from '../lib/fonts'
 import { lawCtxOf } from '../law/envelopeData'
@@ -244,6 +246,8 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
   const [queue, setQueue] = useState<string[]>([])
   const [terrain, setTerrain] = useState<TerrainAnalysis | null>(null)
   const [req, setReq] = useState<DrawRequest | null>(null)
+  /** 일꾼이 도판을 그리지 못한 까닭 (다음 생성 때 지움) */
+  const [drawError, setDrawError] = useState<string | null>(null)
   /** 저장소에서 그림을 꺼낸 뒤 다시 맞추기 */
   const [tick, setTick] = useState(0)
   const settingsRef = useRef(settings)
@@ -324,9 +328,12 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
       return
     }
     let alive = true
+    // 도판은 일꾼에서 그림 (2026-12-12 화면 멈춤 줄이기) — 이번 차례 동안 하나 열어 두고, 끝나거나 멈추면 닫음
+    let pw: PanelWorker | null = null
     const runReq = req
     void (async () => {
       setBusy(true)
+      setDrawError(null)
       setQueue(wantDraw.map((j) => j.def.id))
       const needsTerrain = wantDraw.some((j) => usesOf(j.def.id, settings).some((x) => TERRAIN_IDS.has(x)) || (j.def.id === 'synth' && TERRAIN_IDS.has(synth.state.base)))
       if (needsTerrain) setProgress({ done: 0, total: wantDraw.length, label: '지형 분석' })
@@ -341,7 +348,21 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
         if (!alive) return
         try {
           const pr = panel ? rulesFor(settings, def.id) : null
-          const r = await renderPanel(def, data, settings, vworldKey, date, t, def.id === 'synth' ? { synth, labels, panel: pr } : COMPARE_IDS.includes(def.id) ? { labels, scenarios: compareScenarios(), panel: pr } : { labels, panel: pr, law })
+          const extra = def.id === 'synth' ? { synth, labels, panel: pr } : COMPARE_IDS.includes(def.id) ? { labels, scenarios: compareScenarios(), panel: pr } : { labels, panel: pr, law }
+          let r: RenderedPanel
+          if (drawsOnMain(def.id, usesOf(def.id, settings), synth.state.base)) r = await renderPanel(def, data, settings, vworldKey, date, t, extra)
+          else {
+            try {
+              pw ??= new PanelWorker()
+              r = await pw.render(def, data, settings, vworldKey, date, t, extra)
+            } catch (e) {
+              // 멈춤이면 조용히, 일꾼 오류면 화면에 알리고 이번 차례를 그만둠 (화면에서 몰래 다시 그리지 않음)
+              if (!alive || isCancelled(e)) return
+              console.error(`도판 ${def.id}를 일꾼에서 그리지 못함`, e)
+              setDrawError(e instanceof Error ? e.message : String(e))
+              break
+            }
+          }
           // 패널 모드의 올린 글꼴은 그림 안에 넣어 화면에 보이게 (받는 SVG 글에는 이름만)
           const fontCss = pr?.font ? await fontStyleBlob(pr.font) : null
           const hit: CachedPanel = { ...r, url: URL.createObjectURL(fontCss ? svgBlobWithFont(r.svg, fontCss) : svgBlob(r.svg)), key, mode }
@@ -356,6 +377,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
         drawn++
         if (alive) setQueue((q) => q.filter((x) => x !== def.id))
       }
+      pw?.close()
       if (alive) {
         setBusy(false)
         setProgress(null)
@@ -365,6 +387,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
     })()
     return () => {
       alive = false
+      pw?.close()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobsSig, req, autoSig, data])
@@ -374,10 +397,13 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
     setReq((cur) => ({ all: !!cur?.all || !ids, ids: [...new Set([...(cur?.ids ?? []), ...(ids ?? [])])] }))
   }, [])
 
+  /** 멈추기 (2026-12-12 사용자 결정): 그리던 차례를 그만둠 — 다 그린 도판은 그대로 */
+  const stop = useCallback(() => setReq(null), [])
+
   /** 그린 적 없거나 그린 뒤 자료·설정이 바뀐 도판 */
   const stale = jobs.filter((j) => panels[j.def.id]?.key !== j.key && !cache.has(j.key)).map((j) => j.def.id)
 
-  return { data, settings, panels, busy, terrain, progress, stale, queue, generate }
+  return { data, settings, panels, busy, terrain, progress, stale, queue, generate, stop, drawError }
 }
 
 /** 그린 도판을 브라우저 저장소에 (실패해도 이 세션에서는 그대로 보임) */

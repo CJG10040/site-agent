@@ -13,6 +13,7 @@ import { MAP_CX, MAP_CY, MAP_R } from './frame'
 import { projOf, siteRingsXY } from './move'
 import { mix, monoShades, steps, zoningColor } from './palette'
 import type { PanelDef } from './panels'
+import { newPixels, pngHref } from './rasterPng'
 
 const fmt = (n: number, digits = 0) => n.toLocaleString('ko-KR', { maximumFractionDigits: digits })
 
@@ -141,12 +142,8 @@ export const LAW_PANEL: PanelDef = {
     let hasSetback = false
     if (sunZones.length) {
       const S = MAP_R * 2
-      const canvas = document.createElement('canvas')
-      canvas.width = S
-      canvas.height = S
-      const g = canvas.getContext('2d')
-      if (g) {
-        const img = g.createImageData(S, S)
+      {
+        const img = newPixels(S, S)
         const xs = rings.flat().map((q) => q[0])
         const ys = rings.flat().map((q) => q[1])
         const s = c.f.s
@@ -183,8 +180,7 @@ export const LAW_PANEL: PanelDef = {
             img.data[o + 2] = col[2]
             img.data[o + 3] = 235
           }
-        g.putImageData(img, 0, 0)
-        sunSvg = `<image href="${canvas.toDataURL('image/png')}" x="${MAP_CX - MAP_R}" y="${MAP_CY - MAP_R}" width="${S}" height="${S}" preserveAspectRatio="none"/>`
+        sunSvg = `<image href="${pngHref(img)}" x="${MAP_CX - MAP_R}" y="${MAP_CY - MAP_R}" width="${S}" height="${S}" preserveAspectRatio="none"/>`
       }
     }
     usedBands = new Set([...usedBands].sort((a, b) => a - b))

@@ -52,6 +52,15 @@ export function settingsOf(project: Project): DiagramSettings {
   return { ...DEFAULT_SETTINGS, ...(project.diagrams?.settings ?? {}) }
 }
 
+/** 도판 하나를 그릴 때 더 넘기는 것 (종합·설계안 비교·패널 모드·건축 가능 영역) */
+export interface RenderExtra {
+  synth?: SynthCtx | null
+  labels?: LabelEdit[]
+  scenarios?: { id: string; name: string; d: DiagramData; editedAt?: string }[]
+  panel?: PanelRules | null
+  law?: LawCtx | null
+}
+
 export interface RenderedPanel {
   id: string
   svg: string
@@ -75,7 +84,7 @@ export async function renderPanel(
   vworldKey: string,
   date: string,
   terrain: TerrainAnalysis | null = null,
-  extra: { synth?: SynthCtx | null; labels?: LabelEdit[]; scenarios?: { id: string; name: string; d: DiagramData; editedAt?: string }[]; panel?: PanelRules | null; law?: LawCtx | null } = {},
+  extra: RenderExtra = {},
 ): Promise<RenderedPanel> {
   // 겹쳐 보기는 아래 도판의 틀을 빌림
   const borrow = def.frameFrom?.(settings)
