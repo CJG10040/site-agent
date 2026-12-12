@@ -155,7 +155,7 @@ function sourceHint(project: Project, c: Card): string {
   return `${s.dataset_name}${s.time_range ? `, ${s.time_range}` : ''}`
 }
 
-function materialsBlock(project: Project): string {
+export function materialsBlock(project: Project): string {
   const lines: string[] = []
   const facts = project.cards.filter((c) => c.type === 'FACT' && c.status === 'confirmed')
   lines.push('## 확인된 사실 (공공데이터·문헌, 학생이 확인함)')
@@ -209,7 +209,7 @@ function materialsBlock(project: Project): string {
   return lines.join('\n')
 }
 
-function describeAiCard(c: Card): string {
+export function describeAiCard(c: Card): string {
   const f = c.fields ?? {}
   const head = `- ${c.id} [${f['구분'] === '관계' ? '관계' : TYPE_LABEL[c.type]}${f['관점'] ? `·${f['관점']}` : ''}${f['질문 유형'] ? `·${f['질문 유형']}` : ''}]`
   const body =

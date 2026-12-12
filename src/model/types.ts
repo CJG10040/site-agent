@@ -605,6 +605,8 @@ export type SynthSym =
   | 'keepout'
   | 'note'
   | 'card'
+  /** 해 궤적 (2026-12-12): 분석 후보에서만 들어옴 — 점선 호 + 일출·일몰 해 */
+  | 'sun'
 
 export interface SynthItem {
   id: string
@@ -631,6 +633,25 @@ export interface SynthItem {
   flip?: boolean
   /** 근거 (2판 12-B): 카드 번호와 도판 id. 카드 배지는 그 카드와 카드의 근거를 따로 적지 않아도 따라감 */
   evidence?: { cards: string[]; panels: string[] }
+  /** 분석 후보에서 넣은 기호 (2026-12-12): 후보 열쇠 — 같은 후보를 두 번 넣지 않게 */
+  from?: string
+  /** 분석 후보의 수치 근거 한 줄 (예: '겨울 북서풍 31% · 광주 관측소 6.2km, 2021~2025년') */
+  basis?: string
+}
+
+/** 핵심 발견 (2026-12-12): 근거 → 결과 → 대응 */
+export interface SynthFinding {
+  id: string
+  /** 근거 번호 (예: 'F-03, O-02, 도판 35') */
+  evidence: string
+  /** 대지에 무엇이 일어나는지 */
+  result: string
+  /** 설계가 할 수 있는 것 */
+  response: string
+  /** 이 발견과 이은 기호 id — 지도에 발견 번호 ①② */
+  items?: string[]
+  /** 챗봇 초안 그대로 (학생이 고치면 지움) */
+  draft?: boolean
 }
 
 export interface SynthState {
@@ -640,6 +661,14 @@ export interface SynthState {
   /** 도판 반경(m), null이면 수집 반경 */
   radius: number | null
   updatedAt: string
+  /** 주장 한 문장 (2026-12-12) */
+  claim?: string
+  /** 주장이 챗봇 초안 그대로인지 */
+  claimDraft?: boolean
+  /** 핵심 발견 3~5개 (2026-12-12) */
+  findings?: SynthFinding[]
+  /** 손그림 느낌 (2026-12-12): 기호 선만 살짝 흔들림 — 기호 id로 고정한 난수라 늘 같은 모양 */
+  sketch?: boolean
 }
 
 // ───────────────────────── Phase 11 보드 조판 ─────────────────────────
