@@ -4,7 +4,9 @@ dist/
 .env.*
 *.log
 .DS_Store
-.claude/
+# Claude 설정은 무시하되, 개발 서버 설정(launch.json)만 올림 — 새 세션 폴더(worktree)에도 있게 (2026-12-12)
+.claude/*
+!.claude/launch.json
 *.tsbuildinfo
 
 # 지형 원자료 (수 GB, 저장소에 올리지 않음)

@@ -1,0 +1,21 @@
+{
+  // 개발 서버 (Claude 앱의 미리보기 창). 세션 폴더(worktree)마다 따로 띄울 수 있게 번호는 앱이 빈 번호를 골라 PORT로 넘기고,
+  // vite.config.ts가 그 번호를 씀(autoPort). 원자료는 원래 폴더(C:\Claude\VWORLD)의 것을 개발 서버가 같은 주소로 내줌 — vite.config.ts
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "site-agent-dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev"],
+      "port": 5173,
+      "autoPort": true
+    },
+    {
+      "name": "site-agent-prod",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "preview"],
+      "port": 4173,
+      "autoPort": true
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import Dexie, { type EntityTable } from 'dexie'
 import type { Project } from './types'
 import type { PanelOutput } from '../diagrams/compose'
 import type { VersionRecord, VersionTrigger } from './versions'
+import { DB_NAME } from '../lib/previewMode'
 
 /** 현장 사진 — 프로젝트 문서와 따로 저장 (크기가 커서) */
 export interface PhotoRecord {
@@ -73,7 +74,8 @@ export interface PartRecord {
 const HEAVY = ['collected', 'designs'] as const
 type HeavyKey = (typeof HEAVY)[number]
 
-const db = new Dexie('site-agent') as Dexie & {
+// 미리보기 빌드는 'site-agent-preview' (lib/previewMode) — 실제 사이트의 프로젝트와 섞이지 않게
+const db = new Dexie(DB_NAME) as Dexie & {
   projects: EntityTable<Project, 'id'>
   photos: EntityTable<PhotoRecord, 'id'>
   versions: EntityTable<VersionRecord, 'id'>
