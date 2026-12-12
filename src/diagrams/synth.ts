@@ -6,6 +6,7 @@ import { cardTitle } from '../model/prompts'
 import type { Card, Project, SynthFinding, SynthItem, SynthState, SynthTone } from '../model/types'
 import type { LegendItem, PanelLayer, PanelOutput, Statement } from './compose'
 import { mix } from './palette'
+import type { DiagramData } from './data'
 import type { PanelCtx, PanelDef } from './panels'
 import { sketchSvg } from './sketch'
 import { SYM_ORDER, SYMS, symGlyph, symOf, synthItemsSvg, TONE_ORDER, TONES, weightGlyph, type SynthCard } from './synthSymbols'
@@ -86,7 +87,34 @@ export function synthCtxFrom(cardList: Card[], synth: SynthState | null): SynthC
 }
 
 /** 도판 바탕으로 쓰지 않는 것 (지도가 아닌 그림) */
-export const NOT_MAP_PANELS = new Set(['sectionA', 'sectionB', 'storesCompare', 'poiReach', 'skyDome', 'wind', 'synth', 'exploded', 'scaleIssues', 'envelope'])
+export const NOT_MAP_PANELS = new Set(['sectionA', 'sectionB', 'storesCompare', 'poiReach', 'skyDome', 'wind', 'synth', 'synthSite', 'exploded', 'scaleIssues', 'envelope'])
+
+// ───────────────────────── 두 스케일 (2026-12-13 사용자 결정) ─────────────────────────
+// 큰 스케일 = 도판 56(주변 전체 흐름, 반경은 수집 반경 또는 고른 반경), 작은 스케일 = 도판 57(대지 주변 — 입구·접도 등).
+// 예전 그림의 기호는 모두 큰 스케일. 주장·핵심 발견은 하나로(글은 도판 56에, 번호는 두 도판 지도에 각각).
+
+export type SynthScale = 'wide' | 'site'
+export const SYNTH_SITE_ID = 'synthSite'
+export const isSynthId = (id: string) => id === 'synth' || id === SYNTH_SITE_ID
+export const scaleOf = (it: Pick<SynthItem, 'scale'>): SynthScale => (it.scale === 'site' ? 'site' : 'wide')
+export const SITE_RADII = [100, 150, 200, 300, 400, 500]
+
+/** 작은 스케일 자동 반경: 대지가 틀의 약 절반을 채우게 (대지 꼭짓점의 가장 먼 거리 × 2, 최소 100m, 수집 반경 안) */
+export function autoSiteRadius(d: Pick<DiagramData, 'center' | 'boundary' | 'R'>): number {
+  const [lon0, lat0] = d.center
+  const kx = 111320 * Math.cos((lat0 * Math.PI) / 180)
+  const rings = d.boundary.type === 'Polygon' ? [d.boundary.coordinates[0]] : d.boundary.coordinates.map((p) => p[0])
+  const far = Math.max(0, ...rings.flat().map(([lon, lat]) => Math.hypot((lon - lon0) * kx, (lat - lat0) * 110574)))
+  const want = SITE_RADII.find((r) => r >= far * 2) ?? Math.ceil((far * 2) / 100) * 100
+  return Math.min(d.R, Math.max(100, want))
+}
+
+/** 이 스케일의 도판 반경(m) */
+export function synthRadius(d: Pick<DiagramData, 'center' | 'boundary' | 'R'>, state: Pick<SynthState, 'radius' | 'siteRadius'>, scale: SynthScale): number {
+  const r = scale === 'site' ? state.siteRadius : state.radius
+  if (r && r > 0) return Math.min(r, d.R)
+  return scale === 'site' ? autoSiteRadius(d) : d.R
+}
 
 function summaryOf(items: SynthItem[], cards: Record<string, SynthCard>, panelLabel?: (id: string) => string): string[] {
   return items.map((it) => {
@@ -147,20 +175,21 @@ function plainBase(c: PanelCtx): PanelLayer[] {
   ]
 }
 
-export const SYNTH_PANEL: PanelDef = {
-  id: 'synth',
-  title: '종합 다이어그램',
+function synthPanel(scale: SynthScale): PanelDef {
+  const site = scale === 'site'
+  return {
+  id: site ? SYNTH_SITE_ID : 'synth',
+  title: site ? '종합 다이어그램 (대지 주변)' : '종합 다이어그램',
   group: '종합',
-  needs: '⑧ 해석·가설 › 종합 다이어그램에서 카드를 놓고 흐름·경계·영역 같은 기호를 그리면 들어갑니다.',
-  frameR: (d, x) => {
-    const r = x?.synth?.state.radius
-    return r && r > 0 ? Math.min(r, d.R) : d.R
-  },
+  needs: site
+    ? '⑧ 해석·가설 › 종합 다이어그램 › 작은 스케일(대지 주변)에서 입구·접도·경계 같은 기호를 그리면 들어갑니다.'
+    : '⑧ 해석·가설 › 종합 다이어그램에서 카드를 놓고 흐름·경계·영역 같은 기호를 그리면 들어갑니다.',
+  frameR: (d, x) => synthRadius(d, x?.synth?.state ?? { radius: null }, scale),
   render: async (c): Promise<PanelOutput> => {
     const s = c.synth
-    const items = s?.state.items ?? []
+    const items = (s?.state.items ?? []).filter((i) => scaleOf(i) === scale)
     if (!s || (!items.length && !s.baseOnly)) {
-      return { layers: plainBase(c), legend: [], summary: [], caption: '', empty: '⑧ 해석·가설 › 종합 다이어그램에서 그리세요' }
+      return { layers: plainBase(c), legend: [], summary: [], caption: '', empty: site ? '⑧ 해석·가설 › 종합 다이어그램 › 작은 스케일에서 그리세요' : '⑧ 해석·가설 › 종합 다이어그램에서 그리세요' }
     }
     // 바탕
     let base: PanelLayer[] = plainBase(c)
@@ -198,8 +227,14 @@ export const SYNTH_PANEL: PanelDef = {
       legendTitle: hasCond && hasDir ? '먹색 = 대지의 조건 · 색 = 설계 방향' : hasDir ? '색 = 설계 방향' : '먹색 = 대지의 조건',
       legend,
       summary: summaryOf(items, s.cards, c.panelLabel),
-      statement: statementOf(s.state),
-      caption: `학생이 그린 종합 다이어그램 · 바탕: ${s.state.base === 'plain' ? '회색 건물·도로' : `${baseName} 도판(연하게)`}${nCards ? ` · 번호는 ⑧ 해석·가설의 카드(${nCards}장)` : ''}${nCand ? ` · 먹색 기호 ${nCand}개는 분석 결과에서 골라 넣음(수치 근거는 요약)` : ''}${nEv.total ? ` · 근거를 이은 기호 ${nEv.linked}/${nEv.total}개` : ''} · 해석이며 사실이 아님 — 근거는 카드의 출처와 도판을 볼 것`,
+      // 주장·발견 글은 큰 스케일 도판에만 (작은 스케일은 지도 위 번호만)
+      statement: site ? undefined : statementOf(s.state),
+      caption: `학생이 그린 종합 다이어그램${site ? ' (대지 주변 — 큰 흐름은 도판 56)' : ''} · 바탕: ${s.state.base === 'plain' ? '회색 건물·도로' : `${baseName} 도판(연하게)`}${nCards ? ` · 번호는 ⑧ 해석·가설의 카드(${nCards}장)` : ''}${nCand ? ` · 먹색 기호 ${nCand}개는 분석 결과에서 골라 넣음(수치 근거는 요약)` : ''}${nEv.total ? ` · 근거를 이은 기호 ${nEv.linked}/${nEv.total}개` : ''} · 해석이며 사실이 아님 — 근거는 카드의 출처와 도판을 볼 것`,
     }
   },
+  }
 }
+
+export const SYNTH_PANEL: PanelDef = synthPanel('wide')
+/** 작은 스케일 (대지 주변, 2026-12-13) */
+export const SYNTH_SITE_PANEL: PanelDef = synthPanel('site')

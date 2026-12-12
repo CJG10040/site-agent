@@ -5,7 +5,7 @@ import { boardSettingsOf, paperSize } from '../diagrams/board'
 import { svgToPng } from '../diagrams/export'
 import { ORDERED_PANELS, panelNumber } from '../diagrams/panels'
 import { panelFileName, panelLabel, settingsOf } from '../diagrams/render'
-import { evidenceOf, evidenceText, findingsOf, hasEvidence, itemName, needsEvidence, synthCtxOf } from '../diagrams/synth'
+import { evidenceOf, evidenceText, findingsOf, hasEvidence, isSynthId, itemName, needsEvidence, synthCtxOf } from '../diagrams/synth'
 import { symOf, SYMS, TONES } from '../diagrams/synthSymbols'
 import { useDiagrams, visiblePanelIds } from '../diagrams/useDiagrams'
 import { formatObservedAt, timeBand } from '../lib/photos'
@@ -456,8 +456,8 @@ export default function ReportStep({ project, update, config }: Props) {
               )
             })}
           </div>
-          {diagrams.some((d) => d.id === 'synth') && <SynthStatementTable project={project} />}
-          {diagrams.some((d) => d.id === 'synth') && <SynthEvidenceTable project={project} />}
+          {diagrams.some((d) => isSynthId(d.id)) && <SynthStatementTable project={project} />}
+          {diagrams.some((d) => isSynthId(d.id)) && <SynthEvidenceTable project={project} />}
           {(editsOf(project).hides.length > 0 || editsOf(project).labels.length > 0) && (
             <div className="report-synth-ev">
               <h3>

@@ -9,6 +9,7 @@ import { area as turfArea, booleanPointInPolygon, centroid as turfCentroid, feat
 import { featuresAt, type DiagramData, type HitCandidate } from '../diagrams/data'
 import { makeFrame, MAP_CX, MAP_CY, MAP_R } from '../diagrams/frame'
 import { ORDERED_PANELS, type PanelDef } from '../diagrams/panels'
+import { isSynthId } from '../diagrams/synth'
 import type { CachedPanel } from '../diagrams/useDiagrams'
 import { ADD_USES, addDesc, editsOf, labelEditsFor, newEditId } from '../model/edits'
 import { nowIso } from '../model/project'
@@ -47,7 +48,7 @@ export default function PanelEditor({ project, update, def, panel, data, setting
 
   const edits = editsOf(project)
   const labelEdits = labelEditsFor(project, def.id)
-  const mapPanel = !panel.out.noFrame && !panel.out.empty && def.id !== 'synth'
+  const mapPanel = !panel.out.noFrame && !panel.out.empty && !isSynthId(def.id)
   const in3d = !!settings.view3d?.includes(def.id)
   const frame = useMemo(() => {
     // 겹쳐 보기는 아래 도판의 틀

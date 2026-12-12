@@ -11,7 +11,7 @@ import { makeFrame } from './frame'
 import { paletteFor } from './palette'
 import type { TerrainAnalysis } from '../lib/terrainSite'
 import { ORDERED_PANELS, panelNumber, type PanelCtx, type PanelDef } from './panels'
-import { NOT_MAP_PANELS, type SynthCtx } from './synth'
+import { isSynthId, NOT_MAP_PANELS, type SynthCtx } from './synth'
 import { is3d, to3d } from './view3d'
 import { UNIT_SYM, UNIT_TYPE } from './typeScale'
 import { COMPARE_IDS } from './panelsCompare'
@@ -20,7 +20,7 @@ import type { LawCtx } from '../law/envelopeData'
 /** 3D로 볼 수 있는 도판 (단면·그래프·하늘 그림·바람장미는 제외, 종합 다이어그램은 됨) */
 export function can3d(id: string): boolean {
   if (COMPARE_IDS.includes(id)) return false
-  return id === 'synth' || !NOT_MAP_PANELS.has(id)
+  return isSynthId(id) || !NOT_MAP_PANELS.has(id)
 }
 
 export const DEFAULT_SETTINGS: DiagramSettings = {

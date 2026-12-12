@@ -34,7 +34,16 @@ export interface CandGroupOut {
   missing: string[]
 }
 
+/**
+ * 후보의 스케일 (2026-12-13 사용자 결정: 앱이 나눠 보여줌) — 큰 스케일(도판 56): 바람·해·넓은 길 흐름·역·정류장·걷는 길·고층·공원 /
+ * 작은 스케일(도판 57, 대지 주변): 입구·소음·옹벽·높낮이·비탈·트인 쪽·그림자·활성 가로
+ */
+const SITE_KEYS = ['entry:', 'noise:', 'wall:', 'terrain:', 'view:', 'shadow:', 'front:']
+export const candScale = (key: string): 'wide' | 'site' => (SITE_KEYS.some((k) => key.startsWith(k)) ? 'site' : 'wide')
+
 export interface CandOpts {
+  /** 이 스케일의 후보만 (없으면 모두) */
+  scale?: 'wide' | 'site'
   /** 종합 도판 반경(m) — 이 안에 들어오는 것만 */
   R: number
   /** 지형 분석 (없으면 지형 갈래는 '불러오면 나옴') */
@@ -266,7 +275,7 @@ function chainRoads(roads: Road[], xy: (lon: number, lat: number) => XY): { line
 
 /** 기호 한 개 (먹색 조건, 근거 도판·수치) */
 function cand(key: string, group: CandGroup, title: string, item: Omit<SynthItem, 'id' | 'tone' | 'from' | 'label'> & { label: string }): SynthCandidate {
-  return { key, group, title, item: { tone: 'neutral', from: key, ...item } }
+  return { key, group, title, item: { tone: 'neutral', from: key, ...item, ...(candScale(key) === 'site' ? { scale: 'site' as const } : {}) } }
 }
 
 export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
@@ -276,13 +285,16 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
   const ring: XY[] = (d.boundary.type === 'Polygon' ? d.boundary.coordinates[0] : (d.boundary.coordinates[0]?.[0] ?? [])).map(([lon, lat]) => P.xy(lon, lat))
   const siteR = Math.max(5, ...ring.map((p) => Math.hypot(p[0], p[1])))
   const toLL = (pts: XY[]) => pts.map(P.ll)
-  const groups: Record<CandGroup, CandGroupOut> = {
+  type Missing = { text: string; scale: 'wide' | 'site' | 'both' }
+  const groups: Record<CandGroup, Omit<CandGroupOut, 'missing'> & { missing: Missing[] }> = {
     기후: { group: '기후', items: [], missing: [] },
     이동: { group: '이동', items: [], missing: [] },
     지형: { group: '지형', items: [], missing: [] },
     '도시·시선': { group: '도시·시선', items: [], missing: [] },
   }
-  const add = (c: SynthCandidate) => groups[c.group].items.push(c)
+  const add = (c: SynthCandidate) => {
+    if (!o.scale || candScale(c.key) === o.scale) groups[c.group].items.push(c)
+  }
 
   // 대지 안 점들 (그림자가 대지를 덮는 비율)
   const sitePts: XY[] = []
@@ -321,7 +333,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
         }),
       )
     })
-  } else groups.기후.missing.push("계절 주풍 — ④ 공간정보에서 '기후·바람'을 모으면 나옴")
+  } else groups.기후.missing.push({ text: "계절 주풍 — ④ 공간정보에서 '기후·바람'을 모으면 나옴", scale: 'wide' })
 
   // ── 기후: 동지·하지 해 궤적
   const [lon0, lat0] = d.center
@@ -416,7 +428,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
       return { r, i, ds, dc: lines[i].length ? nearestOnLine([0, 0], lines[i]).d : Infinity }
     })
     .filter((x) => x.dc <= R * 0.75)
-  if (!roads.length) groups.이동.missing.push("차량 흐름·입구 — ④ 공간정보에서 '도로'를 모으면 나옴")
+  if (!roads.length) groups.이동.missing.push({ text: "차량 흐름·입구 — ④ 공간정보에서 '도로'를 모으면 나옴", scale: 'both' })
 
   // 차량 흐름: 대지 가까운 넓은 길 (폭 12m 이상), 한 길은 한 번만
   const usedChain = new Set<Chain>()
@@ -571,7 +583,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
     }
   }
   if (!d.transitGot.stations && !d.transitGot.stops && !d.stations.length && !d.stops.length)
-    groups.이동.missing.push("역·정류장 — ④ 공간정보에서 '대중교통'·'주변 생활 시설'을 모으면 나옴")
+    groups.이동.missing.push({ text: "역·정류장 — ④ 공간정보에서 '대중교통'·'주변 생활 시설'을 모으면 나옴", scale: 'wide' })
 
   // ── 지형: 옹벽·석축 (수치지도)
   const walls = (d.ngii?.walls ?? [])
@@ -646,8 +658,8 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
         }),
       )
     }
-  } else groups.지형.missing.push(o.terrainLoading ? '높은 곳·낮은 곳·비탈 방향 — 지형을 불러오는 중…' : '높은 곳·낮은 곳·비탈 방향 — 지형을 불러오지 못함 (인터넷 연결을 확인)')
-  if (!d.ngii) groups.지형.missing.push('옹벽·석축 — ④에서 수치지도를 올리면 나옴')
+  } else groups.지형.missing.push({ text: o.terrainLoading ? '높은 곳·낮은 곳·비탈 방향 — 지형을 불러오는 중…' : '높은 곳·낮은 곳·비탈 방향 — 지형을 불러오지 못함 (인터넷 연결을 확인)', scale: 'site' })
+  if (!d.ngii) groups.지형.missing.push({ text: '옹벽·석축 — ④에서 수치지도를 올리면 나옴', scale: 'site' })
 
   // ── 도시·시선: 멀리 트인 방향 (하늘 가림선)
   const env = d.env && d.env.version === 1 ? d.env : null
@@ -688,7 +700,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
         }),
       )
     }
-  } else groups['도시·시선'].missing.push('트인 방향 — ④에서 환경 계산(일조·하늘)을 하면 나옴')
+  } else groups['도시·시선'].missing.push({ text: '트인 방향 — ④에서 환경 계산(일조·하늘)을 하면 나옴', scale: 'site' })
 
   // ── 도시·시선: 눈에 띄는 고층 (랜드마크)
   const hs = d.buildings
@@ -754,7 +766,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
       }),
     )
   })
-  if (!d.parks.length) groups['도시·시선'].missing.push("공원·하천 — ④ 공간정보에서 '공원·녹지'를 모으면 나옴")
+  if (!d.parks.length) groups['도시·시선'].missing.push({ text: "공원·하천 — ④ 공간정보에서 '공원·녹지'를 모으면 나옴", scale: 'wide' })
 
   // ── 도시·시선: 상가가 모인 가로면 (활성 가로)
   if (d.stores.length) {
@@ -796,9 +808,9 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
           }),
         )
       })
-  } else groups['도시·시선'].missing.push("활성 가로 — ④ 공간정보에서 '상가'를 모으면 나옴")
+  } else groups['도시·시선'].missing.push({ text: "활성 가로 — ④ 공간정보에서 '상가'를 모으면 나옴", scale: 'site' })
 
-  return CAND_GROUPS.map((g) => groups[g])
+  return CAND_GROUPS.map((g) => ({ ...groups[g], missing: groups[g].missing.filter((m) => !o.scale || m.scale === 'both' || m.scale === o.scale).map((m) => m.text) }))
 }
 
 /** 꺾은선의 s0~s1 구간 */

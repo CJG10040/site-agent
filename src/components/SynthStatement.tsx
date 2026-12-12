@@ -145,6 +145,7 @@ export default function SynthStatement({ project, state, items, cards, save, pan
                               f.items?.includes(it.id) ? null : (
                                 <option key={it.id} value={it.id}>
                                   {symNo(k)} {itemName(it, cards)}
+                                  {it.scale === 'site' ? ' (대지 주변)' : ''}
                                 </option>
                               ),
                             )}

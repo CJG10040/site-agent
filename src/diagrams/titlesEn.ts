@@ -57,6 +57,7 @@ const EN: Record<string, string> = {
   overlay3: 'Overlay 3',
   exploded: 'Exploded Diagram',
   synth: 'Synthesis Diagram',
+  synthSite: 'Synthesis Diagram — Site Scale',
   compareSun: 'Design Comparison: Sunlight',
   compare3d: 'Design Comparison: 3D Massing',
 }

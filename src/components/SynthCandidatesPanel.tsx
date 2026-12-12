@@ -19,6 +19,8 @@ interface Props {
   data: DiagramData
   /** 종합 도판 반경(m) */
   R: number
+  /** 이 스케일의 후보만 (2026-12-13: 큰 = 흐름·바람·해·역…, 작은 = 입구·소음·옹벽·비탈…) */
+  scale: 'wide' | 'site'
   items: SynthItem[]
   panelLabel: (id: string) => string
   /** 체크한 후보를 지도에 미리 보임 (id는 'cand:열쇠') */
@@ -28,7 +30,7 @@ interface Props {
 
 type TerrainState = { s: 'idle' | 'loading' | 'fail' } | { s: 'done'; t: TerrainAnalysis }
 
-export default function SynthCandidatesPanel({ data, R, items, panelLabel, onPreview, onInsert }: Props) {
+export default function SynthCandidatesPanel({ data, R, scale, items, panelLabel, onPreview, onInsert }: Props) {
   const [open, setOpen] = useState(false)
   const [checked, setChecked] = useState<Set<string>>(new Set())
   const [terrain, setTerrain] = useState<TerrainState>({ s: 'idle' })
@@ -55,8 +57,8 @@ export default function SynthCandidatesPanel({ data, R, items, panelLabel, onPre
   }, [open, terrain.s, data])
 
   const groups = useMemo(
-    () => synthCandidates(data, { R, terrain: terrain.s === 'done' ? terrain.t : null, terrainLoading: terrain.s === 'loading' || terrain.s === 'idle' }),
-    [data, R, terrain],
+    () => synthCandidates(data, { R, scale, terrain: terrain.s === 'done' ? terrain.t : null, terrainLoading: terrain.s === 'loading' || terrain.s === 'idle' }),
+    [data, R, scale, terrain],
   )
   const all = useMemo(() => groups.flatMap((g) => g.items), [groups])
   const inserted = insertedKeys(items)
@@ -108,7 +110,7 @@ export default function SynthCandidatesPanel({ data, R, items, panelLabel, onPre
   return (
     <details className="block synth-cands" open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
       <summary>
-        <span className="synth-cands-head">분석에서 가져오기</span>
+        <span className="synth-cands-head">분석에서 가져오기 ({scale === 'site' ? '대지 주변' : '큰 흐름'})</span>
         <span className="muted small">
           {' '}
           후보 {all.length}
