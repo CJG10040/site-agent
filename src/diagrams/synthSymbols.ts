@@ -4,10 +4,11 @@
 // 편집 화면과 완성 도판, 범례·도구 단추 그림이 모두 이 파일을 쓴다. 1판 그림(sym 없음)은 symOf로 읽는다.
 
 import { UNIT_TYPE, type TypeScale } from './typeScale'
-import type { SynthItem, SynthKind, SynthSym, SynthTone } from '../model/types'
+import type { SynthFinding, SynthItem, SynthKind, SynthSym, SynthTone } from '../model/types'
 import { esc, textWidth, wrap } from './compose'
 import type { Frame } from './frame'
 import { mix } from './palette'
+import { sketchSvg } from './sketch'
 
 type P = [number, number]
 
@@ -46,6 +47,8 @@ export interface SymDef {
   cond?: boolean
   /** 굵기(주·부·작은 것)를 고를 수 있음 */
   weighted?: boolean
+  /** 분석 후보에서만 들어옴 — 도구 단추·기호 바꾸기에 없음 (해 궤적, 2026-12-12) */
+  cand?: boolean
   help: string
 }
 
@@ -59,6 +62,7 @@ export const SYMS: Record<SynthSym, SymDef> = {
   wind: { label: '바람', group: '흐름', geo: 'arrow', cond: true, weighted: true, help: `${PATH} 바람이 불어오는 쪽에서 시작합니다 (물결 화살표)` },
   noise: { label: '소음', group: '흐름', geo: 'vector', cond: true, weighted: true, help: '소리가 나는 곳을 누르고, 소리가 퍼지는 쪽을 한 번 더 누릅니다.' },
   view: { label: '시선·조망', group: '흐름', geo: 'vector', cond: true, weighted: true, help: '보는 곳을 누르고, 바라보는 쪽(보이는 끝)을 한 번 더 누릅니다. 부채꼴 폭은 오른쪽에서 바꿉니다.' },
+  sun: { label: '해 궤적', group: '흐름', geo: 'line', cond: true, cand: true, help: "'분석에서 가져오기'의 기후 후보에서 넣습니다 (계산한 해의 길, 일출·일몰 쪽에 해)." },
   edge: { label: '경계·단절', group: '선', geo: 'line', cond: true, weighted: true, help: `${PATH} 지나가기 어려운 경계 (톱니 쪽은 오른쪽에서 바꿈)` },
   frontage: { label: '활성 가로면', group: '선', geo: 'line', cond: true, weighted: true, help: `${PATH} 가게·입구가 줄지어 활기 있는 길가` },
   axis: { label: '축', group: '선', geo: 'line', weighted: true, help: `${PATH} 시각 축·정렬선 (쇄선)` },
@@ -79,7 +83,7 @@ export const SYMS: Record<SynthSym, SymDef> = {
 
 /** 도구 단추·범례 차례 */
 export const SYM_ORDER: SynthSym[] = [
-  'arrow', 'car', 'walk', 'wind', 'noise', 'view',
+  'arrow', 'car', 'walk', 'wind', 'noise', 'view', 'sun',
   'edge', 'frontage', 'axis', 'buffer', 'line',
   'entry', 'landmark', 'node', 'bolt', 'star', 'dot',
   'zone', 'bubble', 'keepout',
@@ -302,12 +306,12 @@ function cardBadge(x: number, y: number, id: string, color: string): { svg: stri
 }
 
 /** 편집 화면: 가는 선도 쉽게 고르도록 보이지 않는 넓은 선 */
-const hitPath = (d: string) => `<path d="${d}" fill="none" stroke="#000000" stroke-opacity="0" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>`
+const hitPath = (d: string) => `<path data-ui="hit" d="${d}" fill="none" stroke="#000000" stroke-opacity="0" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>`
 /** 고른 기호 둘레 */
 const selPath = (d: string, color: string, closed = false) =>
   closed
-    ? `<path d="${d}" fill="none" stroke="${color}" stroke-opacity="0.28" stroke-width="10" stroke-linejoin="round"/>`
-    : `<path d="${d}" fill="none" stroke="${color}" stroke-opacity="0.22" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>`
+    ? `<path data-ui="sel" d="${d}" fill="none" stroke="${color}" stroke-opacity="0.28" stroke-width="10" stroke-linejoin="round"/>`
+    : `<path data-ui="sel" d="${d}" fill="none" stroke="${color}" stroke-opacity="0.22" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>`
 
 function dashOf(it: SynthItem, W: number): string {
   if (it.dash === 'dash') return ` stroke-dasharray="${f1(16 * W)} ${f1(10 * W)}"`
@@ -441,13 +445,35 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
       const right = offset(px, -wpx / 2)
       const poly = [...left, ...[...right].reverse()]
       return (
-        (hit ? `<path d="${pathD(poly, true)}" fill="#000000" fill-opacity="0"/>` : '') +
+        (hit ? `<path data-ui="hit" d="${pathD(poly, true)}" fill="#000000" fill-opacity="0"/>` : '') +
         pre +
         `<path d="${pathD(poly, true)}" fill="#ffffff" fill-opacity="0.55" stroke="none"/>` +
         `<path d="${pathD(poly, true)}" fill="${color}" fill-opacity="0.08" stroke="none"/>` +
         `<path d="${segsD(hatch(poly, Math.max(5, Math.min(9, wpx * 0.6))))}" fill="none" stroke="${color}" stroke-width="1.3" stroke-opacity="0.8"/>` +
         `<path d="${pathD(left)}${pathD(right)}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round"/>` +
         lab(wpx / 2 + 12)
+      )
+    }
+
+    if (sym === 'sun') {
+      // 해 궤적: 점선 호 + 양 끝(일출·일몰)에 작은 해. 글은 호 가운데 바깥쪽
+      const dots = `stroke-dasharray="0.1 ${f1(9 * W)}" stroke-linecap="round" stroke-linejoin="round"`
+      const sunAt = ([x, y]: P) => {
+        const r = 6.5
+        let rays = ''
+        for (let k = 0; k < 8; k++) {
+          const a = (k * Math.PI) / 4
+          rays += `M${f1(x + Math.cos(a) * (r + 3))} ${f1(y + Math.sin(a) * (r + 3))}L${f1(x + Math.cos(a) * (r + 7.5))} ${f1(y + Math.sin(a) * (r + 7.5))}`
+        }
+        return `<path d="${rays}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round"/><circle cx="${f1(x)}" cy="${f1(y)}" r="${r}" fill="#ffffff" stroke="${color}" stroke-width="2.4"/>`
+      }
+      return (
+        pre +
+        `<path d="${d}" fill="none" stroke="#ffffff" stroke-width="${f1(8 * W)}" stroke-opacity="0.8" ${dots}/>` +
+        `<path d="${d}" fill="none" stroke="${color}" stroke-width="${f1(5 * W)}" ${dots}/>` +
+        sunAt(px[0]) +
+        sunAt(px[px.length - 1]) +
+        lab(16)
       )
     }
 
@@ -505,7 +531,7 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
       const arc = `M${f1(a[0])} ${f1(a[1])}A${f1(D)} ${f1(D)} 0 ${large} 1 ${f1(b[0])} ${f1(b[1])}`
       const wedge = `M${f1(S[0])} ${f1(S[1])}L${f1(a[0])} ${f1(a[1])}A${f1(D)} ${f1(D)} 0 ${large} 1 ${f1(b[0])} ${f1(b[1])}Z`
       return (
-        (hit ? `<path d="${wedge}" fill="#000000" fill-opacity="0"/>` : '') +
+        (hit ? `<path data-ui="hit" d="${wedge}" fill="#000000" fill-opacity="0"/>` : '') +
         pre +
         `<path d="${wedge}" fill="${color}" fill-opacity="0.1"/>` +
         `<path d="M${f1(a[0])} ${f1(a[1])}L${f1(S[0])} ${f1(S[1])}L${f1(b[0])} ${f1(b[1])}" fill="none" stroke="${color}" stroke-width="${f1(2.4 * W)}" stroke-dasharray="9 6" stroke-linejoin="round"/>` +
@@ -570,8 +596,8 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
               ? `<circle cx="${f1(x)}" cy="${f1(y)}" r="13" fill="#ffffff" stroke="${color}" stroke-width="3.5"/><circle cx="${f1(x)}" cy="${f1(y)}" r="5.5" fill="${color}"/>`
               : `<circle cx="${f1(x)}" cy="${f1(y)}" r="10" fill="${color}" stroke="#ffffff" stroke-width="2.5"/>`
     return (
-      (hit ? `<circle cx="${f1(x)}" cy="${f1(y)}" r="22" fill="#000000" fill-opacity="0"/>` : '') +
-      (sel ? `<circle cx="${f1(x)}" cy="${f1(y)}" r="22" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="4 3"/>` : '') +
+      (hit ? `<circle data-ui="hit" cx="${f1(x)}" cy="${f1(y)}" r="22" fill="#000000" fill-opacity="0"/>` : '') +
+      (sel ? `<circle data-ui="sel" cx="${f1(x)}" cy="${f1(y)}" r="22" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="4 3"/>` : '') +
       shape +
       label(x + 20, y + 5, it.label, color, 15, 'start')
     )
@@ -584,7 +610,7 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
     const badge = cardBadge(x, y, it.cardId ?? '?', color)
     const text = it.label.trim() || card?.title || '(지운 카드)'
     return (
-      (sel ? `<rect x="${f1(x - badge.w / 2 - 5)}" y="${f1(y - 18)}" width="${f1(badge.w + 10)}" height="36" rx="6" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="4 3"/>` : '') +
+      (sel ? `<rect data-ui="sel" x="${f1(x - badge.w / 2 - 5)}" y="${f1(y - 18)}" width="${f1(badge.w + 10)}" height="36" rx="6" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="4 3"/>` : '') +
       badge.svg +
       label(x + badge.w / 2 + 6, y + 5, text, mix('#000000', color, 0.8), 15, 'start')
     )
@@ -617,19 +643,39 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
 /** 그리는 차례: 면 → 선 → 흐름 → 점·카드 → 글상자 (글이 위에 오게) */
 const LAYER: Record<SymGroup, number> = { 면: 0, 선: 1, 흐름: 2, 점: 3, 글: 4 }
 
+/** 그리기 선택 (2026-12-12) */
+export interface SynthDrawOpts {
+  /** 손그림 느낌 — 기호 선만 (글상자·카드 배지·글씨는 반듯하게) */
+  sketch?: boolean
+  /** 핵심 발견 — 이은 기호 옆에 발견 번호 */
+  findings?: SynthFinding[]
+}
+
 /** 기호들 (편집 화면과 완성 도판이 함께 씀) — 기호마다 data-id */
 /** ink = 조건(먹색) 기호 색 — 어두운 바탕이면 묶음의 글자색 */
-export function synthItemsSvg(items: SynthItem[], f: Frame, cards: Record<string, SynthCard>, selectedId: string | null = null, hit = false, ink: string = TONES.neutral.color, ty: TypeScale = UNIT_TYPE): string {
+export function synthItemsSvg(
+  items: SynthItem[],
+  f: Frame,
+  cards: Record<string, SynthCard>,
+  selectedId: string | null = null,
+  hit = false,
+  ink: string = TONES.neutral.color,
+  ty: TypeScale = UNIT_TYPE,
+  opts: SynthDrawOpts = {},
+): string {
   const prev = TY
   TY = ty
   try {
-    return itemsSvg(items, f, cards, selectedId, hit, ink)
+    return itemsSvg(items, f, cards, selectedId, hit, ink, opts) + findingMarks(items, opts.findings ?? [], f, ink)
   } finally {
     TY = prev
   }
 }
 
-function itemsSvg(items: SynthItem[], f: Frame, cards: Record<string, SynthCard>, selectedId: string | null, hit: boolean, ink: string): string {
+/** 손그림을 적용하는 기호 (글 묶음 — 글상자·카드 배지 — 는 글자를 담는 칸이라 반듯하게) */
+export const sketchable = (it: SynthItem) => SYMS[symOf(it)].group !== '글'
+
+function itemsSvg(items: SynthItem[], f: Frame, cards: Record<string, SynthCard>, selectedId: string | null, hit: boolean, ink: string, opts: SynthDrawOpts): string {
   const order = (it: SynthItem) => {
     const sym = symOf(it)
     return sym === 'note' ? 5 : sym === 'card' ? 4 : LAYER[SYMS[sym].group]
@@ -638,11 +684,62 @@ function itemsSvg(items: SynthItem[], f: Frame, cards: Record<string, SynthCard>
     .map((it, i) => ({ it, i, o: order(it) }))
     .sort((a, b) => a.o - b.o || a.i - b.i)
     .map(({ it }) => {
-      const body = itemBody(it, f, cards, it.id === selectedId, hit, ink)
+      let body = itemBody(it, f, cards, it.id === selectedId, hit, ink)
+      // 손그림: 기호 id를 씨앗으로 — 다시 그려도·내보내도 같은 모양
+      if (body && opts.sketch && sketchable(it)) body = sketchSvg(body, it.id)
       // 조건(먹색)은 조금 옅게
       return body ? `<g data-id="${esc(it.id)}"${it.tone === 'neutral' && it.kind !== 'note' ? ' opacity="0.9"' : ''}>${body}</g>` : ''
     })
     .join('')
+}
+
+/** 기호에 발견 번호를 붙일 자리 (도판 픽셀) */
+export function anchorOf(it: SynthItem, f: Frame): P | null {
+  const px = clean(it.pts.map(([lo, la]) => f.pt(lo, la)))
+  if (!px.length) return null
+  const geo = SYMS[symOf(it)].geo
+  if ((geo === 'arrow' || geo === 'line') && px.length >= 2) {
+    // 글(가운데)과 겹치지 않게 선의 1/4 지점
+    const c = cum(px)
+    return at(px, c, c[c.length - 1] * 0.25).p
+  }
+  if (geo === 'area' && px.length >= 3) {
+    const cx = px.reduce((s, p) => s + p[0], 0) / px.length
+    const cy = px.reduce((s, p) => s + p[1], 0) / px.length
+    return [cx, cy - 30]
+  }
+  if (geo === 'vector') return px[0]
+  return [px[0][0], px[0][1]]
+}
+
+/** 지도 위 발견 번호 (①②…): 먹색 테두리의 흰 원 — 패널 모드에서도 남음 (글은 빼고 번호만, 2026-12-12 사용자 결정) */
+function findingMarks(items: SynthItem[], findings: SynthFinding[], f: Frame, ink: string): string {
+  const byItem = new Map<string, number[]>()
+  findings.forEach((fd, i) => {
+    for (const id of fd.items ?? []) {
+      const list = byItem.get(id) ?? []
+      if (!list.includes(i + 1)) list.push(i + 1)
+      byItem.set(id, list)
+    }
+  })
+  if (!byItem.size) return ''
+  const k = TY.k('note')
+  const r = 12 * k
+  let out = ''
+  for (const it of items) {
+    const nums = byItem.get(it.id)
+    if (!nums) continue
+    const a = anchorOf(it, f)
+    if (!a) continue
+    const geo = SYMS[symOf(it)].geo
+    // 점·카드·두 점 기호는 왼쪽 위로 비켜서, 선·면은 그 자리 위에
+    const [x0, y0] = geo === 'point' || geo === 'card' || geo === 'note' || geo === 'vector' ? [a[0] - 24, a[1] - 24] : [a[0], a[1] - 18]
+    nums.forEach((n, j) => {
+      const x = x0 + (j - (nums.length - 1) / 2) * (r * 2 + 3)
+      out += `<g data-finding="${n}"><circle cx="${f1(x)}" cy="${f1(y0)}" r="${f1(r)}" fill="#ffffff" stroke="${ink}" stroke-width="2"/><text x="${f1(x)}" y="${f1(y0 + 4.6 * k)}" font-size="${TY.v('note', 14)}" font-weight="700" text-anchor="middle" fill="${ink}">${n}</text></g>`
+    })
+  }
+  return out ? `<g id="발견_번호">${out}</g>` : ''
 }
 
 // ───────────────────────── 범례·단추 그림 (26×18) ─────────────────────────
@@ -662,6 +759,8 @@ export function symGlyph(sym: SynthSym, c: string): string {
       return `<path d="M1.5 9q3-5 6 0t6 0t4 0" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round"/><polygon points="25,9 17,4.5 17,13.5" fill="${c}"/>`
     case 'noise':
       return `<circle cx="4" cy="9" r="2.4" fill="${c}"/><path d="M9.5 5a5 5 0 0 1 0 8M14 2.5a8.5 8.5 0 0 1 0 13M19 0.8a11 11 0 0 1 0 16.4" fill="none" stroke="${c}" stroke-width="1.7" stroke-linecap="round"/>`
+    case 'sun':
+      return `<path d="M5 13Q13 1 21 13" fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="0.1 3.6"/><circle cx="4" cy="13.5" r="2.6" fill="#ffffff" stroke="${c}" stroke-width="1.4"/><circle cx="22" cy="13.5" r="2.6" fill="#ffffff" stroke="${c}" stroke-width="1.4"/>`
     case 'view':
       return `<path d="M3 9L24 2.5A22 22 0 0 1 24 15.5Z" fill="${c}" fill-opacity="0.14"/><path d="M24 2.5L3 9L24 15.5" fill="none" stroke="${c}" stroke-width="1.4" stroke-dasharray="3 2"/><path d="M24 2.5A22 22 0 0 1 24 15.5" fill="none" stroke="${c}" stroke-width="1.5"/><circle cx="3.5" cy="9" r="2.6" fill="${c}"/>`
     case 'entry':

@@ -43,6 +43,14 @@ export interface PanelOutput {
   noFrame?: boolean
   /** 이 도판을 만든 점 자료 목록 — 앱 화면 카드 아래에서 학생이 확인·빼기 (그림·SVG·PNG·리포트에는 안 들어감) */
   basis?: BasisGroup[]
+  /** 주장 한 문장 + 핵심 발견 (종합 다이어그램, 2026-12-12) — 정보 열·제목 아래, 범례 위. 패널 모드에는 넣지 않음(지도 위 번호만) */
+  statement?: Statement
+}
+
+export interface Statement {
+  claim: string
+  /** n = 지도 위 발견 번호 */
+  findings: { n: number; evidence: string; result: string; response: string }[]
 }
 
 /** 도판 근거 목록의 한 줄 (2026-11-21 사용자 결정: 점 자료 도판 전부, 화면에서만) */
@@ -92,6 +100,47 @@ export function wrap(text: string, size: number, maxW: number): string[] {
   }
   if (cur.trim()) lines.push(cur.trim())
   return lines
+}
+
+/**
+ * 주장 + 핵심 발견 칸 (2026-12-12 사용자 결정: 정보 열 / 범례 위). fs = 발견 글자 크기 — 주장은 1.3배.
+ * maxY를 넘는 발견은 뺌 (범례 자리를 남김). 돌려주는 h = 쓴 높이
+ */
+export function statementSvg(st: Statement, x: number, y0: number, w: number, fs: number, pal: Palette, maxY = Infinity): { svg: string; h: number } {
+  const parts: string[] = []
+  let y = y0
+  const head = (t: string) => {
+    parts.push(`<text x="${r1(x)}" y="${r1(y)}" font-size="${r1(fs * 1.08)}" font-weight="700" fill="${pal.accent}">${esc(t)}</text>`)
+    y += fs * 1.75
+  }
+  if (st.claim.trim()) {
+    head('주장')
+    const cs = fs * 1.3
+    const lines = wrap(st.claim.trim(), cs, w).slice(0, 4)
+    lines.forEach((l, i) => parts.push(`<text x="${r1(x)}" y="${r1(y + i * cs * 1.32)}" font-size="${r1(cs)}" font-weight="600" fill="${pal.ink}">${esc(l)}</text>`))
+    y += (lines.length - 1) * cs * 1.32 + fs * 2
+  }
+  const fds = st.findings.filter((f) => f.result.trim() || f.response.trim())
+  if (fds.length && y + fs * 4 < maxY) {
+    head('핵심 발견')
+    const rr = fs * 0.72
+    const tx = x + rr * 2 + fs * 0.5
+    for (const f of fds) {
+      const main = [f.result.trim(), f.response.trim()].filter(Boolean).join(' → ')
+      const lines = wrap(main, fs, w - (tx - x)).slice(0, 4)
+      const ev = f.evidence.trim() ? wrap(`근거: ${f.evidence.trim()}`, fs * 0.86, w - (tx - x)).slice(0, 2) : []
+      const need = lines.length * fs * 1.35 + ev.length * fs * 1.15
+      if (y + need > maxY) break
+      parts.push(
+        `<circle cx="${r1(x + rr)}" cy="${r1(y - fs * 0.36)}" r="${r1(rr)}" fill="#ffffff" stroke="${pal.ink}" stroke-width="${r1(fs * 0.12)}"/><text x="${r1(x + rr)}" y="${r1(y - fs * 0.36 + fs * 0.34)}" font-size="${r1(fs * 0.92)}" font-weight="700" text-anchor="middle" fill="${pal.ink}">${f.n}</text>`,
+      )
+      lines.forEach((l, i) => parts.push(`<text x="${r1(tx)}" y="${r1(y + i * fs * 1.35)}" font-size="${r1(fs)}" fill="${pal.ink}">${esc(l)}</text>`))
+      y += lines.length * fs * 1.35
+      ev.forEach((l, i) => parts.push(`<text x="${r1(tx)}" y="${r1(y + i * fs * 1.15 - fs * 0.15)}" font-size="${r1(fs * 0.86)}" fill="${pal.subtle}">${esc(l)}</text>`))
+      y += ev.length * fs * 1.15 + fs * 0.55
+    }
+  }
+  return { svg: parts.length ? `<g id="주장_발견">${parts.join('')}</g>` : '', h: parts.length ? y - y0 + fs * 0.4 : 0 }
 }
 
 function swatch(item: LegendItem, x: number, y: number, pal: Palette): string {
@@ -221,9 +270,13 @@ export function composePanel(meta: ComposeMeta, out: PanelOutput, frame: Frame, 
     `<rect x="40" y="${titleY + 54}" width="${SHEET_W - 80}" height="1.4" fill="${pal.ink}"/>`,
   ].join('')
 
+  // 주장 + 핵심 발견 (종합 다이어그램): 제목 아래, 범례 위
+  const stmt = out.statement ? statementSvg(out.statement, 40, titleY + 88, SHEET_W - 80, 17, pal) : { svg: '', h: 0 }
+  const stmtH = stmt.h ? stmt.h + 22 : 0
+
   // 범례: 3열 (수치가 있으면 칸 오른쪽에)
   const colW = (SHEET_W - 80) / 3
-  const legendTop = titleY + 72 + (out.legendTitle ? 26 : 0)
+  const legendTop = titleY + 72 + stmtH + (out.legendTitle ? 26 : 0)
   const rows = Math.ceil(out.legend.length / 3)
   const L = 16 * ty.k('legend')
   const legendSvg = out.legend.map((item, i) => legendRow(item, 40 + (i % 3) * colW, legendTop + Math.floor(i / 3) * 30, colW - 16, L, pal, 0.9)).join('')
@@ -246,6 +299,7 @@ export function composePanel(meta: ComposeMeta, out: PanelOutput, frame: Frame, 
     nf ? '' : north,
     out.noScale || nf ? '' : scale,
     `<g id="제목">${head}</g>`,
+    stmt.svg,
     `<g id="범례">${out.legendTitle ? `<text x="40" y="${legendTop - 10}" font-size="${ty.v('legend', 15)}" font-weight="700" fill="${pal.ink}">${esc(out.legendTitle)}</text>` : ''}${legendSvg}</g>`,
     `<g id="출처">${captionLines.map((l, i) => `<text x="40" y="${captionTop + 14 + i * 18}" font-size="12.5" fill="${pal.subtle}">${esc(l)}</text>`).join('')}</g>`,
     `</g></svg>`,
@@ -296,6 +350,15 @@ export function composeSheetSide(meta: ComposeMeta, out: PanelOutput, frame: Fra
         northSvg(X0 + CW - 12, barY - 18, pal, 0.8, 12),
       ].join('')
   const limit = barY - 30
+
+  // 주장 + 핵심 발견 (종합 다이어그램, 2026-12-12): 머리 아래, 범례 위 — 범례 몇 줄 자리는 남김
+  if (out.statement) {
+    const st = statementSvg(out.statement, X0, y, CW, 12, pal, limit - 90)
+    if (st.h) {
+      parts.push(st.svg)
+      y += st.h + 14
+    }
+  }
 
   // 범례 (한 줄, 많으면 두 칸)
   const items = out.legend

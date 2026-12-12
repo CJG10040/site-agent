@@ -8,8 +8,10 @@ import { makeFrame } from '../diagrams/frame'
 import { ORDERED_PANELS, panelNumber } from '../diagrams/panels'
 import { paletteFor, paletteKey } from '../diagrams/palette'
 import { collectedDate, panelFileName, renderPanel } from '../diagrams/render'
-import { CARD_TYPE_LABEL, evidenceOf, evidenceText, hasEvidence, needsEvidence, NOT_MAP_PANELS, SYNTH_DEFAULT, SYNTH_PANEL, synthCtxOf, synthItemsSvg, TONES } from '../diagrams/synth'
-import { BUFFER_WIDTHS, DASH_LABEL, DIRECTION_TONES, SYM_GROUPS, SYM_ORDER, symGlyph, symOf, SYMS, VIEW_SPREADS, WEIGHT_LABEL } from '../diagrams/synthSymbols'
+import { CARD_TYPE_LABEL, evidenceOf, evidenceText, hasEvidence, itemName, needsEvidence, NOT_MAP_PANELS, SYNTH_DEFAULT, SYNTH_PANEL, synthCtxOf, synthItemsSvg, TONES } from '../diagrams/synth'
+import { MANY_SYMBOLS } from '../diagrams/synthCandidates'
+import { symNo } from '../diagrams/synthPrompt'
+import { BUFFER_WIDTHS, DASH_LABEL, DIRECTION_TONES, SYM_GROUPS, SYM_ORDER, symOf, SYMS, VIEW_SPREADS, WEIGHT_LABEL } from '../diagrams/synthSymbols'
 import { useDiagrams } from '../diagrams/useDiagrams'
 import { fineHalfFor } from '../lib/terrainFine'
 import { fineTerrainAsync } from '../lib/terrainFineAsync'
@@ -18,6 +20,8 @@ import { downloadBlob, nowIso } from '../model/project'
 import type { Project, SynthItem, SynthKind, SynthState, SynthSym, SynthTone } from '../model/types'
 import type { VWorldConfig } from '../sources/vworld'
 import RefPicker from './RefPicker'
+import SynthCandidatesPanel, { SymIcon } from './SynthCandidatesPanel'
+import SynthStatement from './SynthStatement'
 
 interface Props {
   project: Project
@@ -35,10 +39,6 @@ const SELECT_HELP = '기호를 눌러 고르고 끌어 옮깁니다. 고른 기�
 
 /** 서로 바꿀 수 있는 기호 (점 찍는 방식이 같은 것) */
 const FAMILY: Record<SynthKind, string> = { arrow: 'path', line: 'path', vector: 'vector', point: 'point', area: 'area', note: 'note', card: 'card' }
-
-function SymIcon({ sym }: { sym: SynthSym }) {
-  return <svg className="synth-sym-icon" viewBox="0 0 26 18" width="26" height="18" aria-hidden="true" dangerouslySetInnerHTML={{ __html: symGlyph(sym, 'currentColor') }} />
-}
 
 const RADII = [150, 300, 500, 800]
 const TERRAIN_BASES = new Set(['terrain', 'slopeWater'])
@@ -64,6 +64,8 @@ export default function SynthEditor({ project, update, config }: Props) {
   const [dragItems, setDragItems] = useState<SynthItem[] | null>(null)
   const [base, setBase] = useState<{ url: string; H: number } | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
+  /** 분석 후보 미리 보기 (넣기 전) */
+  const [preview, setPreview] = useState<SynthItem[]>([])
   const svgRef = useRef<SVGSVGElement | null>(null)
   const labelRef = useRef<HTMLTextAreaElement | null>(null)
   const drag = useRef<{ mode: 'move' | 'vertex'; id: string; idx?: number; start: LL; orig: SynthItem[] } | null>(null)
@@ -85,9 +87,16 @@ export default function SynthEditor({ project, update, config }: Props) {
     return item
   }
   const remove = (id: string) => {
-    save(state.items.filter((i) => i.id !== id))
+    // 이 기호와 이은 발견 번호도 함께 뺌
+    save(
+      state.items.filter((i) => i.id !== id),
+      state.findings?.some((f) => f.items?.includes(id)) ? { findings: state.findings.map((f) => (f.items?.includes(id) ? { ...f, items: f.items.filter((x) => x !== id) } : f)) } : {},
+    )
     setSelectedId(null)
   }
+  const patchState = (patch: Partial<SynthState>) => save(state.items, patch)
+  const sketch = !!state.sketch
+  const findings = state.findings ?? []
 
   // ── 바탕 그림 (기호 없이)
   const synthPal = paletteFor(settings, 'synth')
@@ -257,9 +266,10 @@ export default function SynthEditor({ project, update, config }: Props) {
   const toolHelp = tool === 'select' ? SELECT_HELP : SYMS[tool].help
   const drawWeighted = tool !== 'select' && !!SYMS[tool].weighted
   const sSym: SynthSym = selected ? symOf(selected) : 'dot'
-  const sameFamily = selected ? SYM_ORDER.filter((s) => s !== 'note' && s !== 'card' && FAMILY[SYMS[s].geo] === FAMILY[SYMS[sSym].geo]) : []
+  const sameFamily = selected && !SYMS[sSym].cand ? SYM_ORDER.filter((s) => s !== 'note' && s !== 'card' && !SYMS[s].cand && FAMILY[SYMS[s].geo] === FAMILY[SYMS[sSym].geo]) : []
   // 근거 (12-B)
   const shortPanel = (id: string) => `도판 ${panelNumber(id)}`
+  const panelTitleNo = (id: string) => `도판 ${panelNumber(id)} ${ORDERED_PANELS.find((p) => p.id === id)?.title ?? id}`
   const noEvidence = state.items.filter((i) => needsEvidence(i) && !hasEvidence(evidenceOf(i, synth.cards))).length
   const selRefs = selected?.kind === 'card' && selected.cardId ? (synth.cards[selected.cardId]?.refs ?? []) : []
 
@@ -281,7 +291,7 @@ export default function SynthEditor({ project, update, config }: Props) {
         {SYM_GROUPS.map((g) => (
           <div key={g} className="synth-pal-group">
             <span className="synth-pal-label">{g}</span>
-            {SYM_ORDER.filter((s) => SYMS[s].group === g).map((s) => (
+            {SYM_ORDER.filter((s) => SYMS[s].group === g && !SYMS[s].cand).map((s) => (
               <button
                 key={s}
                 type="button"
@@ -345,6 +355,10 @@ export default function SynthEditor({ project, update, config }: Props) {
             ))}
           </select>
         )}
+        <label className="check-row small synth-sketch" title="기호 선만 살짝 흔들어 손으로 그린 느낌으로 (바탕 지도와 글씨는 반듯하게). 다시 그려도·내보내도 같은 모양입니다.">
+          <input type="checkbox" checked={sketch} onChange={(e) => patchState({ sketch: e.target.checked || undefined })} />
+          손그림 느낌 (기호 선만)
+        </label>
       </div>
       <p className="help">
         {leaderFor ? '지시선 끝을 지도에서 누르세요 (Esc로 취소).' : placingCard ? `${placingCard} 카드를 놓을 곳을 지도에서 누르세요.` : toolHelp}
@@ -366,7 +380,8 @@ export default function SynthEditor({ project, update, config }: Props) {
               onPointerUp={onUp}
               onDoubleClick={() => multi && finishDraft()}
             >
-              <g dangerouslySetInnerHTML={{ __html: synthItemsSvg(items, frame, synth.cards, selectedId, true, synthInk) }} />
+              <g dangerouslySetInnerHTML={{ __html: synthItemsSvg(items, frame, synth.cards, selectedId, true, synthInk, undefined, { sketch, findings }) }} />
+              {preview.length > 0 && <g className="synth-preview" opacity="0.55" pointerEvents="none" dangerouslySetInnerHTML={{ __html: synthItemsSvg(preview, frame, synth.cards, null, false, synthInk, undefined, { sketch }) }} />}
               {draftPx.length > 0 && (
                 <polyline
                   points={[...draftPx, ...(geo === 'area' && draftPx.length > 2 ? [draftPx[0]] : [])].map(([x, y]) => `${x},${y}`).join(' ')}
@@ -391,6 +406,22 @@ export default function SynthEditor({ project, update, config }: Props) {
         </div>
 
         <aside className="synth-side">
+          <SynthCandidatesPanel
+            data={data}
+            R={R}
+            items={state.items}
+            panelLabel={panelTitleNo}
+            onPreview={setPreview}
+            onInsert={(list) => {
+              const added = list.map((it, k) => ({ ...it, id: `${newId()}${k}` }))
+              save([...state.items, ...added])
+              setSelectedId(null)
+              setTool('select')
+            }}
+          />
+          {state.items.length > MANY_SYMBOLS && (
+            <p className="notice small">기호가 {state.items.length}개입니다 — 분석 결과를 모두 담기보다 설계를 움직일 것만 남기면 한눈에 읽힙니다.</p>
+          )}
           {selected ? (
             <section className="block">
               <h3>
@@ -419,6 +450,7 @@ export default function SynthEditor({ project, update, config }: Props) {
                     panelPlaceholder="+ 근거 도판"
                     excludePanels={['synth']}
                   />
+                  {selected.basis && <p className="muted small synth-basis">분석에서 넣음: {selected.basis}</p>}
                   {!hasEvidence(evidenceOf(selected, synth.cards)) && <p className="synth-noev small">근거 없음 — 이 기호를 그린 까닭이 되는 사실·관찰 카드나 도판을 이어 주세요.</p>}
                 </div>
               )}
@@ -533,10 +565,11 @@ export default function SynthEditor({ project, update, config }: Props) {
                 그린 기호 ({state.items.length}){noEvidence > 0 && <span className="synth-noev-count"> · 근거 없음 {noEvidence}</span>}
               </h3>
               <ul className="synth-items">
-                {state.items.map((it) => {
+                {state.items.map((it, k) => {
                   const ev = evidenceOf(it, synth.cards)
                   const sym = symOf(it)
-                  const name = it.kind === 'card' ? `${it.cardId} ${it.label.trim() || synth.cards[it.cardId ?? '']?.title || ''}` : it.label.trim() || SYMS[sym].label
+                  const name = itemName(it, synth.cards)
+                  const nums = findings.map((f, i) => (f.items?.includes(it.id) ? i + 1 : 0)).filter(Boolean)
                   return (
                     <li key={it.id}>
                       <button
@@ -550,7 +583,11 @@ export default function SynthEditor({ project, update, config }: Props) {
                         <span className="synth-item-icon" style={{ color: TONES[it.tone].color }}>
                           <SymIcon sym={sym} />
                         </span>
-                        <span className="synth-item-text">{name}</span>
+                        <span className="synth-item-no">{symNo(k)}</span>
+                        <span className="synth-item-text">
+                          {name}
+                          {nums.length > 0 && <span className="synth-item-fd"> · 발견 {nums.join('·')}</span>}
+                        </span>
                         {needsEvidence(it) &&
                           (hasEvidence(ev) ? <span className="synth-item-ev">{evidenceText(ev, shortPanel)}</span> : <span className="synth-noev small">근거 없음</span>)}
                       </button>
@@ -638,8 +675,8 @@ export default function SynthEditor({ project, update, config }: Props) {
                   type="button"
                   className="link-btn small"
                   onClick={() => {
-                    if (window.confirm(`기호 ${state.items.length}개를 모두 지울까요?`)) {
-                      save([])
+                    if (window.confirm(`기호 ${state.items.length}개를 모두 지울까요? (주장·발견 글은 남고 기호 잇기만 풀림)`)) {
+                      save([], findings.length ? { findings: findings.map((f) => ({ ...f, items: undefined })) } : {})
                       setSelectedId(null)
                     }
                   }}
@@ -652,6 +689,19 @@ export default function SynthEditor({ project, update, config }: Props) {
           </section>
         </aside>
       </div>
+
+      <SynthStatement
+        project={project}
+        state={state}
+        items={state.items}
+        cards={synth.cards}
+        save={patchState}
+        panelLabel={panelTitleNo}
+        onPickItem={(id) => {
+          pickTool('select')
+          setSelectedId(id)
+        }}
+      />
     </div>
   )
 }

@@ -270,3 +270,208 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ── 분석에서 가져오기 (2026-12-12) ── */
+.synth-cands {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 8px 10px;
+  background: var(--surface);
+}
+
+.synth-cands > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.synth-cands-head {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.synth-cand-group h4 {
+  margin: 4px 0 2px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.synth-cand-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.synth-cand-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.synth-cand-list li.done .synth-cand-row {
+  cursor: default;
+  color: var(--muted);
+}
+
+.synth-cand-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.synth-cand-why {
+  margin: 0 0 0 24px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.synth-cand-missing {
+  margin: 2px 0;
+}
+
+.synth-cand-actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  padding-top: 6px;
+}
+
+.synth-sketch {
+  margin-left: auto;
+}
+
+.synth-item-no {
+  flex: none;
+  min-width: 2.2em;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.synth-item-fd {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+
+.synth-basis {
+  margin: 0;
+}
+
+/* ── 주장 한 문장 · 핵심 발견 (2026-12-12) ── */
+.synth-statement {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.synth-statement textarea,
+.synth-statement input {
+  width: 100%;
+}
+
+.synth-draft {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.synth-findings-wrap {
+  overflow-x: auto;
+}
+
+.synth-findings {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+
+.synth-findings th {
+  text-align: left;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--muted);
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.synth-findings td {
+  vertical-align: top;
+  padding: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.synth-findings td:nth-child(2) {
+  width: 16%;
+}
+
+.synth-findings td:nth-child(3),
+.synth-findings td:nth-child(4) {
+  width: 27%;
+}
+
+.synth-findings tr.draft td {
+  background: var(--raised);
+}
+
+.synth-fd-no {
+  white-space: nowrap;
+}
+
+.synth-fd-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1.5px solid var(--text);
+  border-radius: 50%;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+
+.synth-fd-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.synth-fd-items select {
+  max-width: 100%;
+}
+
+.synth-fd-tools {
+  white-space: nowrap;
+}
+
+.synth-chat-steps {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.synth-prompt {
+  width: 100%;
+  font-size: var(--fs-xs);
+}
+
+.report-synth-claim {
+  margin: 0 0 8px;
+  font-size: var(--fs-read);
+  font-weight: 500;
+}
+
+.report-synth-claim strong {
+  color: var(--accent-text);
+  margin-right: 6px;
+}

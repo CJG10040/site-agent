@@ -3,10 +3,11 @@
 // 바탕 = 회색 건물·도로(기본), 다른 도판을 골라 연하게 깔 수 있음 / ⑧ 해석·가설 탭에서 그리고 ⑨ 리포트·보드에는 마지막 도판으로.
 
 import { cardTitle } from '../model/prompts'
-import type { Card, Project, SynthItem, SynthState, SynthTone } from '../model/types'
-import type { LegendItem, PanelLayer, PanelOutput } from './compose'
+import type { Card, Project, SynthFinding, SynthItem, SynthState, SynthTone } from '../model/types'
+import type { LegendItem, PanelLayer, PanelOutput, Statement } from './compose'
 import { mix } from './palette'
 import type { PanelCtx, PanelDef } from './panels'
+import { sketchSvg } from './sketch'
 import { SYM_ORDER, SYMS, symGlyph, symOf, synthItemsSvg, TONE_ORDER, TONES, weightGlyph, type SynthCard } from './synthSymbols'
 
 // 기호·색·그리기는 synthSymbols.ts (2판)
@@ -90,9 +91,34 @@ export const NOT_MAP_PANELS = new Set(['sectionA', 'sectionB', 'storesCompare', 
 function summaryOf(items: SynthItem[], cards: Record<string, SynthCard>, panelLabel?: (id: string) => string): string[] {
   return items.map((it) => {
     const ev = evidenceOf(it, cards)
-    const evText = needsEvidence(it) ? (hasEvidence(ev) ? ` — 근거: ${evidenceText(ev, panelLabel)}` : ' — 근거 없음') : ''
+    const evText = needsEvidence(it) ? (hasEvidence(ev) ? ` — 근거: ${evidenceText(ev, panelLabel)}${it.basis ? ` (${it.basis})` : ''}` : ' — 근거 없음') : ''
     return summaryLine(it, cards) + evText
   })
+}
+
+/** 기호 이름 (목록·발견 잇기·리포트): 글이 있으면 글, 없으면 기호 이름. 카드는 번호 + 제목 */
+export function itemName(it: SynthItem, cards: Record<string, SynthCard>): string {
+  if (it.kind === 'card') return `${it.cardId} ${it.label.trim() || cards[it.cardId ?? '']?.title || ''}`.trim()
+  return it.label.trim() || SYMS[symOf(it)].label
+}
+
+/** 글이 있는 핵심 발견 (번호 = 줄 차례 + 1, 빈 줄도 번호는 그대로) */
+export function findingsOf(state: Pick<SynthState, 'findings'>): { n: number; f: SynthFinding }[] {
+  return (state.findings ?? []).map((f, i) => ({ n: i + 1, f })).filter(({ f }) => f.result.trim() || f.response.trim() || f.evidence.trim())
+}
+
+/** 도판의 주장·발견 칸 (없으면 undefined) */
+export function statementOf(state: SynthState): Statement | undefined {
+  const claim = state.claim?.trim() ?? ''
+  const fds = findingsOf(state)
+  if (!claim && !fds.length) return undefined
+  return { claim, findings: fds.map(({ n, f }) => ({ n, evidence: f.evidence, result: f.result, response: f.response })) }
+}
+
+/** 범례 그림 (손그림이면 범례도 같은 느낌으로 — 씨앗은 기호 이름) */
+export function legendGlyph(sym: SynthItem['sym'] & string, ink: string, sketch?: boolean): string {
+  const g = symGlyph(sym, ink)
+  return sketch ? sketchSvg(g, `범례:${sym}`, { amp: 0.4, overshoot: 1 }) : g
 }
 
 /** 기호 한 줄 (도판 요약·리포트 표) */
@@ -147,26 +173,33 @@ export const SYNTH_PANEL: PanelDef = {
       }
     }
     if (s.baseOnly) return { layers: base, legend: [], summary: [], caption: '' }
+    const sketch = !!s.state.sketch
+    const findings = s.state.findings ?? []
     // 범례: 색(방향 / 조건 먹색) → 기호 모양(먹색으로) → 굵기
     const used = TONE_ORDER.filter((t) => items.some((i) => i.tone === t))
     // 어두운 바탕에서는 먹색 대신 묶음의 글자색
     const ink = c.pal.dark ? c.pal.ink : TONES.neutral.color
     const legend: LegendItem[] = used.map((t) => ({ color: t === 'neutral' ? ink : TONES[t].color, label: t === 'neutral' ? '조건 (방향 없음, 먹색)' : TONES[t].label }))
     const syms = new Set(items.map(symOf))
-    for (const sym of SYM_ORDER) if (syms.has(sym) && sym !== 'note' && sym !== 'card') legend.push({ color: ink, label: SYMS[sym].label, glyph: symGlyph(sym, ink) })
+    for (const sym of SYM_ORDER) if (syms.has(sym) && sym !== 'note' && sym !== 'card') legend.push({ color: ink, label: SYMS[sym].label, glyph: legendGlyph(sym, ink, sketch) })
     const weights = new Set(items.filter((i) => SYMS[symOf(i)].weighted).map((i) => i.weight ?? 2))
     if (weights.size > 1) legend.push({ color: ink, label: '굵기 = 중요도 (주·부·작은 것)', glyph: weightGlyph(ink) })
+    const ids = new Set(items.map((i) => i.id))
+    if (findings.some((f) => f.items?.some((id) => ids.has(id))))
+      legend.push({ color: ink, label: '번호 = 핵심 발견', glyph: `<circle cx="13" cy="9" r="7.5" fill="#ffffff" stroke="${ink}" stroke-width="1.5"/><text x="13" y="12.6" font-size="10" font-weight="700" text-anchor="middle" fill="${ink}">1</text>` })
+    const nCand = items.filter((i) => i.from).length
     const hasCond = used.includes('neutral')
     const hasDir = used.some((t) => t !== 'neutral')
     const nCards = items.filter((i) => i.kind === 'card').length
     const judged = items.filter(needsEvidence)
     const nEv = { total: judged.length, linked: judged.filter((i) => hasEvidence(evidenceOf(i, s.cards))).length }
     return {
-      layers: [...base, { id: '종합_기호', svg: synthItemsSvg(items, c.f, s.cards, null, false, ink, c.ty) }],
+      layers: [...base, { id: '종합_기호', svg: synthItemsSvg(items, c.f, s.cards, null, false, ink, c.ty, { sketch, findings }) }],
       legendTitle: hasCond && hasDir ? '먹색 = 대지의 조건 · 색 = 설계 방향' : hasDir ? '색 = 설계 방향' : '먹색 = 대지의 조건',
       legend,
       summary: summaryOf(items, s.cards, c.panelLabel),
-      caption: `학생이 그린 종합 다이어그램 · 바탕: ${s.state.base === 'plain' ? '회색 건물·도로' : `${baseName} 도판(연하게)`}${nCards ? ` · 번호는 ⑧ 해석·가설의 카드(${nCards}장)` : ''}${nEv.total ? ` · 근거를 이은 기호 ${nEv.linked}/${nEv.total}개` : ''} · 해석이며 사실이 아님 — 근거는 카드의 출처와 도판을 볼 것`,
+      statement: statementOf(s.state),
+      caption: `학생이 그린 종합 다이어그램 · 바탕: ${s.state.base === 'plain' ? '회색 건물·도로' : `${baseName} 도판(연하게)`}${nCards ? ` · 번호는 ⑧ 해석·가설의 카드(${nCards}장)` : ''}${nCand ? ` · 먹색 기호 ${nCand}개는 분석 결과에서 골라 넣음(수치 근거는 요약)` : ''}${nEv.total ? ` · 근거를 이은 기호 ${nEv.linked}/${nEv.total}개` : ''} · 해석이며 사실이 아님 — 근거는 카드의 출처와 도판을 볼 것`,
     }
   },
 }
