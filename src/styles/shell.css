@@ -118,6 +118,32 @@
   color: var(--accent-text);
 }
 
+/* 사이트가 새 판으로 바뀌었을 때 맨 위 띠 (components/UpdateBanner, 2026-12-12) */
+.update-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 6px 16px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--accent);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  flex: none;
+}
+
+.update-banner strong {
+  color: var(--accent-text);
+}
+
+.update-banner .btn {
+  margin-left: auto;
+}
+
+.screen-error {
+  max-width: 560px;
+}
+
 .banner {
   padding: 8px 16px;
   background: var(--err-soft);

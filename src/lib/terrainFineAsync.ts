@@ -5,6 +5,7 @@ import type { NgiiData } from '../diagrams/data'
 import type { TerrainGrid } from './terrain'
 import { fineCacheGet, fineCachePut, fineKey, fineTerrainCached } from './terrainFine'
 import type { FineJob, FineReply } from './terrainFine.worker'
+import { workerLoadFailed } from './siteVersion'
 
 let worker: Worker | null = null
 let broken = false
@@ -31,7 +32,7 @@ function getWorker(): Worker | null {
       broken = true
       worker?.terminate()
       worker = null
-      for (const w of waiting.values()) w.reject(new Error(e.message || '지형 일꾼 오류'))
+      for (const w of waiting.values()) w.reject(new Error(e.message || workerLoadFailed('지형')))
       waiting.clear()
     }
     return worker

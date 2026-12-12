@@ -8,6 +8,7 @@ import { packModel, unpackModel } from './modelTransfer'
 import type { ModelJob, ModelReply } from './modelWork'
 import type { PreviewSpec } from './previewMesh'
 import type { ModelData, SiteModel } from './siteModel'
+import { workerLoadFailed } from '../lib/siteVersion'
 
 export { isCancelled, JobCancelled }
 
@@ -47,7 +48,7 @@ function runJob(job: ModelJob, signal?: AbortSignal): Promise<ModelReply> {
       if (settled) return
       ev.preventDefault()
       end()
-      reject(new Error(`모형 일꾼 오류: ${ev.message || '일꾼 파일을 불러오지 못했습니다'}`))
+      reject(new Error(ev.message ? `모형 일꾼 오류: ${ev.message}` : workerLoadFailed('모형')))
     }
     try {
       w.postMessage(job)

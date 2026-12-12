@@ -7,6 +7,7 @@ import type { XY } from '../lib/network'
 import type { NetworkJob, NetworkMessage } from '../lib/network.worker'
 import { localProj, toXY } from '../lib/xy'
 import { type VWorldConfig, queryFeaturesInArea } from './vworld'
+import { workerLoadFailed } from '../lib/siteVersion'
 
 export const NETWORK_LAYER = 'LT_L_N3A0020000'
 export const WALK_R = 800
@@ -69,7 +70,7 @@ function runWorker(job: NetworkJob, onProgress?: (text: string) => void): Promis
     }
     w.onerror = (e) => {
       w.terminate()
-      reject(new Error(e.message || '계산 중 오류'))
+      reject(new Error(e.message || workerLoadFailed('길의 연결')))
     }
     w.postMessage(job)
   })
