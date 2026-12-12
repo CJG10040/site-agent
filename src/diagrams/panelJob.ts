@@ -20,7 +20,7 @@ import type { DiagramSettings } from '../model/types'
 const MAIN_ONLY = new Set(['aerial', ENVELOPE_ID])
 
 export function drawsOnMain(id: string, uses: string[], synthBase: string | null | undefined): boolean {
-  return MAIN_ONLY.has(id) || uses.some((u) => MAIN_ONLY.has(u)) || (id === 'synth' && !!synthBase && MAIN_ONLY.has(synthBase))
+  return MAIN_ONLY.has(id) || uses.some((u) => MAIN_ONLY.has(u)) || ((id === 'synth' || id === 'synthSite') && !!synthBase && MAIN_ONLY.has(synthBase))
 }
 
 export class PanelWorker {

@@ -255,10 +255,55 @@ function midOf(px: P[]): P {
 let TY: TypeScale = UNIT_TYPE
 const halo = () => `paint-order="stroke" stroke="#ffffff" stroke-width="${TY.v('label', 4.5)}" stroke-linejoin="round"`
 
-function label(x: number, y: number, text: string, color: string, size = 16, anchor: 'start' | 'middle' = 'middle', bold = true): string {
+/** 이미 놓은 기호 글의 자리 (synthItemsSvg 한 번 동안) — 글끼리 겹치지 않게 비켜 놓음 (2026-12-13 사용자 지적) */
+type Box = [number, number, number, number]
+let PLACED: Box[] | null = null
+const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]))
+
+/**
+ * 글이 앞서 놓은 글과 겹치면 위·아래·옆으로 한 칸씩 비켜 본다 — 처음 비는 자리, 없으면 가장 덜 겹치는 자리.
+ * 기호를 그리는 차례(면 → 선 → 흐름 → 점·카드)대로 놓으므로 같은 그림이면 늘 같은 자리.
+ */
+function placeLabel(x: number, y: number, w: number, h: number, s: number, anchor: 'start' | 'middle'): [number, number] {
+  if (!PLACED) return [x, y]
+  const at = (dx: number, dy: number): Box => {
+    const x0 = (anchor === 'middle' ? x - w / 2 : x) + dx
+    const y0 = y - s * 0.9 + dy
+    return [x0, y0, x0 + w, y0 + h]
+  }
+  const step = h + s * 0.3
+  const tries: [number, number][] = [
+    [0, 0],
+    [0, -step],
+    [0, step],
+    [w * 0.55 + 8, 0],
+    [-(w * 0.55 + 8), 0],
+    [0, -2 * step],
+    [0, 2 * step],
+    [w * 0.55 + 8, -step],
+    [-(w * 0.55 + 8), step],
+  ]
+  let best = tries[0]
+  let bestArea = Infinity
+  for (const [dx, dy] of tries) {
+    const b = at(dx, dy)
+    const a = PLACED.reduce((sum, p) => sum + overlap(b, p), 0)
+    if (a < bestArea) {
+      bestArea = a
+      best = [dx, dy]
+      if (a === 0) break
+    }
+  }
+  PLACED.push(at(best[0], best[1]))
+  return [x + best[0], y + best[1]]
+}
+
+function label(x0: number, y0: number, text: string, color: string, size = 16, anchor: 'start' | 'middle' = 'middle', bold = true): string {
   if (!text.trim()) return ''
   const s = size * TY.k('label')
   const lines = wrap(text.trim(), s, 230).slice(0, 4)
+  const w = Math.max(...lines.map((l) => textWidth(l, s)))
+  const [x, y] = placeLabel(x0, y0, w, s * 1.25 * (lines.length - 1) + s * 1.15, s, anchor)
   return lines
     .map(
       (l, i) =>
@@ -664,11 +709,14 @@ export function synthItemsSvg(
   opts: SynthDrawOpts = {},
 ): string {
   const prev = TY
+  const prevPlaced = PLACED
   TY = ty
+  PLACED = []
   try {
     return itemsSvg(items, f, cards, selectedId, hit, ink, opts) + findingMarks(items, opts.findings ?? [], f, ink)
   } finally {
     TY = prev
+    PLACED = prevPlaced
   }
 }
 

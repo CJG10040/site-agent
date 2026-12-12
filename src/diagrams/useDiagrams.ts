@@ -16,7 +16,7 @@ import { designKey, envKeyOf, ENV_KEY, scenarioSig } from '../model/designs'
 import { COMPARE_3D, COMPARE_IDS, COMPARE_SUN, compareIds } from './panelsCompare'
 import { addsSig, lastEditAt } from '../model/edits'
 import { buildDiagramData, type DiagramData } from './data'
-import { synthCtxOf } from './synth'
+import { isSynthId, synthCtxOf } from './synth'
 import { svgBlob } from './export'
 import { paletteKey } from './palette'
 import { isOverlayId, OVERLAY_IDS, overlaySpec } from './overlay'
@@ -140,7 +140,7 @@ function flatKey(id: string, s: DiagramSettings): string {
     const o = overlaySpec(s, id)
     return o ? `${common}|${o.base}>${o.top}|${o.opacity}|${o.mode}|${settingsKey(o.base, s)}|${settingsKey(o.top, s)}` : common
   }
-  if (id === 'synth') return `${common}|${s.fieldStyle}|${s.windStyle}|${s.terrainShade}`
+  if (isSynthId(id)) return `${common}|${s.fieldStyle}|${s.windStyle}|${s.terrainShade}`
   if (id === COMPARE_SUN) return `${common}|${(s.compare ?? []).join(',')}|${s.sunDay}|${s.fieldStyle}`
   if (id === ENVELOPE_ID) return `${common}|${s.cam3d?.az ?? ''},${s.cam3d?.tilt ?? ''},${s.cam3d?.vex ?? ''}`
   if (id === COMPARE_3D) return `${common}|${(s.compare ?? []).join(',')}|${s.cam3d?.az ?? ''},${s.cam3d?.tilt ?? ''},${s.cam3d?.vex ?? ''}`
@@ -223,7 +223,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
       // 지형 자료(수치지도)가 바뀌는 것은 dataSig에 들어 있음
       // 속도 장면은 수집 뒤에도 늘어나므로 장면 수를 열쇠에 넣는다
       const sKey = used.some((x) => x === 'speed' || x === 'speedLocal') ? `|snaps:${data.speedSnaps.length}` : ''
-      const yKey = def.id === 'synth' ? `|synth:${hashOf(synthSig)}` : ''
+      const yKey = isSynthId(def.id) ? `|synth:${hashOf(synthSig)}` : ''
       const labels = labelEdits.filter((l) => l.panelId === def.id)
       const lKey = labels.length ? `|labels:${hashOf(labels.map((l) => `${l.key}:${l.dx.toFixed(1)},${l.dy.toFixed(1)}:${l.hidden ? 1 : 0}`).join('|'))}` : ''
       // 설계안 비교: 고른 안들의 서명(안·위치·환경 계산 시각)
@@ -335,7 +335,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
       setBusy(true)
       setDrawError(null)
       setQueue(wantDraw.map((j) => j.def.id))
-      const needsTerrain = wantDraw.some((j) => usesOf(j.def.id, settings).some((x) => TERRAIN_IDS.has(x)) || (j.def.id === 'synth' && TERRAIN_IDS.has(synth.state.base)))
+      const needsTerrain = wantDraw.some((j) => usesOf(j.def.id, settings).some((x) => TERRAIN_IDS.has(x)) || (isSynthId(j.def.id) && TERRAIN_IDS.has(synth.state.base)))
       if (needsTerrain) setProgress({ done: 0, total: wantDraw.length, label: '지형 분석' })
       const t = needsTerrain ? await terrainOf(data) : null
       if (!alive) return
@@ -348,7 +348,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
         if (!alive) return
         try {
           const pr = panel ? rulesFor(settings, def.id) : null
-          const extra = def.id === 'synth' ? { synth, labels, panel: pr } : COMPARE_IDS.includes(def.id) ? { labels, scenarios: compareScenarios(), panel: pr } : { labels, panel: pr, law }
+          const extra = isSynthId(def.id) ? { synth, labels, panel: pr } : COMPARE_IDS.includes(def.id) ? { labels, scenarios: compareScenarios(), panel: pr } : { labels, panel: pr, law }
           let r: RenderedPanel
           if (drawsOnMain(def.id, usesOf(def.id, settings), synth.state.base)) r = await renderPanel(def, data, settings, vworldKey, date, t, extra)
           else {

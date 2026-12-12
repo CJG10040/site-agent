@@ -54,5 +54,6 @@
 54 overlay3 겹쳐 보기 3 — 빈 도판
 55 exploded 분해 다이어그램 — 그림
 56 synth 종합 다이어그램 — 빈 도판
-57 compareSun 설계안 비교: 일조시간 (대지 주변) — 빈 도판
-58 compare3d 설계안 비교: 3D 매스 — 빈 도판
+57 synthSite 종합 다이어그램 (대지 주변) — 빈 도판
+58 compareSun 설계안 비교: 일조시간 (대지 주변) — 빈 도판
+59 compare3d 설계안 비교: 3D 매스 — 빈 도판

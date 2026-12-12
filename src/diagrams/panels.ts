@@ -34,7 +34,7 @@ import { LIFE_PANELS } from './panelsLife'
 import { COMPARE_PANELS } from './panelsCompare'
 import { MOVE_PANELS } from './panelsMove'
 import { SECTION_PANELS } from './panelsSection'
-import { SYNTH_PANEL, type SynthCtx } from './synth'
+import { SYNTH_PANEL, SYNTH_SITE_PANEL, type SynthCtx } from './synth'
 import { terrainSourceNote } from '../lib/terrain'
 import { RAIL_KIND_LABEL, type RailKind } from '../lib/rail'
 import { newPixels, pngHref } from './rasterPng'
@@ -1844,7 +1844,7 @@ export const TERRAIN_PANELS: PanelDef[] = [
 export const PANEL_GROUP_ORDER: PanelGroup[] = ['위치', '땅의 조건', '지형', '주변 현황', '연계와 접근', '환경', '사회·경제', '현장', '겹쳐 보기', '종합', '설계안 비교']
 
 /** 보고서 배치 순서 (위치 → 땅의 조건 → 지형 → 주변 현황 → 연계와 접근 → 환경 → 사회·현장) */
-export const ORDERED_PANELS: PanelDef[] = PANEL_GROUP_ORDER.flatMap((g) => [...PANELS, LAW_PANEL, ENVELOPE_PANEL, ...TERRAIN_PANELS, ...SECTION_PANELS, ...MOVE_PANELS, ...ENV_PANELS, ...LIFE_PANELS, RESEARCH_PANEL, ...OVERLAY_PANELS, EXPLODED_PANEL, SYNTH_PANEL, ...COMPARE_PANELS].filter((p) => p.group === g))
+export const ORDERED_PANELS: PanelDef[] = PANEL_GROUP_ORDER.flatMap((g) => [...PANELS, LAW_PANEL, ENVELOPE_PANEL, ...TERRAIN_PANELS, ...SECTION_PANELS, ...MOVE_PANELS, ...ENV_PANELS, ...LIFE_PANELS, RESEARCH_PANEL, ...OVERLAY_PANELS, EXPLODED_PANEL, SYNTH_PANEL, SYNTH_SITE_PANEL, ...COMPARE_PANELS].filter((p) => p.group === g))
 
 export function panelNumber(id: string): number {
   return ORDERED_PANELS.findIndex((p) => p.id === id) + 1

@@ -8,7 +8,8 @@ import { makeFrame } from '../diagrams/frame'
 import { ORDERED_PANELS, panelNumber } from '../diagrams/panels'
 import { paletteFor, paletteKey } from '../diagrams/palette'
 import { collectedDate, panelFileName, renderPanel } from '../diagrams/render'
-import { CARD_TYPE_LABEL, evidenceOf, evidenceText, hasEvidence, itemName, needsEvidence, NOT_MAP_PANELS, SYNTH_DEFAULT, SYNTH_PANEL, synthCtxOf, synthItemsSvg, TONES } from '../diagrams/synth'
+import { svgViewSize } from '../diagrams/synthStage'
+import { autoSiteRadius, CARD_TYPE_LABEL, evidenceOf, evidenceText, hasEvidence, itemName, needsEvidence, NOT_MAP_PANELS, scaleOf, SITE_RADII, SYNTH_DEFAULT, SYNTH_PANEL, SYNTH_SITE_ID, SYNTH_SITE_PANEL, synthCtxOf, synthItemsSvg, synthRadius, TONES, type SynthScale } from '../diagrams/synth'
 import { MANY_SYMBOLS } from '../diagrams/synthCandidates'
 import { symNo } from '../diagrams/synthPrompt'
 import { BUFFER_WIDTHS, DASH_LABEL, DIRECTION_TONES, SYM_GROUPS, SYM_ORDER, symOf, SYMS, VIEW_SPREADS, WEIGHT_LABEL } from '../diagrams/synthSymbols'
@@ -47,7 +48,7 @@ const newId = () => `s${Date.now().toString(36)}${Math.random().toString(36).sli
 
 export default function SynthEditor({ project, update, config }: Props) {
   // 편집기는 고친 기호를 바로 보여야 하므로 종합 다이어그램 한 장은 바로 그림 (2026-11-22: 다른 곳은 알아서 그리지 않음)
-  const { data, settings, panels } = useDiagrams(project, config.key, ['synth'], { auto: ['synth'] })
+  const { data, settings, panels } = useDiagrams(project, config.key, ['synth', SYNTH_SITE_ID], { auto: ['synth', SYNTH_SITE_ID] })
   const synth = useMemo(() => synthCtxOf(project), [project])
   const state = synth.state
   const [tool, setTool] = useState<Tool>('select')
@@ -62,7 +63,7 @@ export default function SynthEditor({ project, update, config }: Props) {
   const [placingCard, setPlacingCard] = useState<string | null>(null)
   const [leaderFor, setLeaderFor] = useState<string | null>(null)
   const [dragItems, setDragItems] = useState<SynthItem[] | null>(null)
-  const [base, setBase] = useState<{ url: string; H: number } | null>(null)
+  const [base, setBase] = useState<{ url: string; W: number; H: number } | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   /** 분석 후보 미리 보기 (넣기 전) */
   const [preview, setPreview] = useState<SynthItem[]>([])
@@ -70,9 +71,14 @@ export default function SynthEditor({ project, update, config }: Props) {
   const labelRef = useRef<HTMLTextAreaElement | null>(null)
   const drag = useRef<{ mode: 'move' | 'vertex'; id: string; idx?: number; start: LL; orig: SynthItem[] } | null>(null)
 
-  const items = dragItems ?? state.items
+  /** 큰 스케일(도판 56) / 작은 스케일(대지 주변, 도판 57) — 2026-12-13 사용자 결정 */
+  const [scale, setScale] = useState<SynthScale>('wide')
+  const allItems = dragItems ?? state.items
+  /** 지금 스케일의 기호만 지도에 */
+  const items = allItems.filter((i) => scaleOf(i) === scale)
   const selected = items.find((i) => i.id === selectedId) ?? null
-  const R = data ? SYNTH_PANEL.frameR!(data, { synth }) : 0
+  const R = data ? synthRadius(data, state, scale) : 0
+  const panelDef = scale === 'site' ? SYNTH_SITE_PANEL : SYNTH_PANEL
   const frame = useMemo(() => (data ? makeFrame(data.center[0], data.center[1], R, settings.frame) : null), [data, R, settings.frame])
 
   const save = (next: SynthItem[], patch: Partial<SynthState> = {}) =>
@@ -81,7 +87,7 @@ export default function SynthEditor({ project, update, config }: Props) {
     })
   const patchItem = (id: string, patch: Partial<SynthItem>) => save(state.items.map((i) => (i.id === id ? { ...i, ...patch } : i)))
   const add = (it: Omit<SynthItem, 'id'>) => {
-    const item = { ...it, id: newId() }
+    const item: SynthItem = { ...it, ...(scale === 'site' ? { scale: 'site' as const } : {}), id: newId() }
     save([...state.items, item])
     setSelectedId(item.id)
     return item
@@ -101,18 +107,18 @@ export default function SynthEditor({ project, update, config }: Props) {
   // ── 바탕 그림 (기호 없이)
   const synthPal = paletteFor(settings, 'synth')
   const synthInk = synthPal.dark ? synthPal.ink : TONES.neutral.color
-  const baseKey = `${state.base}|${R}|${settings.frame}|${paletteKey(settings, 'synth')}|${settings.background}|${project.collectedAt ?? ''}`
+  const baseKey = `${scale}|${state.base}|${R}|${settings.frame}|${paletteKey(settings, 'synth')}|${settings.background}|${project.collectedAt ?? ''}`
   useEffect(() => {
     if (!data) return
     let alive = true
     let url = ''
     void (async () => {
       const t = TERRAIN_BASES.has(state.base) ? await analyzeTerrain(data.center, data.boundary, data.R, await fineTerrainAsync(data.ngii, data.center, fineHalfFor(data.R))).catch(() => null) : null
-      const r = await renderPanel(SYNTH_PANEL, data, settings, config.key, collectedDate(project), t, { synth: { ...synth, baseOnly: true } })
+      const r = await renderPanel(panelDef, data, settings, config.key, collectedDate(project), t, { synth: { ...synth, baseOnly: true } })
       if (!alive) return
-      const m = r.svg.match(/viewBox="0 0 [\d.]+ ([\d.]+)"/)
+      const size = svgViewSize(r.svg)
       url = URL.createObjectURL(svgBlob(r.svg))
-      setBase({ url, H: m ? Number(m[1]) : 1300 })
+      setBase({ url, ...size })
     })()
     return () => {
       alive = false
@@ -262,7 +268,8 @@ export default function SynthEditor({ project, update, config }: Props) {
   const cardsList = Object.values(synth.cards)
   const placed = new Set(state.items.filter((i) => i.kind === 'card').map((i) => i.cardId))
   const baseOptions = ORDERED_PANELS.filter((p) => !NOT_MAP_PANELS.has(p.id))
-  const final = panels.synth
+  const final = scale === 'site' ? panels[SYNTH_SITE_ID] : panels.synth
+  const counts = { wide: state.items.filter((i) => scaleOf(i) === 'wide').length, site: state.items.filter((i) => scaleOf(i) === 'site').length }
   const toolHelp = tool === 'select' ? SELECT_HELP : SYMS[tool].help
   const drawWeighted = tool !== 'select' && !!SYMS[tool].weighted
   const sSym: SynthSym = selected ? symOf(selected) : 'dot'
@@ -270,7 +277,7 @@ export default function SynthEditor({ project, update, config }: Props) {
   // 근거 (12-B)
   const shortPanel = (id: string) => `도판 ${panelNumber(id)}`
   const panelTitleNo = (id: string) => `도판 ${panelNumber(id)} ${ORDERED_PANELS.find((p) => p.id === id)?.title ?? id}`
-  const noEvidence = state.items.filter((i) => needsEvidence(i) && !hasEvidence(evidenceOf(i, synth.cards))).length
+  const noEvidence = state.items.filter((i) => scaleOf(i) === scale && needsEvidence(i) && !hasEvidence(evidenceOf(i, synth.cards))).length
   const selRefs = selected?.kind === 'card' && selected.cardId ? (synth.cards[selected.cardId]?.refs ?? []) : []
 
   if (!data || !frame) {
@@ -282,6 +289,28 @@ export default function SynthEditor({ project, update, config }: Props) {
 
   return (
     <div className="synth">
+      <div className="synth-scales" role="tablist" aria-label="스케일">
+        {(['wide', 'site'] as SynthScale[]).map((sc) => (
+          <button
+            key={sc}
+            type="button"
+            role="tab"
+            aria-selected={scale === sc}
+            className={`synth-scale-tab${scale === sc ? ' on' : ''}`}
+            onClick={() => {
+              setScale(sc)
+              setSelectedId(null)
+              setDraft([])
+              setPreview([])
+            }}
+          >
+            <strong>{sc === 'wide' ? '큰 스케일 · 도판 56' : '작은 스케일 · 도판 57'}</strong>
+            <span className="muted small">
+              {sc === 'wide' ? '주변 전체 흐름' : '대지 주변 (입구·접도·경계)'} · 반경 {synthRadius(data, state, sc).toLocaleString('ko-KR')}m · 기호 {counts[sc]}
+            </span>
+          </button>
+        ))}
+      </div>
       <div className="synth-palette" role="radiogroup" aria-label="기호">
         <div className="synth-pal-group">
           <button type="button" role="radio" aria-checked={tool === 'select'} className={`synth-sym-btn select${tool === 'select' ? ' on' : ''}`} onClick={() => pickTool('select')}>
@@ -373,7 +402,7 @@ export default function SynthEditor({ project, update, config }: Props) {
             <svg
               ref={svgRef}
               className={`synth-overlay tool-${tool}`}
-              viewBox={`0 0 1000 ${base.H}`}
+              viewBox={`0 0 ${base.W} ${base.H}`}
               fontFamily={FONT}
               onPointerDown={onDown}
               onPointerMove={onMove}
@@ -407,8 +436,10 @@ export default function SynthEditor({ project, update, config }: Props) {
 
         <aside className="synth-side">
           <SynthCandidatesPanel
+            key={scale}
             data={data}
             R={R}
+            scale={scale}
             items={state.items}
             panelLabel={panelTitleNo}
             onPreview={setPreview}
@@ -559,13 +590,15 @@ export default function SynthEditor({ project, update, config }: Props) {
             </p>
           )}
 
-          {state.items.length > 0 && (
+          {counts[scale] > 0 && (
             <section className="block">
               <h3>
-                그린 기호 ({state.items.length}){noEvidence > 0 && <span className="synth-noev-count"> · 근거 없음 {noEvidence}</span>}
+                그린 기호 ({counts[scale]}){noEvidence > 0 && <span className="synth-noev-count"> · 근거 없음 {noEvidence}</span>}
               </h3>
               <ul className="synth-items">
                 {state.items.map((it, k) => {
+                  // 번호(S1…)는 두 스케일을 통틀어 그림 차례 — 챗봇 명령어·발견 잇기와 같게
+                  if (scaleOf(it) !== scale) return null
                   const ev = evidenceOf(it, synth.cards)
                   const sym = symOf(it)
                   const name = itemName(it, synth.cards)
@@ -637,24 +670,38 @@ export default function SynthEditor({ project, update, config }: Props) {
                 ))}
               </select>
             </label>
-            <label className="field">
-              <span className="label">도판 반경</span>
-              <select value={state.radius ?? 0} onChange={(e) => save(state.items, { radius: Number(e.target.value) || null })}>
-                <option value={0}>수집 반경 ({data.R}m)</option>
-                {RADII.filter((r) => r < data.R).map((r) => (
-                  <option key={r} value={r}>
-                    {r}m (대지 가까이)
-                  </option>
-                ))}
-              </select>
-            </label>
+            {scale === 'wide' ? (
+              <label className="field">
+                <span className="label">도판 반경 (큰 스케일)</span>
+                <select value={state.radius ?? 0} onChange={(e) => save(state.items, { radius: Number(e.target.value) || null })}>
+                  <option value={0}>수집 반경 ({data.R}m)</option>
+                  {RADII.filter((r) => r < data.R).map((r) => (
+                    <option key={r} value={r}>
+                      {r}m (대지 가까이)
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label className="field">
+                <span className="label">도판 반경 (작은 스케일)</span>
+                <select value={state.siteRadius ?? 0} onChange={(e) => save(state.items, { siteRadius: Number(e.target.value) || null })}>
+                  <option value={0}>대지 크기에 맞춰 ({autoSiteRadius(data)}m)</option>
+                  {SITE_RADII.filter((r) => r < data.R).map((r) => (
+                    <option key={r} value={r}>
+                      {r}m
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </section>
 
           <section className="block">
             <h3>내보내기</h3>
-            <p className="muted small">완성 도판은 ⑨ 리포트·보드의 마지막 도판으로 자동으로 들어갑니다 (⑥ 도판의 '리포트에 넣기'로 뺄 수 있음).</p>
+            <p className="muted small">완성 도판(큰 스케일 56 · 작은 스케일 57)은 ⑨ 리포트·보드의 마지막 도판으로 자동으로 들어갑니다 (⑥ 도판의 '리포트에 넣기'로 뺄 수 있음).</p>
             <div className="row">
-              <button type="button" className="btn small" disabled={!final || !!final.out.empty} onClick={() => final && downloadBlob(panelFileName(project, SYNTH_PANEL, 'svg'), svgBlob(final.svg))}>
+              <button type="button" className="btn small" disabled={!final || !!final.out.empty} onClick={() => final && downloadBlob(panelFileName(project, panelDef, 'svg'), svgBlob(final.svg))}>
                 SVG
               </button>
               <button
@@ -664,19 +711,21 @@ export default function SynthEditor({ project, update, config }: Props) {
                 onClick={() =>
                   final &&
                   void svgToPng(final.svg, settings.pngWidth, settings.background === 'white' ? '#ffffff' : null)
-                    .then((b) => downloadBlob(panelFileName(project, SYNTH_PANEL, 'png'), b))
+                    .then((b) => downloadBlob(panelFileName(project, panelDef, 'png'), b))
                     .catch((e) => setMsg(String(e)))
                 }
               >
                 PNG
               </button>
-              {state.items.length > 0 && (
+              {counts[scale] > 0 && (
                 <button
                   type="button"
                   className="link-btn small"
                   onClick={() => {
-                    if (window.confirm(`기호 ${state.items.length}개를 모두 지울까요? (주장·발견 글은 남고 기호 잇기만 풀림)`)) {
-                      save([], findings.length ? { findings: findings.map((f) => ({ ...f, items: undefined })) } : {})
+                    if (window.confirm(`이 스케일의 기호 ${counts[scale]}개를 모두 지울까요? (주장·발견 글은 남고 그 기호 잇기만 풀림)`)) {
+                      const keep = state.items.filter((i) => scaleOf(i) !== scale)
+                      const ids = new Set(keep.map((i) => i.id))
+                      save(keep, findings.length ? { findings: findings.map((f) => ({ ...f, items: f.items?.filter((id) => ids.has(id)) })) } : {})
                       setSelectedId(null)
                     }
                   }}

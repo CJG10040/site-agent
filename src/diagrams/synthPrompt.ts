@@ -21,12 +21,12 @@ export function buildSynthPrompt(project: Project, panelLabel: (id: string) => s
   const ai = project.cards.filter((c) => isAiCard(c) && c.status !== 'rejected' && ['TENSION', 'OPPORTUNITY', 'HYPOTHESIS', 'INTERPRETATION', 'QUESTION'].includes(c.type))
   if (ai.length) L.push('', '## 해석·긴장·기회·질문·가설 카드 (학생이 지우지 않은 것)', ...ai.map(describeAiCard))
 
-  L.push('', '## 종합 다이어그램에 그린 기호 (번호 S1… = 지도의 기호)')
+  L.push('', '## 종합 다이어그램에 그린 기호 (번호 S1… = 지도의 기호, [대지 주변] = 작은 스케일 도판 57, 나머지는 큰 흐름 도판 56)')
   if (!items.length) L.push('- (아직 없음)')
   items.forEach((it: SynthItem, i: number) => {
     const ev = evidenceOf(it, ctx.cards)
     const evText = needsEvidence(it) ? (hasEvidence(ev) ? ` — 근거: ${evidenceText(ev, panelLabel)}${it.basis ? ` (${it.basis})` : ''}` : ' — 근거 없음') : ''
-    L.push(`- ${symNo(i)} ${summaryLine(it, ctx.cards)}${evText}`)
+    L.push(`- ${symNo(i)}${it.scale === 'site' ? ' [대지 주변]' : ''} ${summaryLine(it, ctx.cards)}${evText}`)
   })
 
   const claim = ctx.state.claim?.trim()

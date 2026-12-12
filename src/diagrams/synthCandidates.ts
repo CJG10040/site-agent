@@ -34,7 +34,21 @@ export interface CandGroupOut {
   missing: string[]
 }
 
+/**
+ * 후보의 스케일 (2026-12-13 사용자 결정: 앱이 나눠 보여줌) — 큰 스케일(도판 56): 바람·해·넓은 길 흐름·역·정류장·걷는 길·고층·공원 /
+ * 작은 스케일(도판 57, 대지 주변): 입구·소음·옹벽·높낮이·비탈·트인 쪽·그림자·활성 가로
+ */
+const SITE_KEYS = ['entry:', 'noise:', 'wall:', 'terrain:', 'view:', 'shadow:', 'front:']
+export const candScale = (key: string): 'wide' | 'site' => (SITE_KEYS.some((k) => key.startsWith(k)) ? 'site' : 'wide')
+
 export interface CandOpts {
+  /** 이 스케일의 후보만 (없으면 모두) */
+  scale?: 'wide' | 'site'
+  /**
+   * 틀 밖 대상도 (2026-12-13 사용자 요청 — 다른 스케일 후보를 지금 탭에 넣을 때): 역·정류장·고층·높은/낮은 곳이 반경 밖이면
+   * 빼지 않고 틀 가장자리의 그 방향에 놓고 글에 '→ 방향 거리'를 붙임
+   */
+  edgeFar?: boolean
   /** 종합 도판 반경(m) — 이 안에 들어오는 것만 */
   R: number
   /** 지형 분석 (없으면 지형 갈래는 '불러오면 나옴') */
@@ -160,6 +174,14 @@ function clipToCircle(pl: XY[], r: number): XY[] {
   return pieces.filter((x) => x.length >= 2).sort((a, b) => len(b) - len(a))[0] ?? []
 }
 
+/** 면을 도판 틀 안으로: 반경 r 밖의 꼭짓점을 틀 가장자리로 당김 (틀 밖 부분은 어차피 잘려 보이지 않음 — 글 자리가 틀 밖으로 나가지 않게) */
+function clampToCircle(poly: XY[], r: number): XY[] {
+  return poly.map((p) => {
+    const d = Math.hypot(p[0], p[1])
+    return d > r ? ([(p[0] / d) * r, (p[1] / d) * r] as XY) : p
+  })
+}
+
 function hull(pts: XY[]): XY[] {
   const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1])
   if (p.length < 3) return p
@@ -258,7 +280,7 @@ function chainRoads(roads: Road[], xy: (lon: number, lat: number) => XY): { line
 
 /** 기호 한 개 (먹색 조건, 근거 도판·수치) */
 function cand(key: string, group: CandGroup, title: string, item: Omit<SynthItem, 'id' | 'tone' | 'from' | 'label'> & { label: string }): SynthCandidate {
-  return { key, group, title, item: { tone: 'neutral', from: key, ...item } }
+  return { key, group, title, item: { tone: 'neutral', from: key, ...item, ...(candScale(key) === 'site' ? { scale: 'site' as const } : {}) } }
 }
 
 export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
@@ -268,13 +290,24 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
   const ring: XY[] = (d.boundary.type === 'Polygon' ? d.boundary.coordinates[0] : (d.boundary.coordinates[0]?.[0] ?? [])).map(([lon, lat]) => P.xy(lon, lat))
   const siteR = Math.max(5, ...ring.map((p) => Math.hypot(p[0], p[1])))
   const toLL = (pts: XY[]) => pts.map(P.ll)
-  const groups: Record<CandGroup, CandGroupOut> = {
+  type Missing = { text: string; scale: 'wide' | 'site' | 'both' }
+  const groups: Record<CandGroup, Omit<CandGroupOut, 'missing'> & { missing: Missing[] }> = {
     기후: { group: '기후', items: [], missing: [] },
     이동: { group: '이동', items: [], missing: [] },
     지형: { group: '지형', items: [], missing: [] },
     '도시·시선': { group: '도시·시선', items: [], missing: [] },
   }
-  const add = (c: SynthCandidate) => groups[c.group].items.push(c)
+  /** 틀 밖 점은 가장자리(반경 92%)의 그 방향에, 글에 방향·거리 */
+  const EDGE = R * 0.92
+  const atEdge = (xy: XY, label: string): { xy: XY; label: string } => {
+    const r = Math.hypot(xy[0], xy[1])
+    if (!o.edgeFar || r <= EDGE) return { xy, label }
+    return { xy: [(xy[0] / r) * EDGE, (xy[1] / r) * EDGE], label: `${label} → ${dir8(bearingOf(xy))} ${km(r0(r))}m` }
+  }
+  const reach = (r: number) => (o.edgeFar ? Math.max(r, d.R) : r)
+  const add = (c: SynthCandidate) => {
+    if (!o.scale || candScale(c.key) === o.scale) groups[c.group].items.push(c)
+  }
 
   // 대지 안 점들 (그림자가 대지를 덮는 비율)
   const sitePts: XY[] = []
@@ -299,7 +332,9 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
       const side: XY = [u[1], -u[0]]
       const off = use.length > 1 ? (k ? -1 : 1) * Math.min(R * 0.06, 40) : 0
       const from: XY = [u[0] * R * 0.82 + side[0] * off, u[1] * R * 0.82 + side[1] * off]
-      const to: XY = [u[0] * (siteR + 10) + side[0] * off, u[1] * (siteR + 10) + side[1] * off]
+      // 끝은 대지 가장자리 바로 밖 — 반경이 작아 대지가 틀을 거의 채우면 틀 안(반경 55%)까지만
+      const tip = Math.min(siteR + 10, R * 0.55)
+      const to: XY = [u[0] * tip + side[0] * off, u[1] * tip + side[1] * off]
       const name = `${DIR16[pv.dir]}풍`
       add(
         cand(`wind:${si}`, '기후', `${SEASONS[si]} 주풍 — ${name} ${pct(pv.share)}`, {
@@ -313,7 +348,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
         }),
       )
     })
-  } else groups.기후.missing.push("계절 주풍 — ④ 공간정보에서 '기후·바람'을 모으면 나옴")
+  } else groups.기후.missing.push({ text: "계절 주풍 — ④ 공간정보에서 '기후·바람'을 모으면 나옴", scale: 'wide' })
 
   // ── 기후: 동지·하지 해 궤적
   const [lon0, lat0] = d.center
@@ -385,7 +420,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
           cand(`shadow:${i}:${who}`, '기후', `동지 정오 그림자 — ${who} (대지의 ${pct(s.share)})`, {
             kind: 'area',
             sym: 'zone',
-            pts: toLL(simplify(s.hullXY, 1)),
+            pts: toLL(simplify(clampToCircle(s.hullXY, R * 0.98), 1)),
             label: `동지 12시 그림자 · ${who}`,
             evidence: { cards: [], panels: ['sun'] },
             basis: `동지 12시 해 고도 ${r0(w12.alt12)}° · ${who}${s.floors ? `(${s.floors}층` : '('}약 ${r0(s.h)}m) 그림자가 대지의 약 ${pct(s.share)}를 덮음 — 높이는 ${HEIGHT_SHORT}, 지형·나무는 빼고 어림`,
@@ -408,7 +443,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
       return { r, i, ds, dc: lines[i].length ? nearestOnLine([0, 0], lines[i]).d : Infinity }
     })
     .filter((x) => x.dc <= R * 0.75)
-  if (!roads.length) groups.이동.missing.push("차량 흐름·입구 — ④ 공간정보에서 '도로'를 모으면 나옴")
+  if (!roads.length) groups.이동.missing.push({ text: "차량 흐름·입구 — ④ 공간정보에서 '도로'를 모으면 나옴", scale: 'both' })
 
   // 차량 흐름: 대지 가까운 넓은 길 (폭 12m 이상), 한 길은 한 번만
   const usedChain = new Set<Chain>()
@@ -515,29 +550,31 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
       .map((x) => ({ ...x, d: Math.hypot(x.xy[0], x.xy[1]) }))
       .filter((x) => x.d <= maxD)
       .sort((a, b) => a.d - b.d)
-  const stations = ptsNear(d.stations, R * 0.95)
-  const stops = ptsNear(d.stops, Math.min(R * 0.95, 400))
+  const stations = ptsNear(d.stations, reach(R * 0.95))
+  const stops = ptsNear(d.stops, reach(Math.min(R * 0.95, 400)))
   stations.slice(0, 2).forEach((x) => {
     const name = x.p.name.replace(/\s.*$/, '')
+    const e = atEdge(x.xy, name)
     add(
       cand(`station:${name}`, '이동', `결절점 — ${name} (${r0(x.d)}m)`, {
         kind: 'point',
         sym: 'node',
-        pts: toLL([x.xy]),
-        label: name,
+        pts: toLL([e.xy]),
+        label: e.label,
         evidence: { cards: [], panels: ['transit'] },
         basis: `지하철역 ${x.p.name} — 대지 중심에서 직선 ${r0(x.d)}m (카카오 로컬)`,
       }),
     )
   })
   stops.slice(0, 2).forEach((x) => {
+    const e = atEdge(x.xy, `${x.p.name} 정류장`)
     add(
       cand(`stop:${x.p.name}:${r0(x.xy[0])}`, '이동', `결절점 — 정류장 ${x.p.name} (${r0(x.d)}m)`, {
         kind: 'point',
         sym: 'node',
         weight: 1,
-        pts: toLL([x.xy]),
-        label: `${x.p.name} 정류장`,
+        pts: toLL([e.xy]),
+        label: e.label,
         evidence: { cards: [], panels: ['transit'] },
         basis: `버스정류소 ${x.p.name}${x.p.label ? ` · 노선 ${x.p.label}` : ''} — 대지 중심에서 직선 ${r0(x.d)}m (국토교통부 TAGO)`,
       }),
@@ -554,7 +591,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
         cand(`walk:${name}`, '이동', `보행 흐름 — ${name}에서 걸어서 약 ${min}분`, {
           kind: 'arrow',
           sym: 'walk',
-          pts: toLL([from.xy, q.q]),
+          pts: toLL([atEdge(from.xy, '').xy, q.q]),
           label: `${name}에서 약 ${min}분`,
           evidence: { cards: [], panels: ['transit'] },
           basis: `${from.p.name}에서 대지 경계까지 직선 ${r0(q.d)}m → 걸어서 약 ${min}분 (길을 따라 직선의 1.3배, 분당 80m로 어림)`,
@@ -563,7 +600,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
     }
   }
   if (!d.transitGot.stations && !d.transitGot.stops && !d.stations.length && !d.stops.length)
-    groups.이동.missing.push("역·정류장 — ④ 공간정보에서 '대중교통'·'주변 생활 시설'을 모으면 나옴")
+    groups.이동.missing.push({ text: "역·정류장 — ④ 공간정보에서 '대중교통'·'주변 생활 시설'을 모으면 나옴", scale: 'wide' })
 
   // ── 지형: 옹벽·석축 (수치지도)
   const walls = (d.ngii?.walls ?? [])
@@ -605,15 +642,16 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
     for (const [k, v] of [['high', t.high], ['low', t.low]] as const) {
       if (!v || Math.abs(v.rel) < 2) continue
       const xy = P.xy(v.lon, v.lat)
-      if (Math.hypot(xy[0], xy[1]) > R * 0.95) continue
+      if (!o.edgeFar && Math.hypot(xy[0], xy[1]) > R * 0.95) continue
       const name = k === 'high' ? '가장 높은 곳' : '가장 낮은 곳'
       const sign = v.rel > 0 ? '+' : '−'
+      const e = atEdge(xy, `${name} ${sign}${r1(Math.abs(v.rel))}m`)
       add(
         cand(`terrain:${k}`, '지형', `${name} — 대지 중심보다 ${sign}${r1(Math.abs(v.rel))}m`, {
           kind: 'point',
           sym: 'dot',
-          pts: toLL([xy]),
-          label: `${name} ${sign}${r1(Math.abs(v.rel))}m`,
+          pts: toLL([e.xy]),
+          label: e.label,
           evidence: { cards: [], panels: ['terrain'] },
           basis: `반경 ${km(r0(t.radiusM))}m 안 ${name} — 대지 중심보다 ${r1(Math.abs(v.rel))}m ${v.rel > 0 ? '높음' : '낮음'}, 대지 중심에서 ${dir8(bearingOf(xy))}쪽 ${r0(Math.hypot(xy[0], xy[1]))}m (10m 평활 지형)`,
         }),
@@ -622,7 +660,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
     const s = t.site
     if (s.aspect !== null && (s.range >= 1.5 || s.meanSlope >= 3)) {
       const u = unit(s.aspect)
-      const L = Math.max(siteR * 1.25, 35)
+      const L = Math.min(Math.max(siteR * 1.25, 35), R * 0.85)
       add(
         cand('terrain:slope', '지형', `비탈 방향 — ${dir8(s.aspect)}쪽으로 내려감 (높낮이 차 ${r1(s.range)}m)`, {
           kind: 'arrow',
@@ -638,8 +676,8 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
         }),
       )
     }
-  } else groups.지형.missing.push(o.terrainLoading ? '높은 곳·낮은 곳·비탈 방향 — 지형을 불러오는 중…' : '높은 곳·낮은 곳·비탈 방향 — 지형을 불러오지 못함 (인터넷 연결을 확인)')
-  if (!d.ngii) groups.지형.missing.push('옹벽·석축 — ④에서 수치지도를 올리면 나옴')
+  } else groups.지형.missing.push({ text: o.terrainLoading ? '높은 곳·낮은 곳·비탈 방향 — 지형을 불러오는 중…' : '높은 곳·낮은 곳·비탈 방향 — 지형을 불러오지 못함 (인터넷 연결을 확인)', scale: 'site' })
+  if (!d.ngii) groups.지형.missing.push({ text: '옹벽·석축 — ④에서 수치지도를 올리면 나옴', scale: 'site' })
 
   // ── 도시·시선: 멀리 트인 방향 (하늘 가림선)
   const env = d.env && d.env.version === 1 ? d.env : null
@@ -680,7 +718,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
         }),
       )
     }
-  } else groups['도시·시선'].missing.push('트인 방향 — ④에서 환경 계산(일조·하늘)을 하면 나옴')
+  } else groups['도시·시선'].missing.push({ text: '트인 방향 — ④에서 환경 계산(일조·하늘)을 하면 나옴', scale: 'site' })
 
   // ── 도시·시선: 눈에 띄는 고층 (랜드마크)
   const hs = d.buildings
@@ -691,7 +729,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
       const c: XY = [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length]
       return { b, h: bldHeight(b), c }
     })
-    .filter((x): x is { b: (typeof d.buildings)[number]; h: number; c: XY } => x.h !== null && Math.hypot(x.c[0], x.c[1]) <= R * 0.9)
+    .filter((x): x is { b: (typeof d.buildings)[number]; h: number; c: XY } => x.h !== null && Math.hypot(x.c[0], x.c[1]) <= reach(R * 0.9))
   if (hs.length >= 3) {
     const sorted = [...hs].map((x) => x.h).sort((a, b) => a - b)
     const med = sorted[Math.floor(sorted.length / 2)]
@@ -700,12 +738,13 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
       .slice(0, 2)
       .forEach((x, i) => {
         const who = x.b.name.trim() || x.b.use || '건물'
+        const e = atEdge(x.c, `${who}${x.b.floors ? ` ${x.b.floors}층` : ''}`)
         add(
           cand(`landmark:${i}:${who}`, '도시·시선', `랜드마크 — ${who} ${x.b.floors ? `${x.b.floors}층` : `약 ${r0(x.h)}m`}`, {
             kind: 'point',
             sym: 'landmark',
-            pts: toLL([x.c]),
-            label: `${who}${x.b.floors ? ` ${x.b.floors}층` : ''}`,
+            pts: toLL([e.xy]),
+            label: e.label,
             evidence: { cards: [], panels: ['high'] },
             basis: `${x.b.floors ? `${x.b.floors}층, ` : ''}약 ${r0(x.h)}m — 반경 안 건물 높이 가운뎃값 ${r0(med)}m의 ${r1(x.h / med)}배 · 대지 중심에서 ${dir8(bearingOf(x.c))}쪽 ${r0(Math.hypot(x.c[0], x.c[1]))}m`,
           }),
@@ -732,8 +771,9 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
   greens.slice(0, 2).forEach((x, i) => {
     const what = x.a.extra.kind === 'river' ? '하천' : '공원·녹지'
     const name = x.a.name.trim() || what
-    let pl = simplify(x.pl, 2)
-    if (pl.length > 60) pl = simplify(x.pl, 6)
+    const inside = clampToCircle(x.pl, R * 0.98)
+    let pl = simplify(inside, 2)
+    if (pl.length > 60) pl = simplify(inside, 6)
     add(
       cand(`green:${i}:${name}`, '도시·시선', `${what} — ${name} (${r0(x.dc)}m)`, {
         kind: 'area',
@@ -745,7 +785,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
       }),
     )
   })
-  if (!d.parks.length) groups['도시·시선'].missing.push("공원·하천 — ④ 공간정보에서 '공원·녹지'를 모으면 나옴")
+  if (!d.parks.length) groups['도시·시선'].missing.push({ text: "공원·하천 — ④ 공간정보에서 '공원·녹지'를 모으면 나옴", scale: 'wide' })
 
   // ── 도시·시선: 상가가 모인 가로면 (활성 가로)
   if (d.stores.length) {
@@ -787,9 +827,9 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
           }),
         )
       })
-  } else groups['도시·시선'].missing.push("활성 가로 — ④ 공간정보에서 '상가'를 모으면 나옴")
+  } else groups['도시·시선'].missing.push({ text: "활성 가로 — ④ 공간정보에서 '상가'를 모으면 나옴", scale: 'site' })
 
-  return CAND_GROUPS.map((g) => groups[g])
+  return CAND_GROUPS.map((g) => ({ ...groups[g], missing: groups[g].missing.filter((m) => !o.scale || m.scale === 'both' || m.scale === o.scale).map((m) => m.text) }))
 }
 
 /** 꺾은선의 s0~s1 구간 */
@@ -815,8 +855,22 @@ function sliceLine(pl: XY[], s0: number, s1: number): XY[] {
 }
 
 /** 지금 그림에 이미 넣은 후보 열쇠 */
-export function insertedKeys(items: SynthItem[]): Set<string> {
-  return new Set(items.map((i) => i.from).filter((k): k is string => !!k))
+export function insertedKeys(items: SynthItem[], scale?: 'wide' | 'site'): Set<string> {
+  return new Set(
+    items
+      .filter((i) => !scale || (i.scale === 'site' ? 'site' : 'wide') === scale)
+      .map((i) => i.from)
+      .filter((k): k is string => !!k),
+  )
+}
+
+/**
+ * 후보를 이 스케일에 넣을 기호로 (2026-12-13 사용자 요청: 앱이 나눈 것은 기본 추천일 뿐 — 어느 탭에든 어떤 후보든 넣기)
+ */
+export function candidateForScale(c: SynthCandidate, scale: 'wide' | 'site'): Omit<SynthItem, 'id'> {
+  const { scale: _drop, ...rest } = c.item
+  void _drop
+  return scale === 'site' ? { ...rest, scale: 'site' } : rest
 }
 
 /** 기호가 이만큼 넘으면 '설계를 움직일 것만' 안내 (개발계획서 12-C) */

@@ -165,7 +165,7 @@ describe('분석 결과 후보', () => {
 function sampleItems(): SynthItem[] {
   const gs = synthCandidates({ ...d, wind: WIND, env: ENV, ngii: NGII }, { R: d.R, terrain: TERRAIN, year: 2026 })
   const pick = (p: string): SynthCandidate => find(gs, p)
-  const items: SynthItem[] = ['wind:4', 'sun:winter', 'car:', 'entry:', 'noise:', 'station:', 'green:', 'front:', 'view:open', 'wall:', 'terrain:slope'].map((p, i) => ({ ...pick(p).item, id: `s${i}` }))
+  const items: SynthItem[] = ['wind:4', 'sun:winter', 'car:', 'entry:', 'noise:', 'station:', 'green:', 'front:', 'view:open', 'wall:', 'terrain:slope'].map((p, i) => ({ ...pick(p).item, scale: undefined, id: `s${i}` }))
   items.push(
     { id: 'n1', kind: 'note', sym: 'note', pts: [ll(60, -60), ll(10, -5)], tone: 'reveal', label: '골목 입구를 넓힘' },
     { id: 'b1', kind: 'area', sym: 'bubble', pts: [ll(-15, -10), ll(15, -10), ll(18, 10), ll(-12, 12)], tone: 'reveal', label: '마당' },
@@ -385,5 +385,138 @@ describe('저장·옮기기 (예전 프로젝트가 깨지지 않음)', () => {
     const none = diffVersions({ ...before, synth: null }, { ...before, synth: null })
     expect(none.synth.claim).toBeNull()
     expect(none.synth.findings).toBeNull()
+  })
+})
+
+// ───────────────────────── 자리 (2026-12-13 사용자 지적: 분석 후보 위치가 안 맞음) ─────────────────────────
+
+describe('기호 자리', () => {
+  test('편집 화면 그리기 층 = 바탕 그림 크기 (A3 가로 판형 1414 × 1000에서 오른쪽으로 밀리던 것)', async () => {
+    const { svgViewSize } = await import('../src/diagrams/synthStage')
+    const side = await renderPanel(SYNTH_PANEL, d, DEFAULT_SETTINGS, '', '2026-12-01', null, { synth: { ...synthCtxFrom([], synthState()), baseOnly: true } })
+    expect(svgViewSize(side.svg)).toEqual({ W: 1414, H: 1000 })
+    const bottom = await renderPanel(SYNTH_PANEL, d, { ...DEFAULT_SETTINGS, sheetLayout: 'bottom' }, '', '2026-12-01', null, { synth: { ...synthCtxFrom([], synthState()), baseOnly: true } })
+    expect(svgViewSize(bottom.svg).W).toBe(1000)
+  })
+
+  test('분석 후보는 모두 도판 틀(반경) 안', () => {
+    for (const R of [d.R, 150]) {
+      const all = synthCandidates({ ...d, wind: WIND, env: ENV, ngii: NGII }, { R, terrain: TERRAIN, year: 2026 }).flatMap((g) => g.items)
+      for (const c of all) for (const p of c.item.pts) expect(bearingTo(p).r, `${c.key} (반경 ${R}m)`).toBeLessThanOrEqual(R * 1.001)
+    }
+  })
+
+  test('같은 곳에 몰린 기호의 글은 서로 비켜 놓임 (겹치지 않음)', async () => {
+    const { textWidth } = await import('../src/diagrams/compose')
+    const f = makeFrame(d.center[0], d.center[1], d.R, 'circle')
+    const names = ['광주종합버스터미널 정류장', '광천터미널 정류장', '역전 정류장', '차 소리 (32m 길)']
+    const items: SynthItem[] = names.map((label, i) => ({ id: `p${i}`, kind: 'point', sym: 'node', pts: [ll(i * 3, 0)], tone: 'neutral', label }))
+    const svg = synthItemsSvg(items, f, {}, null, false)
+    const boxes = [...svg.matchAll(/<text x="([\d.]+)" y="([\d.]+)" font-size="([\d.]+)"[^>]*text-anchor="start"[^>]*>([^<]+)<\/text>/g)].map(([, x, y, fs, t]) => {
+      const s = Number(fs)
+      return [Number(x), Number(y) - s * 0.9, Number(x) + textWidth(t, s), Number(y) + s * 0.25]
+    })
+    expect(boxes.length).toBe(4)
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const [a, b] = [boxes[i], boxes[j]]
+        const ov = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]))
+        expect(ov, `${names[i]} ↔ ${names[j]}`).toBe(0)
+      }
+    // 같은 입력 → 같은 자리
+    expect(synthItemsSvg(items, f, {}, null, false)).toBe(svg)
+  })
+})
+
+// ───────────────────────── 큰 스케일 / 작은 스케일 (2026-12-13 사용자 결정: 두 장으로) ─────────────────────────
+
+describe('큰 스케일(56) · 작은 스케일(57)', () => {
+  test('예전 그림(스케일 없음)은 모두 큰 스케일 — 도판 57은 빈 도판', async () => {
+    const { SYNTH_SITE_PANEL } = await import('../src/diagrams/synth')
+    const ctx = { synth: synthCtxFrom([], synthState()) }
+    const wide = await renderPanel(SYNTH_PANEL, d, DEFAULT_SETTINGS, '', '2026-12-01', null, ctx)
+    const site = await renderPanel(SYNTH_SITE_PANEL, d, DEFAULT_SETTINGS, '', '2026-12-01', null, ctx)
+    expect(wide.out.empty).toBeUndefined()
+    expect(site.out.empty).toContain('작은 스케일')
+  })
+
+  test('작은 스케일 기호는 도판 57에만, 주장·발견 글은 56에만, 발견 번호는 각 도판에', async () => {
+    const { SYNTH_SITE_PANEL } = await import('../src/diagrams/synth')
+    const st = synthState()
+    // 입구(s3)·비탈(s10)을 작은 스케일로
+    st.items = st.items.map((i) => (i.id === 's3' || i.id === 's10' ? { ...i, scale: 'site' as const } : i))
+    const ctx = { synth: synthCtxFrom([], st) }
+    const wide = await renderPanel(SYNTH_PANEL, d, DEFAULT_SETTINGS, '', '2026-12-01', null, ctx)
+    const site = await renderPanel(SYNTH_SITE_PANEL, d, DEFAULT_SETTINGS, '', '2026-12-01', null, ctx)
+    expect(site.svg).toContain('data-id="s3"')
+    expect(site.svg).toContain('data-id="s10"')
+    expect(site.svg).not.toContain('data-id="s0"')
+    expect(wide.svg).not.toContain('data-id="s3"')
+    expect(wide.svg).toContain('<g id="주장_발견">')
+    expect(site.svg).not.toContain('주장_발견')
+    expect(site.svg).toContain('data-finding="2"') // 발견 2 = 비탈(s10)
+    expect(wide.svg).not.toContain('data-finding="2"')
+    expect(site.out.caption).toContain('대지 주변')
+  })
+
+  test('작은 스케일 반경: 대지 크기에 맞춰 자동(최소 100m, 수집 반경 안), 고르면 그 값', async () => {
+    const { autoSiteRadius, synthRadius } = await import('../src/diagrams/synth')
+    expect(autoSiteRadius(d)).toBe(100) // 40×30m 대지
+    const big = { ...d, boundary: { type: 'Polygon' as const, coordinates: [[ll(-120, -60), ll(120, -60), ll(120, 60), ll(-120, 60), ll(-120, -60)]] } }
+    expect(autoSiteRadius(big)).toBe(300) // 가장 먼 꼭짓점 134m × 2 → 300m
+    expect(autoSiteRadius({ ...big, R: 250 })).toBe(250)
+    expect(synthRadius(d, { radius: null, siteRadius: 200 }, 'site')).toBe(200)
+    expect(synthRadius(d, { radius: null, siteRadius: null }, 'wide')).toBe(d.R)
+  })
+
+  test('후보는 앱이 스케일별로 나눔: 큰 = 바람·해·넓은 길·역·고층·공원 / 작은 = 입구·소음·옹벽·비탈·트인 쪽·가로', () => {
+    const src = { ...d, wind: WIND, env: ENV, ngii: NGII }
+    const wide = synthCandidates(src, { R: d.R, scale: 'wide', terrain: TERRAIN, year: 2026 }).flatMap((g) => g.items)
+    const site = synthCandidates(src, { R: 150, scale: 'site', terrain: TERRAIN, year: 2026 }).flatMap((g) => g.items)
+    const pre = (list: SynthCandidate[]) => [...new Set(list.map((c) => c.key.split(':')[0]))].sort()
+    expect(pre(wide)).toEqual(['car', 'green', 'landmark', 'station', 'stop', 'sun', 'wind'])
+    expect(pre(site)).toEqual(expect.arrayContaining(['entry', 'noise', 'terrain', 'view', 'wall']))
+    for (const c of site) expect(c.item.scale, c.key).toBe('site')
+    for (const c of wide) expect(c.item.scale, c.key).toBeUndefined()
+    // 자료 없음 안내도 그 스케일 것만
+    const wideMissing = synthCandidates(d, { R: d.R, scale: 'wide', year: 2026 }).flatMap((g) => g.missing).join('\n')
+    expect(wideMissing).toContain('기후·바람')
+    expect(wideMissing).not.toContain('수치지도')
+    const siteMissing = synthCandidates(d, { R: 150, scale: 'site', year: 2026 }).flatMap((g) => g.missing).join('\n')
+    expect(siteMissing).toContain('수치지도')
+    expect(siteMissing).not.toContain('기후·바람')
+  })
+})
+
+// ───────────────────────── 어느 스케일에든 넣기 (2026-12-13 사용자 요청: 나눈 것은 기본 추천일 뿐) ─────────────────────────
+
+describe('다른 스케일 후보도 지금 탭에', () => {
+  test('작은 스케일 탭의 "더 보기": 큰 흐름 후보가 작은 반경에 맞춰 나오고, 틀 밖 역은 가장자리에 방향·거리', async () => {
+    const { candidateForScale } = await import('../src/diagrams/synthCandidates')
+    const R = 30 // 시험역(36m)이 틀 밖이 되게
+    const more = synthCandidates({ ...d, wind: WIND }, { R, scale: 'wide', edgeFar: true, year: 2026 }).flatMap((g) => g.items)
+    const keys = more.map((c) => c.key)
+    expect(keys).toEqual(expect.arrayContaining(['sun:winter', 'wind:4', 'station:시험역']))
+    // 해 궤적·바람도 이 반경 안에 다시 그림
+    for (const c of more) for (const p of c.item.pts) expect(bearingTo(p).r, c.key).toBeLessThanOrEqual(R * 1.001)
+    const st = more.find((c) => c.key === 'station:시험역')!
+    expect(st.item.label).toMatch(/^시험역 → (북동|동) 36m$/)
+    expect(Math.abs(bearingTo(st.item.pts[0]).r - R * 0.92)).toBeLessThan(0.5)
+    // 지금 탭(작은 스케일)에 넣으면 작은 스케일 기호
+    expect(candidateForScale(st, 'site').scale).toBe('site')
+    // 기본 목록(edgeFar 없음)에는 틀 밖 역이 없음
+    expect(synthCandidates(d, { R, scale: 'wide', year: 2026 }).flatMap((g) => g.items.map((c) => c.key))).not.toContain('station:시험역')
+  })
+
+  test('작은 스케일로 추천된 후보를 큰 스케일 탭에 넣으면 큰 스케일 기호, 넣음 표시는 스케일마다', async () => {
+    const { candidateForScale } = await import('../src/diagrams/synthCandidates')
+    const entry = synthCandidates(d, { R: d.R, scale: 'site', year: 2026 }).flatMap((g) => g.items).find((c) => c.key.startsWith('entry:'))!
+    expect(entry.item.scale).toBe('site')
+    const wideItem = candidateForScale(entry, 'wide')
+    expect(wideItem.scale).toBeUndefined()
+    expect('scale' in wideItem).toBe(false)
+    const items: SynthItem[] = [{ ...wideItem, id: 'w1' }]
+    expect(insertedKeys(items, 'wide').has(entry.key)).toBe(true)
+    expect(insertedKeys(items, 'site').has(entry.key)).toBe(false)
   })
 })

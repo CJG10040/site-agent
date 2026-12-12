@@ -110,6 +110,7 @@ const PANEL_TITLES: Record<string, string> = {
   windWinter: '바람 흐름 실험 (겨울, 보행 높이)',
   heat: '여름 열쾌적 실험',
   synth: '종합 다이어그램',
+  synthSite: '종합 다이어그램 (대지 주변)',
 }
 
 function panelTitle(id: string): string {
