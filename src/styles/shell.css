@@ -88,6 +88,36 @@
   background: var(--line);
 }
 
+/* 미리보기 빌드에만 (components/PreviewBanner) — 실제 사이트와 헷갈리지 않게 레드라인 띠 */
+.preview-banner {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 6px 16px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--accent);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  flex: none;
+}
+
+.preview-banner-title {
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
+.preview-banner-sha {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.preview-banner-real {
+  margin-left: auto;
+  color: var(--accent-text);
+}
+
 .banner {
   padding: 8px 16px;
   background: var(--err-soft);

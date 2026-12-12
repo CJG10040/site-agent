@@ -12,6 +12,7 @@
   .topbar,
   .stepper,
   .banner,
+  .preview-banner,
   .no-print,
   .dialog-backdrop {
     display: none !important;

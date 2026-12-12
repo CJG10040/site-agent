@@ -1,6 +1,7 @@
 // 브이월드 외 공공데이터 인증키. 브이월드 키와 마찬가지로 이 브라우저에만 저장하고 저장소에는 올리지 않는다.
+// 미리보기(/preview/)와 실제 사이트가 같이 씀 (lib/previewMode).
 
-import { readSetting, writeSetting } from '../lib/storage'
+import { readSharedSetting, writeSharedSetting } from '../lib/storage'
 
 export interface ApiKeys {
   /** 통계청 SGIS 서비스ID (consumer_key) */
@@ -25,18 +26,18 @@ const STORAGE: Record<keyof ApiKeys, string> = {
 
 export function loadKeys(): ApiKeys {
   return {
-    sgisKey: readSetting(STORAGE.sgisKey) ?? '',
-    sgisSecret: readSetting(STORAGE.sgisSecret) ?? '',
-    dataGoKr: readSetting(STORAGE.dataGoKr) ?? '',
-    kakaoRest: readSetting(STORAGE.kakaoRest) ?? '',
-    itsKey: readSetting(STORAGE.itsKey) ?? '',
+    sgisKey: readSharedSetting(STORAGE.sgisKey) ?? '',
+    sgisSecret: readSharedSetting(STORAGE.sgisSecret) ?? '',
+    dataGoKr: readSharedSetting(STORAGE.dataGoKr) ?? '',
+    kakaoRest: readSharedSetting(STORAGE.kakaoRest) ?? '',
+    itsKey: readSharedSetting(STORAGE.itsKey) ?? '',
   }
 }
 
 export function saveKeys(keys: ApiKeys): boolean {
   let ok = true
   for (const k of Object.keys(STORAGE) as (keyof ApiKeys)[]) {
-    ok = writeSetting(STORAGE[k], keys[k].trim()) && ok
+    ok = writeSharedSetting(STORAGE[k], keys[k].trim()) && ok
   }
   return ok
 }

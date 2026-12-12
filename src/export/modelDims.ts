@@ -5,6 +5,7 @@
 
 import type { Bld } from '../diagrams/data'
 import { FLOOR_RULES, heightOfFloors, type FloorRules, type UseClass } from '../lib/heightRule'
+import { localKey } from '../lib/previewMode'
 
 export type DimGroup = 'bld' | 'road' | 'river' | 'rail' | 'street' | 'tree'
 
@@ -253,12 +254,12 @@ export function modelBldHeight(b: Pick<Bld, 'floors' | 'use' | 'heightM'>, d: Mo
   return null
 }
 
-/** '내 기본값' (이 브라우저, 새 프로젝트가 이 값으로 시작) */
+/** '내 기본값' (이 브라우저, 새 프로젝트가 이 값으로 시작 — 미리보기 빌드는 따로) */
 const USER_KEY = 'site-agent:model-dims'
 
 export function loadUserDims(): Partial<ModelDims> | null {
   try {
-    const s = localStorage.getItem(USER_KEY)
+    const s = localStorage.getItem(localKey(USER_KEY))
     if (!s) return null
     const v = JSON.parse(s) as unknown
     return v && typeof v === 'object' ? changedDims(dimsOf(v as Partial<Record<string, number>>)) : null
@@ -269,8 +270,8 @@ export function loadUserDims(): Partial<ModelDims> | null {
 
 export function saveUserDims(d: Partial<ModelDims> | null): boolean {
   try {
-    if (!d || !Object.keys(d).length) localStorage.removeItem(USER_KEY)
-    else localStorage.setItem(USER_KEY, JSON.stringify(d))
+    if (!d || !Object.keys(d).length) localStorage.removeItem(localKey(USER_KEY))
+    else localStorage.setItem(localKey(USER_KEY), JSON.stringify(d))
     return true
   } catch {
     return false

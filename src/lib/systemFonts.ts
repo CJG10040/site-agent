@@ -4,6 +4,7 @@
 // 받은 이름 목록은 이 브라우저에만 기억(다음에 다시 묻지 않게). 글꼴 파일은 읽지 않고 이름만 쓴다.
 
 import { useEffect, useState } from 'react'
+import { localKey } from './previewMode'
 
 /** 자주 쓰는 글꼴 (한글 먼저) — 이 컴퓨터에 있는지 확인해 목록에 넣음 */
 const COMMON = [
@@ -82,7 +83,7 @@ function detect(names: string[]): string[] {
 
 function readStored(): string[] {
   try {
-    const v = JSON.parse(localStorage.getItem(STORE_KEY) ?? '[]')
+    const v = JSON.parse(localStorage.getItem(localKey(STORE_KEY)) ?? '[]')
     return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []
   } catch {
     return []
@@ -112,7 +113,7 @@ export async function loadAllFonts(): Promise<{ ok: boolean; message?: string }>
     if (!fams.length) return { ok: false, message: '글꼴 목록이 비어 있습니다 — 브라우저에서 글꼴 사용을 허락했는지 확인하세요' }
     all = fams
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(fams))
+      localStorage.setItem(localKey(STORE_KEY), JSON.stringify(fams))
     } catch {
       // 기억 못 해도 이번에는 씀
     }

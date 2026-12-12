@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type ComponentType } from 'react'
 import { Monitor, Moon, Sun } from 'lucide-react'
 import Stepper from './components/Stepper'
+import PreviewBanner from './components/PreviewBanner'
 import { useHashRoute } from './lib/hashRoute'
 import { THEME_LABEL, useTheme } from './lib/theme'
 import { downloadBlob, nowIso } from './model/project'
@@ -158,6 +159,7 @@ export default function App() {
 
   return (
     <div className="app">
+      <PreviewBanner />
       <header className="topbar">
         <button type="button" className="brand" onClick={() => navigate({ name: 'home' })} aria-label="프로젝트 목록으로">
           {/* 표지: 필지 경계선 하나와 대지 중심점 하나 */}
