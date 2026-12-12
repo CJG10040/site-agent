@@ -676,10 +676,24 @@ function roadSurfaces(lines: { pts: XY[]; width: number | null }[], half: number
 // ───────────────────────── 모형 만들기 ─────────────────────────
 
 /**
+ * 모형 계산에 쓰는 자료 칸 (2026-12-12 화면 멈춤 줄이기: 모형은 일꾼에서 만들어, 넘기는 자료는 이 칸들만).
+ * 모형 계산에서 칸을 더 쓰려면 여기에 더함 — buildSiteModel·buildTrees가 이 타입만 받아서 빠진 칸은 타입 검사가 잡음.
+ */
+export const MODEL_DATA_KEYS = ['center', 'R', 'boundary', 'buildings', 'parcels', 'roads', 'links', 'parks', 'stops', 'ngii', 'hd', 'roofs', 'treePlan', 'siteExisting', 'scenario'] as const
+export type ModelData = Pick<DiagramData, (typeof MODEL_DATA_KEYS)[number]>
+
+/** 도판 자료에서 모형 계산에 쓰는 칸만 */
+export function modelDataOf(d: DiagramData): ModelData {
+  const out: Partial<Record<keyof ModelData, unknown>> = {}
+  for (const k of MODEL_DATA_KEYS) out[k] = d[k]
+  return out as ModelData
+}
+
+/**
  * @param opts.grid 지형 격자를 직접 줄 때 (나중에 더 정밀한 DEM·현황측량을 올려 쓰는 자리). 주지 않으면 10m 지형 타일을 읽는다.
  */
 export async function buildSiteModel(
-  d: DiagramData,
+  d: ModelData,
   half: number,
   opts: { grid?: TerrainGrid | null; dims?: Partial<Record<string, number>> | null; envelope?: { slabs: { bottom: number; top: number; positions: number[]; indices: number[] }[]; note: string } | null } = {},
 ): Promise<SiteModel> {
@@ -1156,7 +1170,7 @@ export async function buildSiteModel(
   // ── 15-D 지붕: 건물이 놓인 필지의 건축물대장 지붕 구조 → 모양, 없으면 규칙
   const roofsBy = d.roofs ?? {}
   const findPnu = Object.keys(roofsBy).length ? parcelFinder(d.parcels) : null
-  const roofFor = (b: DiagramData['buildings'][number]): ModelRoof => {
+  const roofFor = (b: ModelData['buildings'][number]): ModelRoof => {
     if (findPnu) {
       const c = centroidOf(b.geom)
       const pnu = c ? findPnu(c[0], c[1]) : null

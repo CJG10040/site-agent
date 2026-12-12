@@ -82,7 +82,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
   // 올린 글꼴 (묶음 D3, 이 브라우저에만)
   const fonts = useFonts()
   const [viewing, setViewing] = useState<string | null>(null)
-  const { data, settings: applied, panels, busy, terrain, progress, stale, queue, generate: draw } = useDiagrams(project, config.key, undefined, {
+  const { data, settings: applied, panels, busy, terrain, progress, stale, queue, generate: draw, stop, drawError } = useDiagrams(project, config.key, undefined, {
     panel: panelView,
     fontsSig: fontsSig(fonts),
     auto: viewing ? [viewing] : [],
@@ -96,6 +96,8 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
   const [copied, setCopied] = useState<number | null>(null)
   const [exporting, setExporting] = useState<string | null>(null)
   const [speedBusy, setSpeedBusy] = useState(false)
+  /** 도판 생성을 멈췄음 (다음 생성 때 지움) */
+  const [stopped, setStopped] = useState(false)
   // 처음 열 때 결론이 하나도 없으면 챗봇 상자를 펼쳐 둔다 (그 뒤로는 사용자가 연 대로)
   const [chatOpen, setChatOpen] = useState(() => !Object.values(project.diagrams?.panels ?? {}).some((n) => n.conclusion.trim()))
 
@@ -133,6 +135,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
   const missingN = toDraw.filter((id) => !panels[id]).length
   /** 도판 생성: 바꾼 설정을 저장하고, ids를 주면 그 도판만 · 없으면 보이는 도판 전부를 그림 */
   const generate = (ids?: string[]) => {
+    setStopped(false)
     if (draftKeys.length) {
       applySettings(draft)
       setDraft({})
@@ -355,7 +358,14 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
               {progress?.label ? <span className="muted"> — {progress.label}</span> : null}
             </span>
             <progress max={progress?.total || 1} value={progress && progress.total > 0 ? progress.done : 0} aria-label="도판 생성 진행도" />
+            <span className="muted small">그리는 동안에도 화면을 쓸 수 있습니다</span>
           </div>
+        ) : drawError ? (
+          <span className="error">도판을 그리지 못했습니다: {drawError}</span>
+        ) : stopped && toDraw.length ? (
+          <span>
+            도판 생성을 멈췄습니다 — 다 그린 도판은 그대로입니다. <strong>{toDraw.length}장</strong>이 남았습니다
+          </span>
         ) : toDraw.length ? (
           <span>
             {panelView ? '패널 모드 · ' : ''}
@@ -385,6 +395,18 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
         {draftKeys.length > 0 && (
           <button type="button" className="btn small ghost" onClick={() => setDraft({})}>
             되돌리기
+          </button>
+        )}
+        {busy && (
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => {
+              stop()
+              setStopped(true)
+            }}
+          >
+            멈추기
           </button>
         )}
         <button type="button" className="btn small primary" disabled={!draftKeys.length && !toDraw.length} onClick={() => generate()}>

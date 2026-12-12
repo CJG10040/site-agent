@@ -3,7 +3,7 @@
 
 import * as THREE from 'three'
 import { ROAD_T, type ContourPlan, type EngraveKind } from './contour'
-import type { PreviewParts } from './previewScene'
+import type { PreviewParts } from './previewMesh'
 import type { XY } from './siteModel'
 
 const PLATE = ['#f2efe9', '#e4dfd5']

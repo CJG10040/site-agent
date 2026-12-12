@@ -140,6 +140,8 @@ export default function ReportStep({ project, update, config }: Props) {
     progress: diagramProgress,
     stale: diagramStale,
     generate: drawDiagrams,
+    stop: stopDiagrams,
+    drawError: diagramError,
   } = useDiagrams(project, config.key, includedIds)
   const diagrams = ORDERED_PANELS.filter((p) => includedIds.includes(p.id) && diagramPanels[p.id] && !diagramPanels[p.id].out.empty)
   const diagramMissing = diagramStale.filter((id) => !diagramPanels[id]).length
@@ -201,7 +203,7 @@ export default function ReportStep({ project, update, config }: Props) {
         </span>
       </div>
 
-      {view !== 'versions' && diagramData && (diagramsBusy || diagramStale.length > 0) && (
+      {view !== 'versions' && diagramData && (diagramsBusy || diagramStale.length > 0 || !!diagramError) && (
         <div className={`gen-bar no-print${diagramStale.length ? ' dirty' : ''}${diagramsBusy ? ' busy' : ''}`} role="status" aria-live="polite">
           {diagramsBusy ? (
             <div className="gen-progress">
@@ -211,6 +213,8 @@ export default function ReportStep({ project, update, config }: Props) {
               </span>
               <progress max={diagramProgress?.total || 1} value={diagramProgress && diagramProgress.total > 0 ? diagramProgress.done : 0} aria-label="도판 생성 진행도" />
             </div>
+          ) : diagramError ? (
+            <span className="error">도판을 그리지 못했습니다: {diagramError}</span>
           ) : (
             <span>
               {view === 'board' ? '보드' : '리포트'}에 넣을 <strong>도판 {diagramStale.length}장</strong>을 그려야 합니다
@@ -221,6 +225,11 @@ export default function ReportStep({ project, update, config }: Props) {
             </span>
           )}
           <span className="spacer" />
+          {diagramsBusy && (
+            <button type="button" className="btn small" onClick={stopDiagrams}>
+              멈추기
+            </button>
+          )}
           <button type="button" className="btn small primary" disabled={diagramsBusy} onClick={() => drawDiagrams()}>
             도판 생성
           </button>

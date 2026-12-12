@@ -17,6 +17,7 @@ import {
   THICK_OPTIONS,
 } from '../export/contourJob'
 import { buildModelFor, siteFarOf } from '../export/modelBuild'
+import { isCancelled } from '../export/modelJob'
 import type { SiteModel } from '../export/siteModel'
 import { downloadBlob } from '../model/project'
 import type { ContourSettings } from '../model/types'
@@ -108,13 +109,25 @@ export default function ContourBench({ data, baseName, meta, settings, onSetting
   const [calc, setCalc] = useState(false)
   const runRef = useRef(0)
   const jobRef = useRef<ReturnType<typeof runContour> | null>(null)
+  /** 대지 모형 계산 (일꾼, 2026-12-12) — 멈추기·화면을 떠나면 닫음 */
+  const modelJobRef = useRef<AbortController | null>(null)
   useEffect(
     () => () => {
       runRef.current++
       jobRef.current?.cancel()
+      modelJobRef.current?.abort()
     },
     [],
   )
+  /** 멈추기 (2026-12-12 사용자 결정): 모형 계산·판 계산을 그만둠 — 전에 계산한 판은 그대로 */
+  const stop = () => {
+    runRef.current++
+    modelJobRef.current?.abort()
+    jobRef.current?.cancel()
+    setCalc(false)
+    setProgress(null)
+    setMsg({ kind: 'ok', text: '판 계산을 멈췄습니다 — 전에 계산한 판은 그대로입니다.' })
+  }
   const generate = async () => {
     if (half === null || calc || busy) return
     jobRef.current?.cancel()
@@ -127,8 +140,10 @@ export default function ContourBench({ data, baseName, meta, settings, onSetting
       let m = model
       if (!m || modelFor.current?.data !== data || modelFor.current.sig !== modelSig) {
         setProgress('지형·도로·건물 모으는 중')
-        await new Promise((r) => setTimeout(r, 30))
-        m = await buildModelFor(data, half, { dims: modelDims })
+        const ac = new AbortController()
+        modelJobRef.current = ac
+        m = await buildModelFor(data, half, { dims: modelDims, signal: ac.signal })
+        if (modelJobRef.current === ac) modelJobRef.current = null
         if (run !== runRef.current) return
         modelFor.current = { data, sig: modelSig }
         setModel(m)
@@ -143,7 +158,7 @@ export default function ContourBench({ data, baseName, meta, settings, onSetting
       setBuilt(next)
       setProgress(null)
     } catch (e) {
-      if (run !== runRef.current || (e instanceof Error && e.message === 'cancelled')) return
+      if (run !== runRef.current || isCancelled(e) || (e instanceof Error && e.message === 'cancelled')) return
       setErr(`${modelFor.current?.data === data ? '판을 계산하지' : '모형 자료를 만들지'} 못했습니다: ${e instanceof Error ? e.message : String(e)}`)
       setProgress(null)
     } finally {
@@ -188,6 +203,11 @@ export default function ContourBench({ data, baseName, meta, settings, onSetting
           <button type="button" className="btn primary" disabled={half === null || calc || !!busy} onClick={() => void generate()}>
             {calc ? '판 계산 중…' : '판 계산'}
           </button>
+          {calc && (
+            <button type="button" className="btn small" onClick={stop}>
+              멈추기
+            </button>
+          )}
           <span className="small">
             {calc
               ? `${progress ?? '준비 중'}…`

@@ -14,6 +14,7 @@ import { arealRings, toXY } from '../lib/xy'
 import { sampleGrid, streamlineSvg, traceStreamlines, type Pt } from './raster'
 import { heatColors, isStock, mix, monoShades, ramp, steps, sunPathColors } from './palette'
 import type { PanelCtx, PanelDef } from './panels'
+import { newPixels, pngHref } from './rasterPng'
 
 const fmt = (n: number, digits = 0) => n.toLocaleString('ko-KR', { maximumFractionDigits: digits })
 const pctText = (x: number) => `${Math.round(x * 100)}%`
@@ -37,12 +38,7 @@ function rgb(hex: string): [number, number, number] {
 /** 칸 값을 도판 크기 그림으로. toGrid로 좌표를 바꿀 수 있다 (바람 실험의 돌린 격자) */
 export function gridImage(c: PanelCtx, g: UnpackedGrid, color: (v: number) => string | null, toGrid?: (x: number, y: number) => XY): string {
   const S = MAP_R * 2
-  const canvas = document.createElement('canvas')
-  canvas.width = S
-  canvas.height = S
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return ''
-  const img = ctx.createImageData(S, S)
+  const img = newPixels(S, S)
   const cache = new Map<string, [number, number, number]>()
   const s = c.f.s
   const smooth = c.st.fieldStyle !== 'cells'
@@ -65,8 +61,7 @@ export function gridImage(c: PanelCtx, g: UnpackedGrid, color: (v: number) => st
       img.data[o + 3] = 255
     }
   }
-  ctx.putImageData(img, 0, 0)
-  return `<image href="${canvas.toDataURL('image/png')}" x="${MAP_CX - MAP_R}" y="${MAP_CY - MAP_R}" width="${S}" height="${S}" preserveAspectRatio="none"/>`
+  return `<image href="${pngHref(img)}" x="${MAP_CX - MAP_R}" y="${MAP_CY - MAP_R}" width="${S}" height="${S}" preserveAspectRatio="none"/>`
 }
 
 /** 칸 값의 등치선 (d3-contour) → path */

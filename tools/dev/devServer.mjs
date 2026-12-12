@@ -9,6 +9,17 @@ import path from 'node:path'
 export const RAW_FOLDERS = ['국토정보플랫폼', '국토정보플랫폼 1000', '수치표고모델(DEM)_90M', 'terrain-raw']
 
 /**
+ * 개발 서버가 지켜보지 않을 것: 원자료 폴더(수 GB) + 이 폴더 아래 세션 폴더(원래 폴더에서 띄울 때 — 다른 세션의 코드).
+ * 세션 폴더를 어디서나 '.claude/worktrees' 경로로 거르면 세션 폴더 안에서 띄운 개발 서버는 자기 파일을 모두 무시해
+ * 고친 코드가 화면에 안 나왔음 (2026-12-12) — 그래서 이 폴더 바로 아래 것만.
+ * @param {string} [root] 개발 서버를 띄운 폴더 (없으면 지금 폴더)
+ */
+export function devWatchIgnored(root = '.') {
+  const worktrees = path.resolve(root, '.claude', 'worktrees').replace(/\\/g, '/') + '/'
+  return [...RAW_FOLDERS.map((f) => `**/${f}/**`), (/** @type {string} */ p) => p.replace(/\\/g, '/').startsWith(worktrees)]
+}
+
+/**
  * 개발 서버·확인용 서버 번호. Claude 앱이 세션마다 빈 번호를 골라 PORT로 넘김(.claude/launch.json autoPort) —
  * 그때는 그 번호 그대로(앱이 그 번호로 창을 엶), 없으면 기본 번호에서 빈 번호를 찾음.
  * @param {number} fallback

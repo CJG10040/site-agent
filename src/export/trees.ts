@@ -6,7 +6,7 @@
 // 같은 자리 겹침은 간격의 0.6배 안이면 먼저 넣은 것만 (① → ④ → ② → ③ 순).
 
 import type { Position } from 'geojson'
-import type { DiagramData } from '../diagrams/data'
+import type { ModelData } from './siteModel'
 import type { TreeEdits, TreeSettings } from '../model/types'
 
 type XY = [number, number]
@@ -257,7 +257,7 @@ const CAP = 20000
 /**
  * 나무를 만든다. f: 경위도 → 모형 좌표(m), inv: 반대. half: 정사각 반쪽(m) 밖은 뺌.
  */
-export function buildTrees(d: DiagramData, f: (p: Position) => XY, inv: (p: XY) => Position, half: number, heights?: Record<string, number>): TreeResult {
+export function buildTrees(d: ModelData, f: (p: Position) => XY, inv: (p: XY) => Position, half: number, heights?: Record<string, number>): TreeResult {
   const make = maker(heights)
   const plan = d.treePlan
   const st = treeSettingsOf(plan?.settings)
