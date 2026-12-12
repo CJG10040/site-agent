@@ -26,6 +26,7 @@
 npm install
 npm run dev      # 로컬 개발 서버
 npm run build    # 타입 검사 + 빌드 (dist/)
+npm test         # 자동 시험 (Vitest, tests/ — 사이트 빌드에는 안 들어감)
 ```
 
 - `main` 브랜치에 올리면 GitHub Actions가 GitHub Pages에 배포합니다. 작업 방식과 지킬 것은 [CLAUDE.md](CLAUDE.md).
