@@ -5,7 +5,7 @@ import { boardSettingsOf, paperSize } from '../diagrams/board'
 import { svgToPng } from '../diagrams/export'
 import { ORDERED_PANELS, panelNumber } from '../diagrams/panels'
 import { panelFileName, panelLabel, settingsOf } from '../diagrams/render'
-import { evidenceOf, evidenceText, hasEvidence, needsEvidence, synthCtxOf } from '../diagrams/synth'
+import { evidenceOf, evidenceText, findingsOf, hasEvidence, itemName, needsEvidence, synthCtxOf } from '../diagrams/synth'
 import { symOf, SYMS, TONES } from '../diagrams/synthSymbols'
 import { useDiagrams, visiblePanelIds } from '../diagrams/useDiagrams'
 import { formatObservedAt, timeBand } from '../lib/photos'
@@ -64,12 +64,64 @@ function SynthEvidenceTable({ project }: { project: Project }) {
                 <td>{it.kind === 'card' ? `카드 ${it.cardId ?? ''}` : SYMS[symOf(it)].label}</td>
                 <td>{TONES[it.tone].label}</td>
                 <td>{it.label.trim() || card?.title || '—'}</td>
-                <td>{hasEvidence(ev) ? evidenceText(ev, panelLabel) : <span className="synth-noev">근거 없음</span>}</td>
+                <td>
+                  {hasEvidence(ev) ? evidenceText(ev, panelLabel) : <span className="synth-noev">근거 없음</span>}
+                  {it.basis && <span className="muted small"> — {it.basis}</span>}
+                </td>
               </tr>
             )
           })}
         </tbody>
       </table>
+    </div>
+  )
+}
+
+/** 종합 다이어그램의 주장 한 문장 + 핵심 발견 (2판 12-D, 2026-12-12) */
+function SynthStatementTable({ project }: { project: Project }) {
+  const ctx = synthCtxOf(project)
+  const claim = ctx.state.claim?.trim() ?? ''
+  const rows = findingsOf(ctx.state)
+  if (!claim && !rows.length) return null
+  const items = ctx.state.items
+  return (
+    <div className="report-synth-ev">
+      <h3>종합 다이어그램의 주장과 핵심 발견</h3>
+      {claim && (
+        <p className="report-synth-claim">
+          <strong>주장</strong> {claim}
+        </p>
+      )}
+      {rows.length > 0 && (
+        <table className="report-table synth-ev">
+          <thead>
+            <tr>
+              <th>번호</th>
+              <th>근거</th>
+              <th>결과</th>
+              <th>대응</th>
+              <th>지도 기호</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ n, f }) => (
+              <tr key={f.id}>
+                <td>{n}</td>
+                <td>{f.evidence.trim() || <span className="synth-noev">근거 없음</span>}</td>
+                <td>{f.result}</td>
+                <td>{f.response}</td>
+                <td>
+                  {(f.items ?? [])
+                    .map((id) => items.findIndex((it) => it.id === id))
+                    .filter((k) => k >= 0)
+                    .map((k) => `S${k + 1} ${itemName(items[k], ctx.cards)}`)
+                    .join(', ') || '—'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   )
 }
@@ -404,6 +456,7 @@ export default function ReportStep({ project, update, config }: Props) {
               )
             })}
           </div>
+          {diagrams.some((d) => d.id === 'synth') && <SynthStatementTable project={project} />}
           {diagrams.some((d) => d.id === 'synth') && <SynthEvidenceTable project={project} />}
           {(editsOf(project).hides.length > 0 || editsOf(project).labels.length > 0) && (
             <div className="report-synth-ev">

@@ -303,7 +303,7 @@ export default function VersionsView({ project, data, settings, vworldKey }: Pro
                 </div>
               )}
 
-              {(diff.synth.a > 0 || diff.synth.b > 0) && (
+              {(diff.synth.a > 0 || diff.synth.b > 0 || diff.synth.claim || diff.synth.findings) && (
                 <div className="version-sec">
                   <h4>종합 다이어그램</h4>
                   {(diff.synth.added.length > 0 || diff.synth.removed.length > 0) && (
@@ -311,6 +311,28 @@ export default function VersionsView({ project, data, settings, vworldKey }: Pro
                       {diff.synth.added.length > 0 && <>생김: {diff.synth.added.join(' / ')} </>}
                       {diff.synth.removed.length > 0 && <>· 빠짐: {diff.synth.removed.join(' / ')}</>}
                     </p>
+                  )}
+                  {diff.synth.claim && (
+                    <p className="small">
+                      주장: <del>{diff.synth.claim.before || '(없음)'}</del> → <ins>{diff.synth.claim.after || '(없음)'}</ins>
+                    </p>
+                  )}
+                  {diff.synth.findings && (
+                    <div className="small">
+                      핵심 발견
+                      <ol>
+                        {diff.synth.findings.after.map((l, i) => (
+                          <li key={i}>
+                            {diff.synth.findings!.before[i] !== l && diff.synth.findings!.before[i] && <del>{diff.synth.findings!.before[i]}</del>} {diff.synth.findings!.before[i] === l ? l : <ins>{l}</ins>}
+                          </li>
+                        ))}
+                        {diff.synth.findings.before.slice(diff.synth.findings.after.length).map((l, i) => (
+                          <li key={`x${i}`}>
+                            <del>{l}</del>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
                   )}
                   {data && (
                     <div className="version-synths">

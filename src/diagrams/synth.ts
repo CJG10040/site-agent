@@ -96,6 +96,12 @@ function summaryOf(items: SynthItem[], cards: Record<string, SynthCard>, panelLa
   })
 }
 
+/** 기호 이름 (목록·발견 잇기·리포트): 글이 있으면 글, 없으면 기호 이름. 카드는 번호 + 제목 */
+export function itemName(it: SynthItem, cards: Record<string, SynthCard>): string {
+  if (it.kind === 'card') return `${it.cardId} ${it.label.trim() || cards[it.cardId ?? '']?.title || ''}`.trim()
+  return it.label.trim() || SYMS[symOf(it)].label
+}
+
 /** 글이 있는 핵심 발견 (번호 = 줄 차례 + 1, 빈 줄도 번호는 그대로) */
 export function findingsOf(state: Pick<SynthState, 'findings'>): { n: number; f: SynthFinding }[] {
   return (state.findings ?? []).map((f, i) => ({ n: i + 1, f })).filter(({ f }) => f.result.trim() || f.response.trim() || f.evidence.trim())

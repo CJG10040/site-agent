@@ -110,7 +110,16 @@ export interface VersionDiff {
   conclusions: { id: string; before: string; after: string }[]
   summary: { before: string; after: string } | null
   question: { label: string; before: string; after: string }[]
-  synth: { a: number; b: number; added: string[]; removed: string[] }
+  synth: {
+    a: number
+    b: number
+    added: string[]
+    removed: string[]
+    /** 주장 한 문장이 바뀌었으면 (2026-12-12) */
+    claim?: { before: string; after: string } | null
+    /** 핵심 발견 글 (번호 차례대로, 2026-12-12) */
+    findings?: { before: string[]; after: string[] } | null
+  }
   /** 피드백: 새로 적은 것, 반영 상태가 바뀐 것 */
   feedback: { added: Feedback[]; changed: { id: string; text: string; before: string; after: string; response: string }[] }
   siteChanged: boolean
@@ -121,6 +130,11 @@ const STATUS_LABEL: Record<string, string> = { draft: '검토 중', confirmed: '
 
 export function cardTitleOf(c: Card): string {
   return c.fields?.['제목'] || c.text
+}
+
+/** 핵심 발견 한 줄씩 (근거 → 결과 → 대응) */
+function findingLines(s: SynthState | null): string[] {
+  return (s?.findings ?? []).filter((f) => f.result.trim() || f.response.trim()).map((f) => `${f.result.trim()} → ${f.response.trim()} (근거 ${f.evidence.trim() || '없음'})`)
 }
 
 function synthLabels(s: SynthState | null, cards: Card[]): string[] {
@@ -198,7 +212,14 @@ export function diffVersions(a: VersionSnap, b: VersionSnap): VersionDiff {
     conclusions,
     summary: a.panelSummary.trim() !== b.panelSummary.trim() ? { before: a.panelSummary, after: b.panelSummary } : null,
     question,
-    synth: { a: sa.length, b: sb.length, added: sb.filter((x) => !sa.includes(x)), removed: sa.filter((x) => !sb.includes(x)) },
+    synth: {
+      a: sa.length,
+      b: sb.length,
+      added: sb.filter((x) => !sa.includes(x)),
+      removed: sa.filter((x) => !sb.includes(x)),
+      claim: (a.synth?.claim ?? '').trim() !== (b.synth?.claim ?? '').trim() ? { before: a.synth?.claim?.trim() ?? '', after: b.synth?.claim?.trim() ?? '' } : null,
+      findings: JSON.stringify(findingLines(a.synth)) !== JSON.stringify(findingLines(b.synth)) ? { before: findingLines(a.synth), after: findingLines(b.synth) } : null,
+    },
     siteChanged: a.site.siteKey !== b.site.siteKey,
     recollected: (a.collectedAt ?? '') !== (b.collectedAt ?? ''),
   }
@@ -216,6 +237,8 @@ export function diffHeadline(d: VersionDiff): string {
       .join(', '),
     d.conclusions.length ? `도판 결론 ${d.conclusions.length}개 바뀜` : '',
     d.synth.added.length || d.synth.removed.length ? `종합 다이어그램 기호 +${d.synth.added.length} −${d.synth.removed.length}` : '',
+    d.synth.claim ? '종합 주장 바뀜' : '',
+    d.synth.findings ? `핵심 발견 ${d.synth.findings.before.length} → ${d.synth.findings.after.length}개` : '',
     d.question.length ? '첫 질문 바뀜' : '',
     d.summary ? '요약문 바뀜' : '',
     d.feedback.added.length ? `피드백 ${d.feedback.added.length}개 적음` : '',
