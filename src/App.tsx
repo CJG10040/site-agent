@@ -26,7 +26,6 @@ const screens = {
   report: () => import('./screens/ReportStep'),
   model: () => import('./screens/ModelStep'),
   law: () => import('./screens/LawStep'),
-  past: () => import('./screens/PastStep'),
   settings: () => import('./components/SettingsDialog'),
   diagnostics: () => import('./components/DiagnosticsPanel'),
 }
@@ -64,7 +63,6 @@ const InterpretStep = lazyScreen(screens.interpret)
 const ReportStep = lazyScreen(screens.report)
 const ModelStep = lazyScreen(screens.model)
 const LawStep = lazyScreen(screens.law)
-const PastStep = lazyScreen(screens.past)
 const SettingsDialog = lazyScreen(screens.settings)
 const DiagnosticsPanel = lazyScreen(screens.diagnostics)
 
@@ -271,7 +269,6 @@ export default function App() {
                 {step === 'report' && <ReportStep project={project} update={update} config={config} />}
                 {step === 'model' && <ModelStep project={project} update={update} config={config} keys={keys} onGoData={() => go('data')} onGoSite={() => go('site')} />}
                 {step === 'law' && <LawStep project={project} update={update} onGoData={() => go('data')} onGoDiagrams={() => go('diagrams')} />}
-                {step === 'past' && <PastStep project={project} update={update} config={config} onGoData={() => go('data')} />}
                 </Suspense>
               </main>
             </div>

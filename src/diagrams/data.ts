@@ -454,8 +454,6 @@ export interface DiagramData {
   facilities: Area<{ type: string }>[]
   /** src (하천): wkmstrm = 브이월드 하천망(물 면), upis = 도시계획 하천(구역) */
   parks: Area<{ kind: 'park' | 'river'; src?: 'wkmstrm' | 'upis' }>[]
-  /** 브이월드 하천망 (옛 물길이 섞임 — 도판·모형에는 안 씀, 과거와 현재 비교용) */
-  oldRivers: { geom: Areal; name: string }[]
   stations: Pt[]
   stops: Pt[]
   /** 지하철역(카카오)·버스정류소(TAGO)를 수집했는지 — 수집하지 않았는데 '없음'이라 쓰지 않게 (2026-12-03 철도만 있는 교통 도판) */
@@ -1010,12 +1008,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
     if (f.properties.dgm_nm !== undefined && !/공원|녹지|광장|유원지|공지/.test(`${name}${str(f.properties.mls_nam)}`)) continue
     parks.push({ geom: f.geometry, name: name || '공원·녹지', layer: 'park', extra: { kind: 'park' } })
   }
-  // 브이월드 하천망은 옛 물길이 섞여 있어(2026-11-22 사용자 확인: 유스퀘어 광주천이 지금 건물 자리까지 덮음) 도판·모형에서 빼고
-  // '과거와 현재' 단계의 옛 물길 참고로만 따로 둠
-  const oldRivers: DiagramData['oldRivers'] = []
-  for (const f of feats('LT_C_WKMSTRM')) {
-    if (isAreal(f.geometry)) oldRivers.push({ geom: f.geometry, name: str(f.properties.riv_nm) || '하천' })
-  }
+  // 브이월드 하천망(LT_C_WKMSTRM)은 옛 물길이 섞여 있어(2026-11-22 사용자 확인: 유스퀘어 광주천이 지금 건물 자리까지 덮음) 도판·모형에서 뺌
   for (const f of feats('LT_C_UPISUQ156')) {
     const name = str(f.properties.dgm_nm)
     if (isAreal(f.geometry) && /하천|천$|강$/.test(name)) parks.push({ geom: f.geometry, name, layer: 'river', extra: { kind: 'river', src: 'upis' } })
@@ -1137,7 +1130,6 @@ export function buildDiagramData(project: Project): DiagramData | null {
     districts,
     facilities,
     parks,
-    oldRivers,
     stations,
     stops,
     transitGot: { stations: !!project.collected['kakao:poi'], stops: !!project.collected['tago:stops'] },

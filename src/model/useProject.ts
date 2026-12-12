@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getProject, putProject } from './db'
+import { dropRemovedPast, getProject, putProject } from './db'
 import { nowIso } from './project'
 import type { Project } from './types'
 
@@ -113,6 +113,8 @@ export function useProject(id: string | null) {
     latest.current = null
     if (!id) return
     getProject(id)
+      // 없앤 '과거와 현재' 단계의 옛 자료가 남아 있으면 정리 (2026-12-12)
+      .then((p) => (p ? dropRemovedPast(p).catch(() => p) : p))
       .then((p) => {
         if (cancelled) return
         if (!p) setLoadError('프로젝트를 찾을 수 없습니다.')

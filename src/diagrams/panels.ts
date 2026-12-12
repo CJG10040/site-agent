@@ -2,7 +2,6 @@
 // 각 도판은 그림(레이어)·범례·읽은 수치(summary)·출처와 한계(caption)를 돌려준다.
 
 import type { SymScale, SymStep, TypeScale } from './typeScale'
-import type { PastLayer } from '../past/georef'
 import { contours } from 'd3-contour'
 import { area, booleanPointInPolygon, feature, featureCollection, intersect, point } from '@turf/turf'
 import type { LineString, MultiLineString, Position } from 'geojson'
@@ -65,12 +64,9 @@ export interface PanelCtx {
   sy: SymScale
   /** ⑪ 법규 검토 입력 (2026-11-21 묶음 E6 건축 가능 영역 도판) — 정하지 않았으면 null */
   law?: LawCtx | null
-  /** 과거와 현재 (2026-11-22): 옛 사진 도판에 그릴 그림 */
-  past?: { layer: PastLayer | null; year: number | null; name: string; roadsOver: boolean } | null
 }
 
-/** '과거와 현재'는 ⑥ 목록(PANEL_GROUP_ORDER) 밖 — 새 단계에서만 그림 */
-export type PanelGroup = '위치' | '땅의 조건' | '지형' | '주변 현황' | '연계와 접근' | '환경' | '사회·경제' | '현장' | '겹쳐 보기' | '종합' | '설계안 비교' | '과거와 현재'
+export type PanelGroup = '위치' | '땅의 조건' | '지형' | '주변 현황' | '연계와 접근' | '환경' | '사회·경제' | '현장' | '겹쳐 보기' | '종합' | '설계안 비교'
 
 export interface PanelDef {
   id: string

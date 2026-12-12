@@ -199,6 +199,29 @@ export async function putProject(project: Project): Promise<void> {
   savedHeavy.set(project.id, Object.fromEntries(HEAVY.map((k) => [k, rec[k]])))
 }
 
+/**
+ * '과거와 현재' 단계를 없앰 (2026-12-12 사용자 결정: 굳이 필요 없음) — 예전에 그 단계에서 올린 옛 항공사진과
+ * 그려 둔 그림(past:…)을 지우고 프로젝트에서 그 칸을 뺌. 그 칸이 없으면 아무것도 안 함
+ */
+export async function dropRemovedPast(project: Project): Promise<Project> {
+  const rec = project as unknown as Record<string, unknown> & { past?: { images?: { id?: string }[] } }
+  if (!('past' in rec)) return project
+  const ids = (rec.past?.images ?? []).map((i) => i.id).filter((x): x is string => typeof x === 'string' && x.length > 0)
+  const { past, ...rest } = rec
+  void past
+  const clean = rest as unknown as Project
+  await db.transaction('rw', [db.photos, db.panelImages], async () => {
+    if (ids.length) await db.photos.bulkDelete(ids)
+    await db.panelImages
+      .where('projectId')
+      .equals(project.id)
+      .filter((r) => r.panelId.startsWith('past:'))
+      .delete()
+  })
+  await putProject(clean)
+  return clean
+}
+
 export async function deleteProject(id: string): Promise<void> {
   savedHeavy.delete(id)
   await db.transaction('rw', [db.projects, db.parts, db.photos, db.versions, db.panelImages], async () => {
