@@ -1,7 +1,7 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 // 개발 서버에서만: 세션마다 다른 번호(PORT), 원래 폴더의 원자료 읽기 (2026-12-12 작업 방식 3단계)
-import { devPort, RAW_FOLDERS, rawDataDev } from './tools/dev/devServer.mjs'
+import { devPort, devWatchIgnored, rawDataDev } from './tools/dev/devServer.mjs'
 
 /** 미리보기 빌드: 첫 화면 테마를 미리 넣는 index.html의 짧은 스크립트도 미리보기용 이름을 읽게 (lib/previewMode) */
 function previewHtml(previewPr: string): Plugin {
@@ -32,8 +32,8 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       ...devPort(5173),
-      // 원자료·세션 폴더는 지켜보지 않음 (수 GB · 다른 세션의 코드)
-      watch: { ignored: [...RAW_FOLDERS.map((f) => `**/${f}/**`), '**/.claude/worktrees/**'] },
+      // 원자료·이 폴더 아래 세션 폴더는 지켜보지 않음 (수 GB · 다른 세션의 코드)
+      watch: { ignored: devWatchIgnored() },
     },
     preview: devPort(4173),
     // 일꾼(Web Worker)을 ES 모듈로 묶음 — 라이노 .3dm 일꾼이 라이노 모듈(wasm)을 나중에 불러옴 (2026-11-17)

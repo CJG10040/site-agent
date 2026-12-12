@@ -5,3 +5,4 @@ export declare const RAW_FOLDERS: string[]
 export declare function devPort(fallback: number): { port: number; strictPort: boolean }
 export declare function rawDataDir(root: string): string
 export declare function rawDataDev(): Plugin
+export declare function devWatchIgnored(root?: string): (string | ((p: string) => boolean))[]
