@@ -738,7 +738,10 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     for (const d of m.decks) {
       const g = deckTris(d, m.zAt)
       const label = [d.name, d.sub].filter(Boolean).join(' ')
-      const user: Record<string, string> = { 종류: d.sub, '길이(m)': (2 * d.L).toFixed(1), '폭(m)': (2 * d.W).toFixed(1), '상판 높이(m, 어림)': `${d.zTop(d.c[0] - d.u[0] * d.L, d.c[1] - d.u[1] * d.L).toFixed(1)} → ${d.zTop(d.c[0], d.c[1]).toFixed(1)} → ${d.zTop(d.c[0] + d.u[0] * d.L, d.c[1] + d.u[1] * d.L).toFixed(1)}` }
+      const measured = !!d.zNote?.startsWith('실측')
+      const user: Record<string, string> = { 종류: d.sub, '길이(m)': (2 * d.L).toFixed(1), '폭(m)': (2 * d.W).toFixed(1), [`상판 높이(m${measured ? '' : ', 어림'})`]: `${d.zTop(d.c[0] - d.u[0] * d.L, d.c[1] - d.u[1] * d.L).toFixed(1)} → ${d.zTop(d.c[0], d.c[1]).toFixed(1)} → ${d.zTop(d.c[0] + d.u[0] * d.L, d.c[1] + d.u[1] * d.L).toFixed(1)}` }
+      // 상판 높이 근거 (2026-12-13): 실측 몇 점·뺀 표고점과 이유, 또는 어림 방법
+      if (d.zNote) user['상판 높이 근거'] = d.zNote
       if (d.name) user['이름'] = d.name
       const mb = newMesh()
       addTris(mb, [...g.slab, ...g.piers])

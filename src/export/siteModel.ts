@@ -215,6 +215,20 @@ export function ringArea(r: XY[]): number {
   return s / 2
 }
 
+/** 상판 높이에 쓸 표고점 (모형 좌표·높이): 고른 축척 + 보탠 1:5,000, 같은 자리는 한 번 */
+export function deckSpots(n: NonNullable<DiagramData['ngii']>, f: (p: Position) => XY, z0: number): { x: number; y: number; z: number }[] {
+  const seen = new Set<string>()
+  const out: { x: number; y: number; z: number }[] = []
+  for (const s of [...n.spots, ...(n.alt5000?.spots ?? [])]) {
+    const k = `${s.lon.toFixed(7)},${s.lat.toFixed(7)}`
+    if (seen.has(k)) continue
+    seen.add(k)
+    const [x, y] = f([s.lon, s.lat])
+    out.push({ x, y, z: s.z - z0 })
+  }
+  return out
+}
+
 function cleanRing(r: XY[]): XY[] {
   const out: XY[] = []
   for (const p of r) {
@@ -1136,6 +1150,9 @@ export async function buildSiteModel(
     waterAt,
     half,
     dims: dm,
+    // 상판 위 표고점 = 상판 높이 실측 (2026-12-13 — 땅 만들기에서는 빼고 여기서 씀). 고른 축척 + 보탠 1:5,000 표고점
+    spots: n ? deckSpots(n, f, z0) : [],
+    z0,
   })
   // 다리 밑 땅은 상판 밑에서 1m 아래까지 파냄 — 2026-11-16: 동림교처럼 물 면 자료가 없거나 하천 바닥이 등고선으로 메워진 곳은
   // 다리 밑 땅이 상판보다 높아(최대 7m) 상판이 땅에 묻혔음. 고가 밑은 그대로(밑에 도로)

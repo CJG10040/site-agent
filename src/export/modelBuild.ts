@@ -116,7 +116,7 @@ export function modelStats(m: SiteModel): ModelStats {
     ...(m.envelope?.slabs.length ? [{ label: '법규 가능 영역 (⑪, 참고용)', n: m.envelope.slabs.length, unit: '단' }] : []),
     { label: '등고선', n: m.contours.length + m.mapContours.length, unit: '줄' },
     { label: '도로·인도·공원·하천 면', n: Math.round(drapedArea / 100) * 100, unit: '㎡' },
-    { label: '다리·고가', n: m.decks.length, unit: `곳 (교각 ${m.decks.reduce((s, d) => s + d.piers.length, 0)}개)` },
+    { label: '다리·고가', n: m.decks.length, unit: `곳 (교각 ${m.decks.reduce((s, d) => s + d.piers.length, 0)}개${m.decks.some((d) => d.zNote?.startsWith('실측')) ? ` · 상판 높이 실측 ${m.decks.filter((d) => d.zNote?.startsWith('실측')).length}곳` : ''})` },
     { label: '철도 선로', n: m.rails.length, unit: `줄 (승강장 ${m.platforms.length}·지붕 ${m.platformRoofs.length}${m.railTies && m.rails.length ? `·침목 ${m.rails.reduce((s, r) => s + railTieCount(r, m.dims.railTieGap), 0).toLocaleString('ko-KR')}개` : ''})` },
     { label: '옹벽·석축·제방', n: m.walls.length, unit: '곳' },
     { label: '지하주차장 출입구 표시', n: m.garages.length, unit: '곳' },
