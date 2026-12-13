@@ -82,6 +82,23 @@ function projector(center: [number, number]) {
 const r6 = (n: number) => Math.round(n * 1e6) / 1e6
 
 const dist = (a: XY, b: XY) => Math.hypot(a[0] - b[0], a[1] - b[1])
+
+/** 점들을 감싸는 상자 [서, 남, 동, 북] (평면 m) */
+function boxOf(pts: XY[]): [number, number, number, number] {
+  let x0 = Infinity
+  let y0 = Infinity
+  let x1 = -Infinity
+  let y1 = -Infinity
+  for (const [x, y] of pts) {
+    if (x < x0) x0 = x
+    if (x > x1) x1 = x
+    if (y < y0) y0 = y
+    if (y > y1) y1 = y
+  }
+  return [x0, y0, x1, y1]
+}
+/** 두 상자 사이 거리 (겹치면 0) — 두 도형 사이 거리는 이보다 짧을 수 없음 */
+const boxGap = (a: [number, number, number, number], b: [number, number, number, number]) => Math.hypot(Math.max(0, a[0] - b[2], b[0] - a[2]), Math.max(0, a[1] - b[3], b[1] - a[3]))
 const len = (pl: XY[]) => pl.reduce((s, p, i) => (i ? s + dist(pl[i - 1], p) : 0), 0)
 /** 나침반 방위(°) → 단위 벡터 (동, 북) */
 const unit = (bearing: number): XY => [Math.sin((bearing * Math.PI) / 180), Math.cos((bearing * Math.PI) / 180)]
@@ -432,17 +449,17 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
   // ── 이동: 길
   const roads = d.roads
   const { lines, chainOf } = chainRoads(roads, P.xy)
+  // 대지 경계까지 거리(turf, 느림)는 반경 안 길만 잼 (2026-12-13 — 모든 길을 재서 탭을 열 때 멈췄음. 결과는 같음)
   const near = roads
-    .map((r, i) => {
-      let ds = Infinity
-      try {
-        ds = lineToAreaDistanceM(r.geom, d.boundary)
-      } catch {
-        /* 도형이 이상하면 뺌 */
-      }
-      return { r, i, ds, dc: lines[i].length ? nearestOnLine([0, 0], lines[i]).d : Infinity }
-    })
+    .map((r, i) => ({ r, i, ds: Infinity, dc: lines[i].length ? nearestOnLine([0, 0], lines[i]).d : Infinity }))
     .filter((x) => x.dc <= R * 0.75)
+  for (const x of near) {
+    try {
+      x.ds = lineToAreaDistanceM(x.r.geom, d.boundary)
+    } catch {
+      /* 도형이 이상하면 뺌 */
+    }
+  }
   if (!roads.length) groups.이동.missing.push({ text: "차량 흐름·입구 — ④ 공간정보에서 '도로'를 모으면 나옴", scale: 'both' })
 
   // 차량 흐름: 대지 가까운 넓은 길 (폭 12m 이상), 한 길은 한 번만
@@ -603,20 +620,27 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
     groups.이동.missing.push({ text: "역·정류장 — ④ 공간정보에서 '대중교통'·'주변 생활 시설'을 모으면 나옴", scale: 'wide' })
 
   // ── 지형: 옹벽·석축 (수치지도)
+  const wallLim = Math.max(60, R * 0.3)
+  // 대지 경계와 상자끼리도 한참 먼 옹벽은 정확한 거리(turf, 느림)를 재지 않음 (2026-12-13 — 반경 1.5km 옹벽 1천여 개를 모두 재 0.6초 걸렸음).
+  // 평면 어림과 정확한 거리의 차는 수 km에서도 1%가 안 되므로 10% + 10m 넘게 먼 것만 건너뜀 — 결과는 같음
+  const siteBox = boxOf((d.boundary.type === 'Polygon' ? d.boundary.coordinates : d.boundary.coordinates.flat()).flat().map(([lon, lat]) => P.xy(lon, lat)))
   const walls = (d.ngii?.walls ?? [])
     .filter((w) => w.top)
     .map((w) => {
       const parts = w.geom.type === 'LineString' ? [w.geom.coordinates] : w.geom.coordinates
-      const pl = parts.map((c) => c.map(([lon, lat]) => P.xy(lon, lat))).sort((a, b) => len(b) - len(a))[0] ?? []
+      const xys = parts.map((c) => c.map(([lon, lat]) => P.xy(lon, lat)))
+      const pl = [...xys].sort((a, b) => len(b) - len(a))[0] ?? []
       let ds = Infinity
-      try {
-        ds = lineToAreaDistanceM(w.geom, d.boundary)
-      } catch {
-        /* 뺌 */
+      if (boxGap(boxOf(xys.flat()), siteBox) <= wallLim * 1.1 + 10) {
+        try {
+          ds = lineToAreaDistanceM(w.geom, d.boundary)
+        } catch {
+          /* 뺌 */
+        }
       }
       return { w, pl, ds, L: len(pl) }
     })
-    .filter((x) => x.pl.length >= 2 && x.L >= 10 && x.ds <= Math.max(60, R * 0.3))
+    .filter((x) => x.pl.length >= 2 && x.L >= 10 && x.ds <= wallLim)
     .sort((a, b) => a.ds - b.ds || b.L - a.L)
   walls.slice(0, 3).forEach((x, i) => {
     const pl = simplify(clipToCircle(x.pl, R * 0.95), 1)
