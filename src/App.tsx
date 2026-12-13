@@ -122,6 +122,10 @@ export default function App() {
 
   const projectId = route.name === 'project' ? route.id : null
   const { project, loadError, saveState, update } = useProject(projectId)
+  // ⑥·⑨·⑩·⑪이 쓰는 도판 자료를 쉬는 틈에 미리 (2026-12-13 — 처음 들어갈 때 0.2~0.9초 멈췄음). 코드는 첫 화면 뒤에 받음
+  useEffect(() => {
+    if (project) void import('./lib/warmup').then((m) => m.warmProject(project))
+  }, [project])
 
   const go = useCallback(
     (step: StepId) => {
