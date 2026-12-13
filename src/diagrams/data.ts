@@ -574,7 +574,25 @@ function safeArea(g: Areal): number {
   }
 }
 
+/** 도형의 바깥 테두리 범위 (같은 도형이면 한 번만 셈) */
+const boxMemo = new WeakMap<Areal, [number, number, number, number] | null>()
+function boxOf(g: Areal): [number, number, number, number] | null {
+  let b = boxMemo.get(g)
+  if (b === undefined) {
+    try {
+      b = bboxOf(g)
+    } catch {
+      b = null
+    }
+    boxMemo.set(g, b)
+  }
+  return b
+}
+
 function inside(lon: number, lat: number, g: Areal): boolean {
+  // 범위 밖이면 바로 '아니오' (2026-12-13 — 건물 2만 동마다 turf로 대지 안인지 재느라 0.06초 걸렸음, 결과 같음)
+  const b = boxOf(g)
+  if (b && (lon < b[0] || lon > b[2] || lat < b[1] || lat > b[3])) return false
   try {
     return booleanPointInPolygon(point([lon, lat]), feature(g))
   } catch {

@@ -202,13 +202,26 @@ async function analyze(data: DiagramData): Promise<TerrainAnalysis | null> {
 const terrainMemo = new WeakMap<DiagramData, Map<string, Promise<TerrainAnalysis | null>>>()
 /** 끝난 지형 분석 (다시 들어오면 기다리지 않고 바로 보이게) */
 const terrainDone = new WeakMap<DiagramData, Map<string, TerrainAnalysis>>()
+/** 2m 지형 일꾼이 실패한 까닭 (화면에 알림 — 2026-12-13, 예전엔 화면에서 몰래 다시 계산하며 멈췄음) */
+const terrainFailed = new WeakMap<DiagramData, Map<string, string>>()
+
+/** 지형 분석을 못 한 까닭이 일꾼 오류면 그 글 (없으면 null) */
+export function terrainErrorOf(data: DiagramData, dem: string): string | null {
+  return terrainFailed.get(data)?.get(dem) ?? null
+}
 
 export function terrainOf(data: DiagramData, dem: string): Promise<TerrainAnalysis | null> {
   let byDem = terrainMemo.get(data)
   if (!byDem) terrainMemo.set(data, (byDem = new Map()))
   const hit = byDem.get(dem)
   if (hit) return hit
-  const run = analyze(data).catch(() => null)
+  const run = analyze(data).catch((e: unknown) => {
+    let failed = terrainFailed.get(data)
+    if (!failed) terrainFailed.set(data, (failed = new Map()))
+    failed.set(dem, e instanceof Error ? e.message : String(e))
+    return null
+  })
+  terrainFailed.get(data)?.delete(dem)
   byDem.set(dem, run)
   // 못 했으면 다음에 다시 해 봄
   void run.then((t) => {
@@ -377,7 +390,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
   const [queue, setQueue] = useState<string[]>([])
   const [terrain, setTerrain] = useState<TerrainAnalysis | null>(null)
   const [req, setReq] = useState<DrawRequest | null>(null)
-  /** 일꾼이 도판을 그리지 못한 까닭 (다음 생성 때 지움) */
+  /** 일꾼이 도판을 그리지 못한 까닭·지형 일꾼 오류 — 화면에 그대로 보이는 한 문장 (다음 생성 때 지움) */
   const [drawError, setDrawError] = useState<string | null>(null)
   /** 저장소에서 그림을 꺼낸 뒤 다시 맞추기 */
   const [tick, setTick] = useState(0)
@@ -467,6 +480,9 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
       const t = needsTerrain ? await terrainOf(data, demSig) : null
       if (!alive) return
       if (t) setTerrain(t)
+      // 2m 지형 일꾼이 실패했으면 알림 (지형 없이 그린 도판은 그대로 보임)
+      const terrainErr = needsTerrain && !t ? terrainErrorOf(data, demSig) : null
+      if (terrainErr) setDrawError(`지형 분석을 하지 못해 지형 도판은 지형 없이 그렸습니다 — ${terrainErr}`)
       let drawn = 0
       for (const { def, key, labels } of wantDraw) {
         setProgress({ done: drawn, total: wantDraw.length, label: def.title })
@@ -486,7 +502,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
               // 멈춤이면 조용히, 일꾼 오류면 화면에 알리고 이번 차례를 그만둠 (화면에서 몰래 다시 그리지 않음)
               if (!alive || isCancelled(e)) return
               console.error(`도판 ${def.id}를 일꾼에서 그리지 못함`, e)
-              setDrawError(e instanceof Error ? e.message : String(e))
+              setDrawError(`도판을 그리지 못했습니다: ${e instanceof Error ? e.message : String(e)}`)
               break
             }
           }

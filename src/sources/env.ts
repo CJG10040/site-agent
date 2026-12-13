@@ -1,7 +1,8 @@
 // 환경 계산 준비·실행 (화면 쪽): 수집이 끝난 프로젝트에서 건물·지형·태양 위치·바람·여름 오후 조건을 모아 Worker로 보낸다.
 // 대지 안 기존 건물은 없다고 보고(새로 지을 땅) 계산한다.
 
-import { bldHeight, buildDiagramData } from '../diagrams/data'
+import { bldHeight } from '../diagrams/data'
+import { diagramDataOf } from '../diagrams/dataCache'
 import type { EnvBuilding, SunStep } from '../lib/env/compute'
 import type { EnvJob, EnvMessage, EnvOutput } from '../lib/env/env.worker'
 import type { LocalTerrain } from '../lib/env/grid'
@@ -135,7 +136,8 @@ export function windRadius(R: number, siteFar: number): number {
  */
 export async function computeEnv(project: Project, config: VWorldConfig | null, onProgress: (t: string) => void, opts: { design?: boolean } = {}): Promise<EnvResult> {
   void config
-  const d = buildDiagramData(opts.design ? project : { ...project, scenario: null })
+  // 단계 화면들과 같이 쓰는 도판 자료 (같은 칸이면 다시 계산하지 않음 — 2026-12-13)
+  const d = diagramDataOf(opts.design || project.scenario == null ? project : { ...project, scenario: null })
   if (!d) throw new Error('대지가 정해지지 않았습니다')
   if (!d.buildings.length) throw new Error("'주변 건물' 자료가 없어 계산할 수 없습니다")
   const [lon, lat] = d.center

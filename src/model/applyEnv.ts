@@ -210,7 +210,8 @@ function drafts(d: DiagramData, e: EnvResult, src: string): DraftFact[] {
 }
 
 /** 환경 계산 결과를 담고 카드를 만든다 */
-export function applyEnv(project: Project, e: EnvResult | null, error: string | null): void {
+/** @param data 미리 만든 도판 자료 (대지 경계·반경만 씀 — 수집 뒤 화면이 미리 만들어 둠). 없으면 여기서 만듦 */
+export function applyEnv(project: Project, e: EnvResult | null, error: string | null, data?: DiagramData | null): void {
   project.collected = {
     ...project.collected,
     ...(e
@@ -264,7 +265,7 @@ export function applyEnv(project: Project, e: EnvResult | null, error: string | 
     ])
     return
   }
-  const d = buildDiagramData(project)
+  const d = data ?? buildDiagramData(project)
   if (!d) return
   // 지난번 오류 카드는 지우고 새로
   project.cards = project.cards.filter((c) => c.auto_key !== 'env-error' || c.edited)

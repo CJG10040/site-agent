@@ -12,6 +12,7 @@ export function entryOf(text: string): string | null {
 
 /** 지금 화면이 쓰는 첫 파일 이름 — 개발 서버처럼 묶지 않은 판이면 null(확인하지 않음) */
 function currentEntry(): string | null {
+  if (typeof document === 'undefined') return null
   const s = document.querySelector<HTMLScriptElement>('script[type="module"][src*="assets/index-"]')
   return s ? entryOf(s.getAttribute('src') ?? '') : null
 }

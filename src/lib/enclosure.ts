@@ -40,13 +40,25 @@ interface Seg {
   a: XY
   b: XY
   bi: number
+  /** 이번 질의에서 이미 넣었는지 (질의 번호) */
+  seen: number
 }
 
+/**
+ * 선분을 칸에 나눠 둠. 칸 열쇠는 숫자(예전엔 글자 'i,j'), 질의 결과는 Set 대신 배열 + 질의 번호로 겹침을 거름 (2026-12-13 — 반경 1km에서 0.1초 → 몇 배 빠름).
+ * 돌려주는 차례는 예전 Set과 같음: 칸을 i(바깥)·j(안) 순서로, 칸 안은 넣은 순서, 처음 나온 것만 — 거리가 같은 두 건물 중 고르는 것도 같음.
+ */
 class SegGrid {
-  private cells = new Map<string, Seg[]>()
+  private cells = new Map<number, Seg[]>()
   private size: number
+  private stamp = 0
+  private out: Seg[] = []
   constructor(size: number) {
     this.size = size
+  }
+  private static key(i: number, j: number): number {
+    // 칸 번호는 ±수십만 안 (대지 중심 기준 m / 20) — 겹치지 않게 큰 수를 곱함
+    return i * 4194304 + j
   }
   add(s: Seg) {
     const x0 = Math.floor(Math.min(s.a[0], s.b[0]) / this.size)
@@ -55,17 +67,30 @@ class SegGrid {
     const y1 = Math.floor(Math.max(s.a[1], s.b[1]) / this.size)
     for (let i = x0; i <= x1; i++)
       for (let j = y0; j <= y1; j++) {
-        const k = `${i},${j}`
+        const k = SegGrid.key(i, j)
         const l = this.cells.get(k)
         if (l) l.push(s)
         else this.cells.set(k, [s])
       }
   }
-  query(x0: number, y0: number, x1: number, y1: number): Set<Seg> {
-    const out = new Set<Seg>()
-    for (let i = Math.floor(Math.min(x0, x1) / this.size); i <= Math.floor(Math.max(x0, x1) / this.size); i++)
-      for (let j = Math.floor(Math.min(y0, y1) / this.size); j <= Math.floor(Math.max(y0, y1) / this.size); j++)
-        for (const s of this.cells.get(`${i},${j}`) ?? []) out.add(s)
+  /** 상자에 걸친 선분 (돌려준 배열은 다음 질의 때 다시 씀) */
+  query(x0: number, y0: number, x1: number, y1: number): Seg[] {
+    const id = ++this.stamp
+    const out = this.out
+    out.length = 0
+    const i1 = Math.floor(Math.max(x0, x1) / this.size)
+    const j0 = Math.floor(Math.min(y0, y1) / this.size)
+    const j1 = Math.floor(Math.max(y0, y1) / this.size)
+    for (let i = Math.floor(Math.min(x0, x1) / this.size); i <= i1; i++)
+      for (let j = j0; j <= j1; j++) {
+        const l = this.cells.get(SegGrid.key(i, j))
+        if (!l) continue
+        for (const s of l)
+          if (s.seen !== id) {
+            s.seen = id
+            out.push(s)
+          }
+      }
     return out
   }
 }
@@ -93,7 +118,7 @@ function classOf(ratio: number | null): number {
 export function enclosureSamples(roads: EncRoad[], buildings: EncBuilding[]): EncSample[] {
   const grid = new SegGrid(20)
   buildings.forEach((b, bi) => {
-    for (const ring of b.rings) for (let i = 1; i < ring.length; i++) grid.add({ a: ring[i - 1], b: ring[i], bi })
+    for (const ring of b.rings) for (let i = 1; i < ring.length; i++) grid.add({ a: ring[i - 1], b: ring[i], bi, seen: 0 })
   })
   const out: EncSample[] = []
   roads.forEach((r, ri) => {

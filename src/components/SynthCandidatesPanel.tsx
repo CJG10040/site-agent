@@ -11,6 +11,10 @@ import { useLocalData } from '../lib/localData'
 import type { TerrainAnalysis } from '../lib/terrainSite'
 import type { SynthItem, SynthSym } from '../model/types'
 
+const NO_GROUPS: CandGroupOut[] = []
+/** 조각 사이 쉬는 틈 (그 사이 바탕 그림을 그리고 화면을 칠함) */
+const GAP_MS = 30
+
 export function SymIcon({ sym }: { sym: SynthSym }) {
   return <svg className="synth-sym-icon" viewBox="0 0 26 18" width="26" height="18" aria-hidden="true" dangerouslySetInnerHTML={{ __html: symGlyph(sym, 'currentColor') }} />
 }
@@ -58,16 +62,26 @@ export default function SynthCandidatesPanel({ data, R, scale, items, panelLabel
     }
   }, [open, terrain.s, data, demSig])
 
-  const groups = useMemo(
-    () => synthCandidates(data, { R, scale, terrain: terrain.s === 'done' ? terrain.t : null, terrainLoading: terrain.s === 'loading' || terrain.s === 'idle' }),
-    [data, R, scale, terrain],
-  )
-  // 다른 스케일로 나눈 후보도 지금 탭에 넣을 수 있게 (2026-12-13 사용자 요청: 앱이 나눈 것은 기본 추천일 뿐) — 틀 밖 대상은 가장자리에 방향·거리
+  // 후보 계산은 탭이 뜬 다음 차례에, 이 스케일 → 다른 스케일 순으로 한 조각씩 (2026-12-13 — 탭을 누를 때 둘을 한 번에 계산해 멈췄음).
+  // 새로 계산하는 동안은 앞 목록을 그대로 보여 줌
   const other = scale === 'site' ? 'wide' : 'site'
-  const moreGroups = useMemo(
-    () => synthCandidates(data, { R, scale: other, edgeFar: true, terrain: terrain.s === 'done' ? terrain.t : null, terrainLoading: terrain.s === 'loading' || terrain.s === 'idle' }),
-    [data, R, other, terrain],
-  )
+  const [lists, setLists] = useState<{ groups: CandGroupOut[] | null; more: CandGroupOut[] | null }>({ groups: null, more: null })
+  useEffect(() => {
+    const t = terrain.s === 'done' ? terrain.t : null
+    const terrainLoading = terrain.s === 'loading' || terrain.s === 'idle'
+    let h = window.setTimeout(() => {
+      const groups = synthCandidates(data, { R, scale, terrain: t, terrainLoading })
+      setLists((cur) => ({ ...cur, groups }))
+      // 다른 스케일로 나눈 후보도 지금 탭에 넣을 수 있게 (2026-12-13 사용자 요청: 앱이 나눈 것은 기본 추천일 뿐) — 틀 밖 대상은 가장자리에 방향·거리
+      h = window.setTimeout(() => {
+        const more = synthCandidates(data, { R, scale: other, edgeFar: true, terrain: t, terrainLoading })
+        setLists({ groups, more })
+      }, GAP_MS)
+    }, GAP_MS)
+    return () => window.clearTimeout(h)
+  }, [data, R, scale, other, terrain])
+  const groups = lists.groups ?? NO_GROUPS
+  const moreGroups = lists.more ?? NO_GROUPS
   const recommended = useMemo(() => groups.flatMap((g) => g.items), [groups])
   const more = useMemo(() => moreGroups.flatMap((g) => g.items), [moreGroups])
   const all = useMemo(() => [...recommended, ...more], [recommended, more])
@@ -120,7 +134,8 @@ export default function SynthCandidatesPanel({ data, R, scale, items, panelLabel
 
   const groupList = (gs: CandGroupOut[], withMissing: boolean) =>
     CAND_GROUPS.map((g) => {
-      const out = gs.find((x) => x.group === g)!
+      const out = gs.find((x) => x.group === g)
+      if (!out) return null
       if (!out.items.length && (!withMissing || !out.missing.length)) return null
       return (
         <div key={g} className="synth-cand-group">
@@ -142,7 +157,7 @@ export default function SynthCandidatesPanel({ data, R, scale, items, panelLabel
         <span className="synth-cands-head">분석에서 가져오기 ({scale === 'site' ? '대지 주변' : '큰 흐름'})</span>
         <span className="muted small">
           {' '}
-          추천 {recommended.length}
+          {lists.groups ? `추천 ${recommended.length}` : '추천 계산 중…'}
           {inserted.size ? ` · 넣음 ${all.filter((c) => inserted.has(c.key)).length}` : ''}
         </span>
       </summary>
