@@ -21,8 +21,8 @@ import { defaults as defaultInteractions } from 'ol/interaction/defaults'
 import { Circle as CircleStyle, Fill, RegularShape, Stroke, Style } from 'ol/style'
 import 'ol/ol.css'
 import type { DiagramData } from '../diagrams/data'
-import { buildTrees, crownRadius, MIX_SOURCE, SPECIES, SPECIES_ORDER, SRC_LABEL, treeSettingsOf, type ModelTree, type TreeSrc } from '../export/trees'
-import { utmkToWgs84, wgs84ToUtmk } from '../lib/proj'
+import { crownRadius, MIX_SOURCE, SPECIES, SPECIES_ORDER, SRC_LABEL, treeSettingsOf, type ModelTree, type TreeSrc } from '../export/trees'
+import { treesOf } from '../export/treesOfData'
 import type { Project, TreeEdits, TreeSettings } from '../model/types'
 import { tileUrl, type VWorldConfig } from '../sources/vworld'
 
@@ -48,18 +48,7 @@ export default function TreePanel({ project, update, data, config }: Props) {
   const R = data.R
 
   // 조사 반경 안 나무 (3D 모형과 같은 계산, UTM-K 기준)
-  const res = useMemo(() => {
-    const [X0, Y0] = wgs84ToUtmk(data.center[0], data.center[1])
-    return buildTrees(
-      data,
-      ([lo, la]) => {
-        const [x, y] = wgs84ToUtmk(lo, la)
-        return [x - X0, y - Y0]
-      },
-      ([x, y]) => utmkToWgs84(x + X0, y + Y0),
-      R,
-    )
-  }, [data, R])
+  const res = useMemo(() => treesOf(data), [data])
 
   const setSettings = (patch: Partial<TreeSettings>) =>
     update((d) => {
