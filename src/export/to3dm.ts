@@ -4,7 +4,7 @@
 
 import type { RhinoModule } from 'rhino3dm'
 import wasmUrl from 'rhino3dm/rhino3dm.wasm?url'
-import { dashesOf, densify, modelNotes, offsetLine, triangulate, type Poly, type SiteModel, type XY } from './siteModel'
+import { allLevels, dashesOf, densify, modelNotes, offsetLine, triangulate, underView, type Poly, type SiteModel, type XY } from './siteModel'
 import { gableGeometry, parapetGeometry, ROOF_LABEL } from './roofs'
 import { WALK_EDGE } from './streetDetail'
 import { SHAPE_LABEL, SRC_LABEL, treeShapeTris, type TreeShape, type TreeSrc } from './trees'
@@ -261,6 +261,8 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     const layerIndex = new Map<string, number>()
     const layerId = new Map<string, string>()
     const hasMap = m.mapYear !== null || m.walls.length > 0 || m.walks.length > 0
+    // 레이어가 있는지는 다리·고가 밑 것까지 (2026-12-13)
+    const ma = allLevels(m)
     for (const def of LAYERS) {
       if (!hasMap && ['bldgMinor', 'mapContour', 'spot', 'wall', 'cutfill', 'walk'].includes(def.key)) continue
       // 디테일 레이어는 자료가 있을 때만
@@ -286,25 +288,25 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       }
       if (def.key in railHas && !railHas[def.key]) continue
       const detailHas: Record<string, boolean> = {
-        stop: m.stops.length > 0,
-        stopGlass: m.stops.length > 0,
-        lamp: m.lamps.length > 0,
-        crosswalk: m.crosswalks.length > 0,
-        island: m.safety.some((s) => s.kind === 'island'),
-        safetyPaint: m.safety.some((s) => s.kind === 'painted'),
-        schoolZone: m.safety.some((s) => s.kind === 'school'),
-        fence: m.fences.length > 0,
-        laneWhite: m.lanes.some((l) => l.color === 'white'),
-        laneYellow: m.lanes.some((l) => l.color === 'yellow'),
-        laneBlue: m.lanes.some((l) => l.color === 'blue'),
-        mark: m.marks.length + m.arrows.length > 0,
-        signal: m.signals.length > 0,
-        pole: m.poles.length > 0,
-        sign: m.signs.length > 0,
-        barrier: m.barriers.length > 0,
-        bump: m.bumps.length > 0,
-        hdPath: m.hdPaths.length > 0,
-        curb: m.curbs.length > 0,
+        stop: ma.stops.length > 0,
+        stopGlass: ma.stops.length > 0,
+        lamp: ma.lamps.length > 0,
+        crosswalk: ma.crosswalks.length > 0,
+        island: ma.safety.some((s) => s.kind === 'island'),
+        safetyPaint: ma.safety.some((s) => s.kind === 'painted'),
+        schoolZone: ma.safety.some((s) => s.kind === 'school'),
+        fence: ma.fences.length > 0,
+        laneWhite: ma.lanes.some((l) => l.color === 'white'),
+        laneYellow: ma.lanes.some((l) => l.color === 'yellow'),
+        laneBlue: ma.lanes.some((l) => l.color === 'blue'),
+        mark: ma.marks.length + ma.arrows.length > 0,
+        signal: ma.signals.length > 0,
+        pole: ma.poles.length > 0,
+        sign: ma.signs.length > 0,
+        barrier: ma.barriers.length > 0,
+        bump: ma.bumps.length > 0,
+        hdPath: ma.hdPaths.length > 0,
+        curb: ma.curbs.length > 0,
       }
       if (def.key === 'detail' && !Object.values(detailHas).some(Boolean)) continue
       if (def.key === 'roofPitched' && !m.buildings.some((b) => b.roof && b.roof.kind !== 'flat')) continue
@@ -714,8 +716,10 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       Z = (x, y) => deckZ(o.deck, x, y)
       addRaised([o.poly], 'walk', `인도 (${o.deck.name || o.deck.sub} 위)`, WALK_EDGE)
     }
-    Z = m.roadAt
-    for (const r of m.roadCenters) addPolyline(draped(r.pts, false, 0.12), 'roadCenter', r.width ? `폭 ${r.width}m` : '폭 모름')
+    for (const mm of [m, underView(m)]) {
+      Z = mm.roadAt
+      for (const r of mm.roadCenters) addPolyline(draped(r.pts, false, 0.12), 'roadCenter', r.width ? `폭 ${r.width}m` : '폭 모름')
+    }
     Z = m.zAt
     for (const p of m.parcels)
       for (const poly of p.polys) addPolyline(draped(poly.outer, true, 0.04), 'parcel', p.jibun, { 지번: p.jibun, 지목: p.jimok })
@@ -785,50 +789,51 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
 
     // ── 1:1,000 수치지도·정밀도로지도 디테일 (15-F)
     if (m.crosswalks.length || m.marks.length || m.hdPaths.length || m.lanes.length || m.trees.length || m.fences.length || m.stops.length || m.lamps.length || m.curbs.length) await step('디테일 (차선·횡단보도·연석 등)', 0.56)
-    // 도로 위 디테일은 다리·고가 위면 상판 높이로
-    Z = m.roadAt
-    addRaised(m.hdPaths, 'hdPath', '보도 면 (15cm 단차)', WALK_EDGE)
+    // 도로 위 디테일은 다리·고가 위면 상판 높이로, 다리·고가 밑으로 지나는 것(m.under — 2026-12-13)은 땅 높이로
+    for (const mm of [m, underView(m)]) {
+    Z = mm.roadAt
+    addRaised(mm.hdPaths, 'hdPath', '보도 면 (15cm 단차)', WALK_EDGE)
     // 횡단보도: 줄무늬 (줄무늬를 못 만든 것은 면 그대로)
-    drapedMesh(m.zebra.length ? m.zebra : m.crosswalks, 'crosswalk', '횡단보도 줄무늬', R + 0.03, Math.min(DRAPE_EDGE, 3))
-    drapedMesh(m.marks, 'mark', '노면표시', R + 0.04, Math.min(DRAPE_EDGE, 3))
-    drapedMesh(m.arrows, 'mark', '노면표시 화살표·마름모', R + 0.04, 3)
+    drapedMesh(mm.zebra.length ? mm.zebra : mm.crosswalks, 'crosswalk', '횡단보도 줄무늬', R + 0.03, Math.min(DRAPE_EDGE, 3))
+    drapedMesh(mm.marks, 'mark', '노면표시', R + 0.04, Math.min(DRAPE_EDGE, 3))
+    drapedMesh(mm.arrows, 'mark', '노면표시 화살표·마름모', R + 0.04, 3)
     // 교통섬·안전지대·어린이보호구역
     addRaised(
-      m.safety.filter((s) => s.kind === 'island').map((s) => s.poly),
+      mm.safety.filter((s) => s.kind === 'island').map((s) => s.poly),
       'island',
       '교통섬',
       Math.min(DRAPE_EDGE, 3),
     )
     // 교통섬 가장자리 연석 (윗면에 짙은 띠 — 멀리서도 섬이 보이게)
-    if (m.safety.some((s) => s.kind === 'island')) {
+    if (mm.safety.some((s) => s.kind === 'island')) {
       const mb = newMesh()
-      for (const s of m.safety) if (s.kind === 'island') for (const r of [s.poly.outer, ...s.poly.holes]) addRibbon(mb, r, 0.3, R + H + 0.01, true)
+      for (const s of mm.safety) if (s.kind === 'island') for (const r of [s.poly.outer, ...s.poly.holes]) addRibbon(mb, r, 0.3, R + H + 0.01, true)
       addMeshObj(mb, 'island', '교통섬 연석', {}, [150, 147, 140], 'curb')
     }
     {
       const mb = newMesh()
-      addDraped(mb, m.hatch, R + 0.03, 3)
-      for (const s of m.safety) if (s.kind === 'painted') addRibbon(mb, s.poly.outer, m.dims.hatchEdge, R + 0.03, true)
+      addDraped(mb, mm.hatch, R + 0.03, 3)
+      for (const s of mm.safety) if (s.kind === 'painted') addRibbon(mb, s.poly.outer, mm.dims.hatchEdge, R + 0.03, true)
       addMeshObj(mb, 'safetyPaint', '안전지대 표시 (노란 빗금)')
     }
-    if (m.yellowMarks.length) {
+    if (mm.yellowMarks.length) {
       const mb = newMesh()
-      addDraped(mb, m.yellowMarks, R + 0.03, 3)
+      addDraped(mb, mm.yellowMarks, R + 0.03, 3)
       addMeshObj(mb, 'safetyPaint', '정차금지지대 (노란 테두리·빗금)')
     }
     drapedMesh(
-      m.safety.filter((s) => s.kind === 'school').map((s) => s.poly),
+      mm.safety.filter((s) => s.kind === 'school').map((s) => s.poly),
       'schoolZone',
       '어린이보호구역 적색 포장',
       R + 0.015,
       Math.min(DRAPE_EDGE, 3),
     )
     // 연석: 폭 20cm 띠 (윗면 + 양옆)
-    if (m.curbs.length) {
+    if (mm.curbs.length) {
       const mb = newMesh()
-      for (const c of m.curbs) {
-        addRibbon(mb, c, m.dims.curbW, R + H)
-        const { left, right } = ribbon(densifyLine(c, 2), m.dims.curbW)
+      for (const c of mm.curbs) {
+        addRibbon(mb, c, mm.dims.curbW, R + H)
+        const { left, right } = ribbon(densifyLine(c, 2), mm.dims.curbW)
         addSides(mb, left, R, R + H, false)
         addSides(mb, [...right].reverse(), R, R + H, false)
       }
@@ -836,14 +841,15 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     }
     // 차선: 폭 15cm 띠, 색마다 메시 하나 (겹선은 ±15cm, 점선은 3m 칠·5m 빔)
     for (const color of ['white', 'yellow', 'blue'] as const) {
-      const ls = m.lanes.filter((l) => l.color === color)
+      const ls = mm.lanes.filter((l) => l.color === color)
       if (!ls.length) continue
       const mb = newMesh()
       for (const l of ls)
-        for (const line of l.double ? [offsetLine(l.pts, m.dims.laneDouble / 2), offsetLine(l.pts, -m.dims.laneDouble / 2)] : [l.pts])
-          for (const seg of l.dashed ? dashesOf(line, m.dims.dashOn, m.dims.dashOff) : [line]) addRibbon(mb, seg, m.dims.laneW, R + 0.03)
+        for (const line of l.double ? [offsetLine(l.pts, mm.dims.laneDouble / 2), offsetLine(l.pts, -mm.dims.laneDouble / 2)] : [l.pts])
+          for (const seg of l.dashed ? dashesOf(line, mm.dims.dashOn, mm.dims.dashOff) : [line]) addRibbon(mb, seg, mm.dims.laneW, R + 0.03)
       const key = color === 'yellow' ? 'laneYellow' : color === 'blue' ? 'laneBlue' : 'laneWhite'
       addMeshObj(mb, key, `차선 ${ls.length}줄`)
+    }
     }
     // 담장·가드레일: 선을 따라 세운 얇은 면
     for (const w of m.fences) {
@@ -924,9 +930,10 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
         for (const q of f) mb.fs.addQuadFace(base + q[0], base + q[1], base + q[2], base + q[3])
       }
     }
-    for (const st of m.stops) {
-      const z0 = m.roadAt(st.x, st.y) + R + H
-      const boxes = shelterBoxes(st.x, st.y, st.along, st.toRoad, m.dims)
+    for (const mm of [m, underView(m)]) {
+    for (const st of mm.stops) {
+      const z0 = mm.roadAt(st.x, st.y) + R + H
+      const boxes = shelterBoxes(st.x, st.y, st.along, st.toRoad, mm.dims)
       const label = [st.name, st.use].filter(Boolean).join(' · ') || '정류장'
       const user = { 이름: st.name, 용도: st.use }
       const frame = newMesh()
@@ -948,28 +955,28 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       free(at)
     }
     // 가로등: 기둥 + 도로 쪽 팔 + 등 머리 (모두 메시 하나)
-    if (m.lamps.length) {
+    if (mm.lamps.length) {
       const mb = newMesh()
-      for (const l of m.lamps) addBoxes(mb, lampBoxes(l.x, l.y, l.toRoad, m.dims), m.roadAt(l.x, l.y) + R + H)
-      addMeshObj(mb, 'lamp', `가로등 ${m.lamps.length}개`)
+      for (const l of mm.lamps) addBoxes(mb, lampBoxes(l.x, l.y, l.toRoad, mm.dims), mm.roadAt(l.x, l.y) + R + H)
+      addMeshObj(mb, 'lamp', `가로등 ${mm.lamps.length}개`)
     }
 
     // ── 정밀도로지도 신호등·지주·표지판·방호시설·과속방지턱 (2026-11-13). 높이는 땅(지형 + 도로 면) 위
-    if (m.poles.length) {
+    if (mm.poles.length) {
       const mb = newMesh()
-      for (const p of m.poles) addBoxes(mb, poleBoxes(p, m.dims), m.roadAt(p.x, p.y) + R)
-      addMeshObj(mb, 'pole', `지주 ${m.poles.length}개`)
+      for (const p of mm.poles) addBoxes(mb, poleBoxes(p, mm.dims), mm.roadAt(p.x, p.y) + R)
+      addMeshObj(mb, 'pole', `지주 ${mm.poles.length}개`)
     }
-    if (m.signals.length) {
+    if (mm.signals.length) {
       const mb = newMesh()
-      for (const s of m.signals) addBoxes(mb, signalBoxes(s, m.dims), m.roadAt(s.x, s.y) + R)
-      addMeshObj(mb, 'signal', `신호등 ${m.signals.length}개 (차량 ${m.signals.filter((s) => s.vehicle).length} · 보행 ${m.signals.filter((s) => !s.vehicle).length})`)
+      for (const s of mm.signals) addBoxes(mb, signalBoxes(s, mm.dims), mm.roadAt(s.x, s.y) + R)
+      addMeshObj(mb, 'signal', `신호등 ${mm.signals.length}개 (차량 ${mm.signals.filter((s) => s.vehicle).length} · 보행 ${mm.signals.filter((s) => !s.vehicle).length})`)
     }
-    if (m.signs.length) {
+    if (mm.signs.length) {
       const SIGN_RGB: Record<SignColor, Rgb> = { red: [200, 50, 42], yellow: [242, 194, 48], white: [244, 244, 242], blue: [42, 91, 176] }
       const by: Record<SignColor, MB> = { red: newMesh(), yellow: newMesh(), white: newMesh(), blue: newMesh() }
-      for (const s of m.signs) {
-        const g = m.roadAt(s.x, s.y) + R
+      for (const s of mm.signs) {
+        const g = mm.roadAt(s.x, s.y) + R
         for (const pan of signPanels(s)) {
           const mb = by[pan.color]
           const base = mb.vs.count
@@ -985,22 +992,23 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       const SIGN_MAT: Record<SignColor, MatId> = { red: 'signRed', yellow: 'signYellow', white: 'signWhite', blue: 'signBlue' }
       for (const c of ['red', 'yellow', 'white', 'blue'] as SignColor[]) addMeshObj(by[c], 'sign', label[c], {}, SIGN_RGB[c], SIGN_MAT[c])
     }
-    if (m.barriers.length) {
+    if (mm.barriers.length) {
       const mb = newMesh()
-      for (const b of m.barriers) {
-        for (const pb of barrierPosts(b.pts, m.dims)) addBoxes(mb, [pb], m.roadAt(pb.c[0], pb.c[1]) + R)
-        addSides(mb, b.pts, R + barrierRail(m.dims)[0], R + barrierRail(m.dims)[1], false)
+      for (const b of mm.barriers) {
+        for (const pb of barrierPosts(b.pts, mm.dims)) addBoxes(mb, [pb], mm.roadAt(pb.c[0], pb.c[1]) + R)
+        addSides(mb, b.pts, R + barrierRail(mm.dims)[0], R + barrierRail(mm.dims)[1], false)
       }
-      addMeshObj(mb, 'barrier', `방호시설 ${m.barriers.length}줄 (중앙 ${m.barriers.filter((b) => b.central).length})`)
+      addMeshObj(mb, 'barrier', `방호시설 ${mm.barriers.length}줄 (중앙 ${mm.barriers.filter((b) => b.central).length})`)
     }
-    if (m.bumps.length) {
+    if (mm.bumps.length) {
       const mb = newMesh()
-      addDraped(mb, m.bumps, R + m.dims.bumpH, 1.5)
-      for (const p of m.bumps) for (const r of [p.outer, ...p.holes]) addSides(mb, r, R, R + m.dims.bumpH)
-      addMeshObj(mb, 'bump', `과속방지턱 ${m.bumps.length}개`)
+      addDraped(mb, mm.bumps, R + mm.dims.bumpH, 1.5)
+      for (const p of mm.bumps) for (const r of [p.outer, ...p.holes]) addSides(mb, r, R, R + mm.dims.bumpH)
+      addMeshObj(mb, 'bump', `과속방지턱 ${mm.bumps.length}개`)
       const st = newMesh()
-      addDraped(st, m.bumps.flatMap((p) => hatchStripes(p)), R + m.dims.bumpH + 0.005, 1.5)
+      addDraped(st, mm.bumps.flatMap((p) => hatchStripes(p)), R + mm.dims.bumpH + 0.005, 1.5)
       addMeshObj(st, 'bump', '과속방지턱 흰 줄', {}, [245, 245, 245], 'paintWhite')
+    }
     }
 
     // ── 렌더 재질 무늬 이미지를 파일 안에 넣음 (쓴 재질 것만). 라이노가 열 때 '파일이름_embedded_files' 폴더로 풀어 씀

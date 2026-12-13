@@ -185,7 +185,7 @@ function hull(pts: XY[]): XY[] {
 }
 
 /** 가장 작은 둘레 사각형 (긴 축 = 속성 연장과 더 가까운 변) */
-function axisOf(pts: XY[], length: number | null): { c: XY; u: XY; v: XY; L: number; W: number } | null {
+export function axisOf(pts: XY[], length: number | null): { c: XY; u: XY; v: XY; L: number; W: number } | null {
   const h = hull(pts)
   if (h.length < 3) return null
   let best: { area: number; e: XY; a0: number; a1: number; b0: number; b1: number } | null = null

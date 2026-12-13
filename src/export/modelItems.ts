@@ -3,7 +3,7 @@
 
 import type { RenderLevel } from '../model/types'
 import { railTieCount } from './railMesh'
-import type { SiteModel } from './siteModel'
+import { allLevels, UNDER_KEYS, type SiteModel, type UnderLists } from './siteModel'
 
 export type ModelItem =
   | 'terrain'
@@ -89,7 +89,9 @@ export function itemsOfLevel(level: RenderLevel): ModelItem[] {
 }
 
 /** 항목마다 개수 (자료가 없으면 0 → 화면에서 고를 수 없게) */
-export function itemCounts(m: SiteModel): Record<ModelItem, number> {
+export function itemCounts(m0: SiteModel): Record<ModelItem, number> {
+  // 다리·고가 밑 것까지 (2026-12-13)
+  const m = allLevels(m0)
   return {
     terrain: m.terrain ? m.terrain.cols * m.terrain.rows : 0,
     buildings: m.buildings.length,
@@ -130,8 +132,11 @@ export function itemCounts(m: SiteModel): Record<ModelItem, number> {
 export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
   const on = new Set(items)
   const keep = <T>(id: ModelItem, v: T[]): T[] => (on.has(id) ? v : [])
+  // 다리·고가 밑 것도 같은 항목으로 켜고 끔 (2026-12-13)
+  const under = m.under ? (Object.fromEntries(UNDER_KEYS.map((k) => [k, (filterModel({ ...m, ...m.under, under: undefined as unknown as UnderLists }, on) as unknown as Record<string, unknown>)[k]])) as unknown as UnderLists) : m.under
   return {
     ...m,
+    under,
     terrain: on.has('terrain') ? m.terrain : null,
     // 지붕 모양을 끄면 평평한 매스 (파라펫 없음)
     buildings: keep('buildings', on.has('roofs') ? m.buildings : m.buildings.map((b) => ({ ...b, roof: null }))),

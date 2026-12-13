@@ -7,7 +7,7 @@ import { terrainAround, type TerrainGrid } from '../lib/terrain'
 import { compositeGrid, fineHalfFor } from '../lib/terrainFine'
 import { fineTerrainAsync } from '../lib/terrainFineAsync'
 import { buildModelInWorker, JobCancelled } from './modelJob'
-import { modelDataOf, ringArea, type Poly, type SiteModel } from './siteModel'
+import { allLevels, modelDataOf, ringArea, type Poly, type SiteModel } from './siteModel'
 
 /** 대지 경계 꼭짓점이 대지 중심에서 가장 먼 거리 (x·y 중 큰 쪽) — 내보낼 정사각형 범위의 최소값 */
 export function siteFarOf(d: Pick<DiagramData, 'center' | 'boundary'>): number {
@@ -79,7 +79,9 @@ const lenOf = (pts: [number, number][]) => pts.slice(1).reduce((s, q, i) => s + 
  * 물체 수와 파일 크기 어림. 상수는 유스퀘어 주변 600m 시험(2026-11-12)으로 맞춤:
  * 2m 지형 면 9.1MB(디테일 없이), 디테일(얹은 면·차선·나무 등) +3.4MB → 12.5MB.
  */
-export function modelStats(m: SiteModel): ModelStats {
+export function modelStats(m0: SiteModel): ModelStats {
+  // 다리·고가 밑 것까지 (2026-12-13)
+  const m = allLevels(m0)
   const cell = m.terrain?.cell ?? 10
   const terrainCells = m.terrain ? m.terrain.cols * m.terrain.rows : 0
   const drapeEdge = Math.min(6, Math.max(3, cell * 1.5))

@@ -3,7 +3,7 @@
 // R12는 글자 인코딩이 코드페이지라 한글이 깨질 수 있어 레이어 이름·글자는 영문·숫자로만 쓴다 (앱 화면에 레이어 설명).
 
 import { crownRadius } from './trees'
-import type { Poly, SiteModel, XY } from './siteModel'
+import { allLevels, type Poly, type SiteModel, type XY } from './siteModel'
 
 export const DXF_LAYERS: { name: string; color: number; label: string }[] = [
   { name: 'INFO', color: 7, label: '원점·좌표 설명' },
@@ -64,7 +64,9 @@ function ascii(s: string): string {
   return s.replace(/[^\x20-\x7e]/g, '').trim()
 }
 
-export function siteModelToDxf(m: SiteModel, meta: { title: string; address: string; collected: string }): string {
+export function siteModelToDxf(m0: SiteModel, meta: { title: string; address: string; collected: string }): string {
+  // 평면이라 다리·고가 밑 것도 함께 (2026-12-13)
+  const m = allLevels(m0)
   const out: string[] = []
   const g = (code: number, value: string | number) => out.push(String(code), typeof value === 'number' ? n(value) : value)
 

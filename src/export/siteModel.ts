@@ -30,6 +30,7 @@ import { DIM_DEFS, dimsOf, modelBldHeight, TREE_DIM, type ModelDims } from './mo
 import { groundZ, waterAtFn, type GroundData, type WaterData } from './samplers'
 import { localProj, toLonLat } from '../lib/xy'
 import { garageRings, structureZones } from '../lib/structures'
+import { deckLevels } from './deckLevels'
 
 export type XY = [number, number]
 
@@ -112,6 +113,8 @@ export interface SiteModel {
   banks: ModelArea[]
   /** 다리·고가 상판 (2026-11-16) */
   decks: Deck[]
+  /** 다리·고가 밑으로 지나는 것 (2026-12-13, deckLevels.ts) — 땅 높이로 얹음. 같은 이름 목록(상판 위·땅)에서는 뺀 것 */
+  under: UnderLists
   /** 상판 위에 놓인 도로 면·인도 (그 상판 높이로 얹음) — roads·walks에서 빼 둔 조각 */
   roadsOnDeck: { poly: Poly; deck: Deck }[]
   walksOnDeck: { poly: Poly; deck: Deck }[]
@@ -213,6 +216,26 @@ export function ringArea(r: XY[]): number {
   let s = 0
   for (let i = 0, j = r.length - 1; i < r.length; j = i++) s += r[j][0] * r[i][1] - r[i][0] * r[j][1]
   return s / 2
+}
+
+/** 다리·고가 밑으로 지날 수 있는 것 (도로 위 디테일 — 예전엔 상판 면 안이면 모두 상판 높이로 얹었음) */
+export const UNDER_KEYS = ['roadCenters', 'hdPaths', 'safety', 'hatch', 'zebra', 'crosswalks', 'marks', 'arrows', 'yellowMarks', 'curbs', 'lanes', 'lamps', 'stops', 'poles', 'signals', 'signs', 'barriers', 'bumps'] as const
+export type UnderKey = (typeof UNDER_KEYS)[number]
+export type UnderLists = Pick<SiteModel, UnderKey>
+
+/** 다리·고가 밑으로 지나는 것만 담고 도로 높이 = 땅 높이인 모형 — 그리는 쪽에서 디테일 그리기를 이것으로 한 번 더 (2026-12-13).
+ *  예전에 저장한 모형(under 없음)은 빈 목록 */
+export function underView(m: SiteModel): SiteModel {
+  const u = m.under ?? (Object.fromEntries(UNDER_KEYS.map((k) => [k, []])) as unknown as UnderLists)
+  return { ...m, ...u, roadAt: m.zAt }
+}
+
+/** 다리·고가 밑 것까지 합친 목록 (수·레이어가 있는지 셀 때) */
+export function allLevels(m: SiteModel): SiteModel {
+  if (!m.under) return m
+  const out = { ...m } as Record<string, unknown>
+  for (const k of UNDER_KEYS) out[k] = [...(m[k] as unknown[]), ...(m.under[k] as unknown[])]
+  return out as unknown as SiteModel
 }
 
 /** 상판 높이에 쓸 표고점 (모형 좌표·높이): 고른 축척 + 보탠 1:5,000, 같은 자리는 한 번 */
@@ -1343,11 +1366,14 @@ export async function buildSiteModel(
       })
     : []
   const crosswalks = [...cw1000, ...cwHd]
-  const zebra = crosswalks.flatMap((cw) => {
+  // 줄무늬는 횡단보도마다 (다리·고가 밑인지는 원래 횡단보도를 따름 — zebraParent)
+  const zebraOf = crosswalks.map((cw) => {
     const o = cw.outer
     const c: XY = [o.reduce((s, p) => s + p[0], 0) / o.length, o.reduce((s, p) => s + p[1], 0) / o.length]
     return zebraStripes(cw, dirs.near(c[0], c[1], 30)?.dir ?? null, dm)
   })
+  const zebra = zebraOf.flat()
+  const zebraParent = zebraOf.flatMap((zs, i) => zs.map(() => crosswalks[i]))
   const safety = n
     ? n.safety.flatMap((s) => {
         const kind: 'island' | 'painted' | 'school' = /교통섬/.test(s.kind) ? 'island' : /어린이/.test(s.kind) ? 'school' : 'painted'
@@ -1516,6 +1542,9 @@ export async function buildSiteModel(
   const arrows: Poly[] = []
   const yellowMarks: Poly[] = []
   const plainMarks: Poly[] = []
+  // 화살표·마름모 조각의 원래 노면표시 (다리·고가 밑인지는 원래 것을 따름)
+  const arrowParent: Poly[] = []
+  const yellowParent: Poly[] = []
   if (h)
     for (const g of h.glyphs)
       for (const p of clipPolys(polysOf(g.geom, f), half)) {
@@ -1524,6 +1553,8 @@ export async function buildSiteModel(
         else {
           arrows.push(...gl.white)
           yellowMarks.push(...gl.yellow)
+          arrowParent.push(...gl.white.map(() => p))
+          yellowParent.push(...gl.yellow.map(() => p))
         }
       }
   const marks = h ? [...clipPolys(h.marks.flatMap((g) => polysOf(g, f)), half), ...plainMarks] : []
@@ -1536,12 +1567,12 @@ export async function buildSiteModel(
   const fromGeom = (g: { type: string; coordinates: unknown }): Poly[] =>
     (g.type === 'Polygon' ? [g.coordinates as Position[][]] : (g.coordinates as Position[][][])).map((q) => toPoly(q.map((r) => r.map(([x, y]) => [x, y] as XY)))).filter((p): p is Poly => !!p)
   // 도로 면마다 겹치는 상판을 한 번에 빼고(차), 상판마다 겹친 조각을 따로 (2026-11-16: 상판마다 되풀이해 빼면 1,500m 범위에서 117초 걸렸음)
-  const splitOnDecks = (polys: Poly[]): { ground: Poly[]; on: { poly: Poly; deck: Deck }[] } => {
+  const splitOnDecks = (polys: Poly[]): { ground: Poly[]; on: { poly: Poly; deck: Deck; src: number }[] } => {
     if (!decks.length) return { ground: polys, on: [] }
     const deckPolys = decks.flatMap((dk) => dk.polys.map((p) => ({ p, dk, b: bboxOf(p.outer) })))
     const ground: Poly[] = []
-    const on: { poly: Poly; deck: Deck }[] = []
-    for (const poly of polys) {
+    const on: { poly: Poly; deck: Deck; src: number }[] = []
+    for (const [si, poly] of polys.entries()) {
       const [a, b, c, e] = bboxOf(poly.outer)
       const hits = deckPolys.filter(({ b: [a2, b2, c2, e2] }) => !(c2 < a || a2 > c || e2 < b || b2 > e))
       if (!hits.length) {
@@ -1561,7 +1592,7 @@ export async function buildSiteModel(
           // 큰 도로 면은 상판 둘레 사각형만 먼저 잘라 겹침 계산 (빠르게)
           const local = bboxClip(tp, [h.b[0] - 2, h.b[1] - 2, h.b[2] + 2, h.b[3] + 2])
           const part = intersect(featureCollection([local as ReturnType<typeof toTurf>, toTurf(h.p)]))
-          if (part) for (const q of fromGeom(part.geometry)) if (Math.abs(ringArea(q.outer)) > 0.5) on.push({ poly: q, deck: h.dk })
+          if (part) for (const q of fromGeom(part.geometry)) if (Math.abs(ringArea(q.outer)) > 0.5) on.push({ poly: q, deck: h.dk, src: si })
         }
       } catch {
         ground.push(poly)
@@ -1571,10 +1602,12 @@ export async function buildSiteModel(
   }
   const rs = splitOnDecks(roads)
   const roadsGround = rs.ground
-  const roadsOnDeck = rs.on
+  const roadsOnDeck = rs.on.map(({ poly, deck }) => ({ poly, deck }))
   const ws = splitOnDecks(walks)
   const walksGround = ws.ground
-  const walksOnDeck = ws.on
+  // 조각마다 원래 인도 (다리·고가 밑인지 가를 때 — 원래 모양이 상판 테두리를 어디서 넘는지)
+  const walksOnDeck = ws.on.map(({ poly, deck }) => ({ poly, deck }))
+  const walkSrc = ws.on.map((o) => walks[o.src])
 
   const spots = n
     ? n.spots
@@ -1613,6 +1646,95 @@ export async function buildSiteModel(
       }
     : null
 
+  // ── 다리·고가 위 것과 밑 것 가르기 (2026-12-13 — 다리 밑 산책로·차도·차선이 상판 위로 끌려 올라가 꼬였음, deckLevels.ts)
+  const surfBoxes = [...walksGround, ...walksOnDeck.map((o) => o.poly), ...hdPaths].map((p) => ({ p, b: bboxOf(p.outer) }))
+  const onGroundSurf = (x: number, y: number) => onRoad(x, y) || surfBoxes.some(({ p, b }) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && polyHas([x, y], p))
+  const hdModel = (pts: { x: number; y: number; z: number }[]) => (hdOff === null || hdOff === undefined ? [] : pts.map((q) => ({ x: q.x, y: q.y, z: q.z - hdOff - z0 })))
+  const lv = deckLevels(
+    decks,
+    zAt,
+    onGroundSurf,
+    hdModel(hdPts),
+    hdModel(
+      (d.hd?.deck ?? []).map((g) => {
+        const [x, y] = f([g.lon, g.lat])
+        return { x, y, z: g.z }
+      }),
+    ),
+  )
+  // 밑을 지나는 다리 밑 도로 면: 길목 띠 안 도로를 땅에도 (상판 위 도로 면은 그대로 — 고가 밑은 '고가 밑 도로 면'이 이미 있음)
+  for (const b of lv.bands) if (b.deck.kind === 'bridge') roadsGround.push(...roadsIn({ outer: b.poly, holes: [] }, 0))
+  // 상판 위로 잘라 둔 인도 조각 중 밑을 지나는 것은 땅으로
+  const walkUnder = new Map<Poly, boolean>()
+  for (let i = walksOnDeck.length - 1; i >= 0; i--) {
+    const src = walkSrc[i]
+    if (!walkUnder.has(src)) walkUnder.set(src, lv.polyUnder(src, true))
+    if (walkUnder.get(src)) {
+      walksGround.push(walksOnDeck[i].poly)
+      walksOnDeck.splice(i, 1)
+    }
+  }
+  const part = <T>(list: T[], isUnder: (t: T) => boolean): [T[], T[]] => {
+    if (!decks.length) return [list, []]
+    const top: T[] = []
+    const low: T[] = []
+    for (const t of list) (isUnder(t) ? low : top).push(t)
+    return [top, low]
+  }
+  const pu = (p: Poly) => lv.polyUnder(p)
+  // 고가차도 위에는 없는 것 (인도·횡단보도·정류장·신호등·교통섬·과속방지턱)
+  const puG = (p: Poly) => lv.polyUnder(p, true)
+  const ptu = (q: { x: number; y: number }) => lv.pointUnder(q.x, q.y)
+  const ptuG = (q: { x: number; y: number }) => lv.pointUnder(q.x, q.y, true)
+  const [roadCentersT, roadCentersU] = part(roadCenters, (r) => lv.lineUnder(r.pts))
+  // 원래 것을 한 번만 재고 조각은 따름
+  const memo = new Map<Poly, boolean>()
+  const byParent = (pieces: Poly[], parents: Poly[], under: (p: Poly) => boolean) => {
+    const parentOf = new Map(pieces.map((q, i) => [q, parents[i]]))
+    return (q: Poly) => {
+      const par = parentOf.get(q) ?? q
+      if (!memo.has(par)) memo.set(par, under(par))
+      return memo.get(par)!
+    }
+  }
+  const [hdPathsT, hdPathsU] = part(hdPaths, puG)
+  const [safetyT, safetyU] = part(safety, (s) => puG(s.poly))
+  const [hatchT, hatchU] = part(hatch, puG)
+  const [zebraT, zebraU] = part(zebra, byParent(zebra, zebraParent, puG))
+  const [crosswalksT, crosswalksU] = part(crosswalks, puG)
+  const [marksT, marksU] = part(marks, pu)
+  const [arrowsT, arrowsU] = part(arrows, byParent(arrows, arrowParent, pu))
+  const [yellowT, yellowU] = part(yellowMarks, byParent(yellowMarks, yellowParent, pu))
+  const [curbsT, curbsU] = part(curbs, (c) => lv.lineUnder(c))
+  const [lanesT, lanesU] = part(lanes, (l) => lv.lineUnder(l.pts))
+  const [lampsT, lampsU] = part(lamps, ptu)
+  const [stopsT, stopsU] = part(stops, ptuG)
+  const [polesT, polesU] = part(poles, ptu)
+  const [signalsT, signalsU] = part(signals, ptuG)
+  const [signsT, signsU] = part(signs, ptu)
+  const [barriersT, barriersU] = part(barriers, (b) => lv.lineUnder(b.pts))
+  const [bumpsT, bumpsU] = part(bumps, puG)
+  const under: UnderLists = {
+    roadCenters: roadCentersU,
+    hdPaths: hdPathsU,
+    safety: safetyU,
+    hatch: hatchU,
+    zebra: zebraU,
+    crosswalks: crosswalksU,
+    marks: marksU,
+    arrows: arrowsU,
+    yellowMarks: yellowU,
+    curbs: curbsU,
+    lanes: lanesU,
+    lamps: lampsU,
+    stops: stopsU,
+    poles: polesU,
+    signals: signalsU,
+    signs: signsU,
+    barriers: barriersU,
+    bumps: bumpsU,
+  }
+
   return {
     origin: { lon, lat, x5179: X0, y5179: Y0, x5186, y5186, elev, trueNorthDeg },
     half,
@@ -1628,7 +1750,7 @@ export async function buildSiteModel(
     parcels,
     roads: roadsGround,
     roadSource,
-    roadCenters,
+    roadCenters: roadCentersT,
     parks,
     rivers,
     banks,
@@ -1646,29 +1768,30 @@ export async function buildSiteModel(
     map1000: !!n?.sheets.some((sh) => sh.scale === 1000),
     trees,
     treeInfo: { mix: treeRes.mix.name, local: treeRes.mix.local, counts: treeCounts, capped: treeRes.capped },
-    stops,
-    lamps,
-    crosswalks,
-    zebra,
-    safety,
-    hatch,
-    signals,
-    signs,
-    poles,
-    barriers,
-    bumps,
+    stops: stopsT,
+    lamps: lampsT,
+    crosswalks: crosswalksT,
+    zebra: zebraT,
+    safety: safetyT,
+    hatch: hatchT,
+    signals: signalsT,
+    signs: signsT,
+    poles: polesT,
+    barriers: barriersT,
+    bumps: bumpsT,
     garages,
     fences,
     rails,
     platforms,
     platformRoofs,
     railTies: true,
-    lanes,
-    marks,
-    arrows,
-    yellowMarks,
-    hdPaths,
-    curbs,
+    lanes: lanesT,
+    marks: marksT,
+    arrows: arrowsT,
+    yellowMarks: yellowT,
+    hdPaths: hdPathsT,
+    curbs: curbsT,
+    under,
     zAt,
     roadAt,
     waterAt,
