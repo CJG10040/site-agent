@@ -4,6 +4,7 @@
 //  3) 사실(FACT)·미확인(UNKNOWN) 카드 초안 생성 — 사용자가 확인해야 확정됨
 // 원칙: 데이터가 없으면 지어내지 않고 UNKNOWN으로 남긴다. 계산값은 계산값이라고 밝힌다.
 
+import type { LineString, MultiLineString } from 'geojson'
 import { lineToAreaDistanceM, areaToAreaDistanceM, areaM2, isAreal, isLinear, overlapsSite, type Areal } from '../lib/geo'
 import { sunSummaries } from '../lib/sun'
 import type { CollectOutcome, CollectProgress, LayerOutcome } from '../sources/collect'
@@ -16,6 +17,7 @@ import { jimokName, useName } from './codes'
 import { makeCard, nextNumber, nowIso, siteKey } from './project'
 import { cleanNames, fmt, listText, median, pct, str, uniq } from './textUtil'
 import type { Card, CardType, Project, SourceRecord } from './types'
+import type { DiagramData } from '../diagrams/data'
 
 export interface DraftFact {
   auto_key: string
@@ -40,7 +42,11 @@ export interface FactContext {
 
 export const VWORLD_LICENSE = '브이월드 오픈API 이용약관에 따름 (출처 표기 필요)'
 
-export function applyCollection(project: Project, outcome: CollectOutcome, boundary: Areal, log?: CollectProgress[]): void {
+/**
+ * @param opts.moveData 길의 연결·가로 위요감 카드에 쓸 도판 자료 — 수집 결과를 넣은 모습으로 미리 만든 것(prepareCollection).
+ *   주지 않으면 여기서 만듦(예전처럼, 넓은 반경이면 몇십~몇백 ms), null이면 그 카드는 건너뜀(미리 보기용)
+ */
+export function applyCollection(project: Project, outcome: CollectOutcome, boundary: Areal, log?: CollectProgress[], opts: { moveData?: DiagramData | null } = {}): void {
   const site = project.site
   const radiusM = outcome.radiusM
 
@@ -412,8 +418,11 @@ export function applyCollection(project: Project, outcome: CollectOutcome, bound
   if (rOut?.state === 'ok' || rOut?.state === 'empty') {
     const src = [layerSource.LT_L_MOCTLINK]
     const near: { name: string; speed: string }[] = []
+    // 대지 범위 + 30m 상자에 닿지도 않는 길은 재지 않음 (2026-12-13 — 링크마다 turf로 재느라 1km에서 0.17초, 결과 같음)
+    const box = nearBox(boundary, 30)
     for (const f of rOut.features) {
       if (!isLinear(f.geometry)) continue
+      if (box && !lineTouchesBox(f.geometry, box)) continue
       if (lineToAreaDistanceM(f.geometry, boundary) <= 20) {
         near.push({ name: str(f.properties.road_name) || '이름 없는 도로', speed: str(f.properties.max_spd) })
       }
@@ -516,7 +525,7 @@ export function applyCollection(project: Project, outcome: CollectOutcome, bound
   if (outcome.terrain) addTerrainFacts(ctx, outcome.terrain)
   const move = { wind: outcome.wind, speed: outcome.speed, network: outcome.network }
   storeMove(project, move, prevSnaps)
-  addMoveFacts(ctx, move, outcome.selection.includes('roads') && outcome.selection.includes('buildings'))
+  addMoveFacts(ctx, move, outcome.selection.includes('roads') && outcome.selection.includes('buildings'), opts.moveData)
   project.dataSelection = outcome.selection
   if (log) project.collectLog = log.map((p) => ({ ...p }))
 
@@ -534,6 +543,42 @@ export function applyCollection(project: Project, outcome: CollectOutcome, bound
   }
 
   mergeDrafts(project, drafts)
+}
+
+/** 면의 경위도 범위를 m만큼 넓힌 상자 [서, 남, 동, 북] (못 구하면 null) */
+export function nearBox(g: Areal, m: number): [number, number, number, number] | null {
+  let w = Infinity
+  let so = Infinity
+  let e = -Infinity
+  let n = -Infinity
+  for (const poly of g.type === 'Polygon' ? [g.coordinates] : g.coordinates)
+    for (const ring of poly)
+      for (const [x, y] of ring) {
+        if (x < w) w = x
+        if (y < so) so = y
+        if (x > e) e = x
+        if (y > n) n = y
+      }
+  if (!Number.isFinite(w) || !Number.isFinite(n)) return null
+  const dLat = m / 110000
+  const dLon = m / (111000 * Math.cos((Math.max(Math.abs(so), Math.abs(n)) * Math.PI) / 180))
+  return [w - dLon, so - dLat, e + dLon, n + dLat]
+}
+
+/** 선의 꼭짓점 범위가 상자와 겹치는지 (겹치지 않으면 상자 안 어느 곳과도 만나지 않음) */
+export function lineTouchesBox(g: LineString | MultiLineString, b: [number, number, number, number]): boolean {
+  let w = Infinity
+  let so = Infinity
+  let e = -Infinity
+  let n = -Infinity
+  for (const l of g.type === 'LineString' ? [g.coordinates] : g.coordinates)
+    for (const [x, y] of l) {
+      if (x < w) w = x
+      if (y < so) so = y
+      if (x > e) e = x
+      if (y > n) n = y
+    }
+  return !(e < b[0] || w > b[2] || n < b[1] || so > b[3])
 }
 
 /** 다른 카드(해석·가설의 근거, 현장 관찰의 비교)가 가리키는 카드 */

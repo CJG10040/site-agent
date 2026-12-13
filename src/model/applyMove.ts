@@ -266,9 +266,10 @@ function enclosureDraft(d: DiagramData, src: string): DraftFact | null {
 
 // ───────────────────────── 진입점 ─────────────────────────
 
-export function addMoveFacts(ctx: FactContext, o: MoveOutcome, enclosure: boolean): void {
+/** @param given 미리 만든 도판 자료 (수집 뒤 화면이 조각조각 미리 계산 — 2026-12-13), null이면 계산 없이 출처·오류 카드만 */
+export function addMoveFacts(ctx: FactContext, o: MoveOutcome, enclosure: boolean, given?: DiagramData | null): void {
   const { project, push, radiusM } = ctx
-  const d = buildDiagramData(project)
+  const d = given !== undefined ? given : buildDiagramData(project)
 
   if (o.wind) {
     const src = ctx.newSource(windSource(o.wind))

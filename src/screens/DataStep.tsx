@@ -9,6 +9,8 @@ import { areaM2, centerOf, radiusCircle, siteBoundary } from '../lib/geo'
 import { sunPathFeatures } from '../lib/sun'
 import { applyCollection } from '../model/applyCollection'
 import { applyEnv } from '../model/applyEnv'
+import { nextTask, prepareCollection } from '../model/prepareCollection'
+import { diagramDataOf } from '../diagrams/dataCache'
 import { hasNgii, refreshNgiiFacts } from '../model/applyNgii'
 import { saveVersion } from '../model/db'
 import NgiiUpload from '../components/NgiiUpload'
@@ -53,6 +55,9 @@ function fmt(n: number): string {
 
 export default function DataStep(props: Props) {
   const { project, update, config, keys, baseMap, onBaseMap, onGoSite, onGoQuestion, onOpenSettings, onNext } = props
+  /** 수집이 끝났을 때의 최신 프로젝트 (수집하는 동안 다른 것을 고쳤을 수 있음) */
+  const projectRef = useRef(project)
+  projectRef.current = project
   const site = project.site
   const [wms, setWms] = useState<string[]>([])
   const [showBuildings, setShowBuildings] = useState(true)
@@ -175,11 +180,12 @@ export default function DataStep(props: Props) {
         },
       )
       let after = null as Project | null
-      // 모은 자료 정리·사실 카드 (넓은 반경이면 몇 초 화면이 멈출 수 있어 그 전에 단계 글을 먼저 그림)
+      // 모은 자료 정리·사실 카드: 단계 글을 먼저 그리고, 무거운 계산(도판 자료·가로 위요감·길 그래프)은 조각조각 미리 (2026-12-13 — 예전엔 한 번에 0.5초 멈춤)
       setPhase('apply')
       await new Promise((r) => window.setTimeout(r, 60))
+      const moveData = await prepareCollection(projectRef.current, outcome, boundary, last)
       update((d) => {
-        applyCollection(d, outcome, boundary, last)
+        applyCollection(d, outcome, boundary, last, { moveData })
         // 올려 둔 수치지도(같은 대지)는 남아 있으므로 그 사실 카드도 다시
         if (hasNgii(d)) refreshNgiiFacts(d)
         after = d
@@ -195,6 +201,10 @@ export default function DataStep(props: Props) {
         const t0 = performance.now()
         setPhase('env')
         setEnv({ state: 'running', message: '계산 준비' })
+        // 환경 계산과 그 카드가 쓸 도판 자료를 따로 한 조각에서 (같은 자료면 단계 화면들도 그대로 씀)
+        await nextTask()
+        const envData = diagramDataOf(after)
+        await nextTask()
         try {
           const r = await computeEnv(after, config, (text) => setEnv({ state: 'running', message: text }))
           setEnv({
@@ -202,7 +212,7 @@ export default function DataStep(props: Props) {
             message: `${Math.round((performance.now() - t0) / 1000)}초${r.thermal ? '' : ' · 열쾌적은 기후·바람 필요'}`,
           })
           update((d) => {
-            applyEnv(d, r, null)
+            applyEnv(d, r, null, envData)
             d.collectLog = last.map((p) => ({ ...p }))
           })
         } catch (e) {
