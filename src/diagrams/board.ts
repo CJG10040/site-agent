@@ -43,6 +43,11 @@ export interface BoardPanel {
   id: string
   svg: string
   conclusion: string
+  /**
+   * 화면 미리보기에서 그림 대신 넣을 주소 (작은 그림의 data: 주소, 2026-12-13). 큰 SVG를 모두 넣은 보드는 만들고 읽는 데 3초쯤 멈춰서
+   * 화면에는 작은 그림으로 만들고, 인쇄 단추·내려받기는 없이(SVG 그대로) 만든다
+   */
+  href?: string
 }
 
 export interface BoardHead {
@@ -179,7 +184,7 @@ export function buildBoard(panels: BoardPanel[], s: BoardSettings, head: BoardHe
         const dx = x + (cellW - dw) / 2
         const ph = dw * aspectOf(p.svg)
         body.push(
-          `<image x="${dx.toFixed(2)}" y="${y.toFixed(2)}" width="${dw.toFixed(2)}" height="${ph.toFixed(2)}" preserveAspectRatio="xMidYMin meet" xlink:href="data:image/svg+xml;base64,${b64(p.svg)}"/>`,
+          `<image x="${dx.toFixed(2)}" y="${y.toFixed(2)}" width="${dw.toFixed(2)}" height="${ph.toFixed(2)}" preserveAspectRatio="xMidYMin meet" xlink:href="${p.href ?? `data:image/svg+xml;base64,${b64(p.svg)}`}"/>`,
         )
         const lines = notes[i]
         if (lines.length) {

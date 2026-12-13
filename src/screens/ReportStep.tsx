@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { usePhotoUrl } from '../components/PhotoThumb'
 import { areaM2, siteBoundary } from '../lib/geo'
 import { boardSettingsOf, paperSize } from '../diagrams/board'
@@ -7,7 +8,7 @@ import { ORDERED_PANELS, panelNumber } from '../diagrams/panels'
 import { panelFileName, panelLabel, settingsOf } from '../diagrams/render'
 import { evidenceOf, evidenceText, findingsOf, hasEvidence, isSynthId, itemName, needsEvidence, synthCtxOf } from '../diagrams/synth'
 import { symOf, SYMS, TONES } from '../diagrams/synthSymbols'
-import { useDiagrams, visiblePanelIds } from '../diagrams/useDiagrams'
+import { shownUrl, useDiagrams, visiblePanelIds } from '../diagrams/useDiagrams'
 import { formatObservedAt, timeBand } from '../lib/photos'
 import { observationsOf } from '../model/observations'
 import { downloadBlob, nowIso } from '../model/project'
@@ -198,6 +199,20 @@ export default function ReportStep({ project, update, config }: Props) {
   const diagrams = ORDERED_PANELS.filter((p) => includedIds.includes(p.id) && diagramPanels[p.id] && !diagramPanels[p.id].out.empty)
   const diagramMissing = diagramStale.filter((id) => !diagramPanels[id]).length
 
+  // 화면에는 작은 그림(빠름), 인쇄 단추를 누르면 SVG로 바꿔 다 읽은 뒤 인쇄 (2026-12-13 — 큰 SVG 16장을 화면에 걸면 1초 넘게 멈췄음).
+  // 단추 없이 Ctrl+P로 인쇄하면 작은 그림(960px)이 그대로 들어감
+  const [printing, setPrinting] = useState(false)
+  const diagramsRef = useRef<HTMLDivElement>(null)
+  const printReport = () => {
+    if (printing) return
+    flushSync(() => setPrinting(true))
+    const imgs = [...(diagramsRef.current?.querySelectorAll('img') ?? [])]
+    void Promise.all(imgs.map((i) => i.decode().catch(() => undefined))).then(() => {
+      window.print()
+      setPrinting(false)
+    })
+  }
+
   useEffect(() => {
     const onAfter = () => {
       update((d) => {
@@ -319,8 +334,8 @@ export default function ReportStep({ project, update, config }: Props) {
             </button>
           </div>
           <span className="spacer" />
-          <button type="button" className="btn primary" onClick={() => window.print()} disabled={diagramsBusy}>
-            인쇄 / PDF로 저장
+          <button type="button" className="btn primary" onClick={printReport} disabled={diagramsBusy || printing}>
+            {printing ? '인쇄 준비 중…' : '인쇄 / PDF로 저장'}
           </button>
         </div>
         <p className="help">
@@ -428,13 +443,13 @@ export default function ReportStep({ project, update, config }: Props) {
               {diagramMissing ? "아직 그린 도판이 없습니다 — 위의 '도판 생성'을 누르세요." : "넣을 도판이 없습니다 (⑥ 도판 단계에서 '리포트에 넣기'를 고르세요)."}
             </p>
           )}
-          <div className="report-diagrams">
+          <div className="report-diagrams" ref={diagramsRef}>
             {diagrams.map((def) => {
               const dp = diagramPanels[def.id]
               const note = project.diagrams?.panels[def.id]?.conclusion?.trim()
               return (
                 <figure key={def.id} className="report-diagram">
-                  <img src={dp.url} alt={def.title} />
+                  <img src={printing ? dp.url : shownUrl(dp)} alt={def.title} loading={printing ? 'eager' : 'lazy'} decoding="async" />
                   <figcaption>
                     <strong>
                       도판 {panelNumber(def.id)}. {def.title}

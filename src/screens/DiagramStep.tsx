@@ -10,7 +10,7 @@ import { siteOverview } from '../diagrams/overview'
 import { ORDERED_PANELS, PANEL_GROUP_ORDER, panelNumber, type PanelDef } from '../diagrams/panels'
 import { buildPanelPrompt, parsePanelAnswer } from '../diagrams/prompt'
 import { DEFAULT_SETTINGS, panelFileName, settingsOf } from '../diagrams/render'
-import { settingsKey, useDiagrams, visiblePanelIds } from '../diagrams/useDiagrams'
+import { settingsKey, shownUrl, useDiagrams, visiblePanelIds } from '../diagrams/useDiagrams'
 import PanelEditor from '../components/PanelEditor'
 import { addDesc, editsOf, newEditId } from '../model/edits'
 import StylePanel from '../components/StylePanel'
@@ -82,7 +82,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
   // 올린 글꼴 (묶음 D3, 이 브라우저에만)
   const fonts = useFonts()
   const [viewing, setViewing] = useState<string | null>(null)
-  const { data, settings: applied, panels, busy, terrain, progress, stale, queue, generate: draw, stop, drawError } = useDiagrams(project, config.key, undefined, {
+  const { data, settings: applied, panels, busy, terrain, progress, stale, queue, generate: draw, stop, drawError, restoring } = useDiagrams(project, config.key, undefined, {
     panel: panelView,
     fontsSig: fontsSig(fonts),
     auto: viewing ? [viewing] : [],
@@ -362,6 +362,8 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
           </div>
         ) : drawError ? (
           <span className="error">도판을 그리지 못했습니다: {drawError}</span>
+        ) : restoring ? (
+          <span className="muted">그려 둔 도판을 불러오는 중… {visibleIds.filter((id) => panels[id]).length}장</span>
         ) : stopped && toDraw.length ? (
           <span>
             도판 생성을 멈췄습니다 — 다 그린 도판은 그대로입니다. <strong>{toDraw.length}장</strong>이 남았습니다
@@ -714,7 +716,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
                 return (
                   <article key={def.id} className={`diagram-card${empty ? ' empty' : ''}${need ? ' changed' : ''}`}>
                     <button type="button" className="diagram-thumb" onClick={() => p && setViewing(def.id)} aria-label={`${def.title} 크게 보기`} disabled={!p}>
-                      {p ? <img src={p.url} alt={def.title} loading="lazy" /> : <span className="muted small">{waiting ? '그리는 중…' : '아직 그리지 않음'}</span>}
+                      {p ? <img src={shownUrl(p)} alt={def.title} loading="lazy" decoding="async" /> : <span className="muted small">{waiting ? '그리는 중…' : restoring ? '불러오는 중…' : '아직 그리지 않음'}</span>}
                       {p && need && <span className="changed-badge small">{changedIds.has(def.id) ? '설정' : '자료·설정'} 바뀜 · {waiting ? '그리는 중' : '도판 생성 전'}</span>}
                     </button>
                     <div className="diagram-body">

@@ -6,7 +6,7 @@
 import { point, pointToPolygonDistance } from '@turf/turf'
 import { ExternalLink } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { buildDiagramData } from '../diagrams/data'
+import { diagramDataOf } from '../diagrams/dataCache'
 import { siteZones } from '../diagrams/panelsLaw'
 import { buildReview, planAssumed, reviewSummary, type Basis, type PlanKey, type ReviewRow } from '../law/checklist'
 import { LAW_SOURCE, loadOrdinances, regionIdOf, regionOf, siteAddress, type OrdinanceTable } from '../law/ordinances'
@@ -175,7 +175,7 @@ export default function LawStep({ project, update, onGoData, onGoDiagrams }: Pro
 
   // 대지 자료 (용도지역·지구·구역·면적) — 수집 자료가 바뀔 때만
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const data = useMemo(() => buildDiagramData(project), [project.collected, project.site, project.collectedAt])
+  const data = useMemo(() => diagramDataOf(project), [project.collected, project.site, project.collectedAt])
   const zones = useMemo(() => (data ? siteZones(data) : []), [data])
   // 도판·모형과 같은 면적 (필지 대지면 토지대장 합, 그린 경계면 도형 넓이)
   const siteArea = useMemo(() => parcelAreaOf(project) ?? boundaryArea(data), [data, project.site])

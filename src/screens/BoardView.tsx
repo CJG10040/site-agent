@@ -1,7 +1,8 @@
 // ⑨ 리포트 › 보드: '리포트에 넣기' 도판을 용지 한 장(넘치면 여러 장)에 조판한다.
 
 import { ArrowDown, ArrowUp } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { boardOrder, boardPngWidth, boardSettingsOf, buildBoard, paperSize, PAPER_MM } from '../diagrams/board'
 import type { DiagramData } from '../diagrams/data'
 import { svgBlob, svgToPng, zipBlob } from '../diagrams/export'
@@ -26,6 +27,15 @@ interface Props {
 
 const PAPERS = Object.keys(PAPER_MM) as BoardPaper[]
 
+/** 그림 → data: 주소 (보드 SVG 안에는 blob: 주소를 못 넣음) */
+const dataUrlOf = (b: Blob) =>
+  new Promise<string>((res, rej) => {
+    const r = new FileReader()
+    r.onload = () => res(String(r.result))
+    r.onerror = () => rej(r.error)
+    r.readAsDataURL(b)
+  })
+
 export default function BoardView({ project, update, defs, panels, busy, data, terrain }: Props) {
   const s = boardSettingsOf(project.diagrams?.board)
   const [working, setWorking] = useState<string | null>(null)
@@ -47,7 +57,8 @@ export default function BoardView({ project, update, defs, panels, busy, data, t
   const conclusionOf = (id: string) => project.diagrams?.panels[id]?.conclusion ?? ''
   const sig = JSON.stringify([s, title, addr, overview, order.map((id) => [id, panels[id]?.key, conclusionOf(id)])])
 
-  const pages = useMemo(() => {
+  /** 보드 쪽 SVG들. preview면 도판 자리에 작은 그림(있는 것만), 아니면 도판 SVG 그대로 (인쇄 단추·내려받기) */
+  const makePages = (hrefs: Record<string, string> | null) => {
     const head = {
       title,
       subtitle: [addr, data ? `조사 반경 ${data.R.toLocaleString('ko-KR')}m` : '', project.collectedAt ? `${project.collectedAt.slice(0, 10)} 수집` : ''].filter(Boolean).join(' · '),
@@ -55,19 +66,62 @@ export default function BoardView({ project, update, defs, panels, busy, data, t
       footer: `대지해석 에이전트 · 도판마다 아래에 출처·한계 표기 · ${new Date().toLocaleDateString('ko-KR')} 작성`,
     }
     return buildBoard(
-      order.filter((id) => panels[id]).map((id) => ({ id, svg: panels[id].svg, conclusion: conclusionOf(id) })),
+      order.filter((id) => panels[id]).map((id) => ({ id, svg: panels[id].svg, conclusion: conclusionOf(id), href: hrefs?.[id] })),
       s,
       head,
     )
+  }
+
+  // 화면 미리보기는 작은 그림으로 (2026-12-13 — 도판 SVG를 모두 넣은 보드는 만들고 읽는 데 약 3초 멈췄음)
+  const thumbSig = order.map((id) => `${id}:${panels[id]?.thumbBlob ? panels[id].key : '-'}`).join('|')
+  const [thumbHref, setThumbHref] = useState<{ sig: string; map: Record<string, string> } | null>(null)
+  useEffect(() => {
+    let alive = true
+    const ids = order.filter((id) => panels[id]?.thumbBlob)
+    void Promise.all(ids.map((id) => dataUrlOf(panels[id].thumbBlob!).then((u) => [id, u] as const))).then((list) => {
+      if (alive) setThumbHref({ sig: thumbSig, map: Object.fromEntries(list) })
+    })
+    return () => {
+      alive = false
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sig])
+  }, [thumbSig])
+  // 작은 그림이 있는데 아직 글로 바꾸는 중이면 기다림 (큰 그림으로 한 번 만들었다가 버리지 않게)
+  const hasThumbs = order.some((id) => panels[id]?.thumbBlob)
+  const previewMap = thumbHref?.map ?? null
+  const waitThumbs = hasThumbs && !previewMap
+  const pages = useMemo(
+    () => (waitThumbs ? null : makePages(previewMap)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sig, previewMap, waitThumbs],
+  )
 
   const [urls, setUrls] = useState<string[]>([])
   useEffect(() => {
+    if (!pages) return
     const u = pages.map((p) => URL.createObjectURL(svgBlob(p)))
     setUrls(u)
     return () => u.forEach((x) => URL.revokeObjectURL(x))
   }, [pages])
+
+  // 인쇄 단추: 도판 SVG 그대로 만든 쪽으로 바꿔 다 읽은 뒤 인쇄 (Ctrl+P로 바로 인쇄하면 화면의 작은 그림이 들어감)
+  const [printUrls, setPrintUrls] = useState<string[] | null>(null)
+  const pagesRef = useRef<HTMLDivElement>(null)
+  const printBoard = () => {
+    if (working) return
+    setWorking('print')
+    window.setTimeout(() => {
+      const full = makePages(null).map((p) => URL.createObjectURL(svgBlob(p)))
+      flushSync(() => setPrintUrls(full))
+      const imgs = [...(pagesRef.current?.querySelectorAll('img') ?? [])]
+      void Promise.all(imgs.map((i) => i.decode().catch(() => undefined))).then(() => {
+        window.print()
+        setPrintUrls(null)
+        full.forEach((x) => URL.revokeObjectURL(x))
+        setWorking(null)
+      })
+    }, 0)
+  }
 
   const move = (id: string, dir: -1 | 1) => {
     const i = order.indexOf(id)
@@ -84,6 +138,8 @@ export default function BoardView({ project, update, defs, panels, busy, data, t
     setMsg(null)
     try {
       const files: { name: string; data: Blob | string }[] = []
+      // 내려받기는 도판 SVG 그대로
+      const pages = makePages(null)
       for (let i = 0; i < pages.length; i++) {
         const name = `${baseName}${pages.length > 1 ? `_${i + 1}` : ''}.${kind}`
         files.push({ name, data: kind === 'svg' ? svgBlob(pages[i]) : await svgToPng(pages[i], boardPngWidth(s), '#ffffff') })
@@ -144,8 +200,8 @@ export default function BoardView({ project, update, defs, panels, busy, data, t
           </label>
         </div>
         <div className="row">
-          <button type="button" className="btn primary" onClick={() => window.print()} disabled={busy || !defs.length}>
-            인쇄 / PDF로 저장
+          <button type="button" className="btn primary" onClick={printBoard} disabled={busy || !!working || !defs.length}>
+            {working === 'print' ? '인쇄 준비 중…' : '인쇄 / PDF로 저장'}
           </button>
           <button type="button" className="btn" onClick={() => void download('png')} disabled={busy || !!working || !defs.length}>
             {working === 'png' ? '만드는 중…' : 'PNG (300dpi)'}
@@ -154,7 +210,7 @@ export default function BoardView({ project, update, defs, panels, busy, data, t
             {working === 'svg' ? '만드는 중…' : 'SVG'}
           </button>
           <span className="muted small">
-            {s.paper} {s.landscape ? '가로' : '세로'} ({w}×{h}mm) · 도판 {order.length}장 · {pages.length}쪽
+            {s.paper} {s.landscape ? '가로' : '세로'} ({w}×{h}mm) · 도판 {order.length}장 · {pages ? `${pages.length}쪽` : '보드를 만드는 중…'}
           </span>
         </div>
         <p className="help">
@@ -194,8 +250,8 @@ export default function BoardView({ project, update, defs, panels, busy, data, t
 
       {busy && <p className="muted no-print">도판을 그리는 중…</p>}
       {!busy && !defs.length && <p className="muted">넣을 도판이 없습니다 — 위의 '도판 생성'으로 그리거나, ⑥ 도판 단계에서 '리포트에 넣기'를 고르세요.</p>}
-      <div className="board-pages" style={{ ['--board-w' as string]: `${w}mm`, ['--board-h' as string]: `${h}mm`, ['--board-ratio' as string]: String(w / h) }}>
-        {urls.map((u, i) => (
+      <div className="board-pages" ref={pagesRef} style={{ ['--board-w' as string]: `${w}mm`, ['--board-h' as string]: `${h}mm`, ['--board-ratio' as string]: String(w / h) }}>
+        {(printUrls ?? urls).map((u, i) => (
           <img key={u} className="board-page" src={u} alt={`보드 ${i + 1}쪽`} />
         ))}
       </div>
