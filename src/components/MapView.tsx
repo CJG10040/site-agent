@@ -108,6 +108,9 @@ function toPolygon(g: OlGeometry): Polygon {
 
 const SUN_COLORS: Record<string, string> = { summer: '#e8590c', equinox: '#e0a100', winter: '#1c7ed6' }
 
+/** 빈 자료 (늘 같은 물건) */
+const NO_FEATURES: GeoFeature[] = []
+
 export default function MapView({
   vworldKey,
   vworldDomain,
@@ -384,36 +387,54 @@ export default function MapView({
     })
   }, [wms, vworldKey, vworldDomain])
 
-  // ── 벡터 자료
+  // ── 벡터 자료: 칸마다 그 자료가 바뀔 때만 다시 넣음 (2026-12-13 — 예전엔 하나만 바뀌어도, 또는 숨긴 칸에 새 빈 배열이 올 때마다
+  // 건물 2만 동까지 모두 지우고 다시 넣어, 수집·환경 계산 중 진행 글이 바뀔 때마다 0.06초씩 멈췄음)
+  const setOne = (key: string, g: Geometry | null | undefined) => {
+    const src = sources.current[key]
+    src?.clear()
+    if (g) src?.addFeature(new Feature(toOlGeometry(g)))
+  }
+  const setMany = (key: string, features: GeoFeature[] | undefined) => {
+    const src = sources.current[key]
+    src?.clear()
+    if (features?.length) src?.addFeatures(toOlFeatures(features))
+  }
+  // 빈 목록은 같은 것으로 봄 (화면마다 새 [] 를 넘겨도 다시 넣지 않게)
+  const many = (f: GeoFeature[] | undefined) => (f?.length ? f : NO_FEATURES)
+  const parcels = many(data.parcels)
+  const buildings = many(data.buildings)
+  const roads = many(data.roads)
+  const contours = many(data.contours)
+  const statsAreas = many(data.statsAreas)
+  const sunF = many(data.sun)
+  const overlayAreas = many(data.overlayAreas)
+  const overlayPoints = many(data.overlayPoints)
+  /* eslint-disable react-hooks/exhaustive-deps */
+  useEffect(() => setOne('boundary', data.boundary), [data.boundary])
+  useEffect(() => setOne('radius', data.radius), [data.radius])
+  useEffect(() => setMany('parcels', parcels), [parcels])
+  useEffect(() => setMany('buildings', buildings), [buildings])
+  useEffect(() => setMany('roads', roads), [roads])
+  useEffect(() => setMany('contours', contours), [contours])
+  useEffect(() => setMany('statsAreas', statsAreas), [statsAreas])
+  useEffect(() => setMany('sun', sunF), [sunF])
+  useEffect(() => setMany('overlayAreas', overlayAreas), [overlayAreas])
+  useEffect(() => setMany('overlayPoints', overlayPoints), [overlayPoints])
   useEffect(() => {
     const s = sources.current
-    const setOne = (key: string, g: Geometry | null | undefined) => {
-      s[key]?.clear()
-      if (g) s[key]?.addFeature(new Feature(toOlGeometry(g)))
-    }
-    const setMany = (key: string, features: GeoFeature[] | undefined) => {
-      s[key]?.clear()
-      if (features?.length) s[key]?.addFeatures(toOlFeatures(features))
-    }
-    setOne('boundary', data.boundary)
-    setOne('radius', data.radius)
-    setMany('parcels', data.parcels)
-    setMany('buildings', data.buildings)
-    setMany('roads', data.roads)
-    setMany('contours', data.contours)
-    setMany('statsAreas', data.statsAreas)
-    setMany('sun', data.sun)
-    setMany('overlayAreas', data.overlayAreas)
-    setMany('overlayPoints', data.overlayPoints)
     s.marker?.clear()
     if (data.marker) s.marker?.addFeature(new Feature(new Point(fromLonLat(data.marker))))
+  }, [data.marker?.[0], data.marker?.[1]])
+  useEffect(() => {
+    const s = sources.current
     s.observations?.clear()
     for (const o of data.observations ?? []) {
       const f = new Feature(new Point(fromLonLat([o.lon, o.lat])))
       f.setProperties({ id: o.id, label: o.label, kind: o.kind, selected: o.selected })
       s.observations?.addFeature(f)
     }
-  }, [data.boundary, data.radius, data.parcels, data.buildings, data.roads, data.contours, data.statsAreas, data.sun, data.overlayAreas, data.overlayPoints, data.marker, data.observations])
+  }, [data.observations])
+  /* eslint-enable react-hooks/exhaustive-deps */
 
   // ── 이동·맞춤
   useEffect(() => {
