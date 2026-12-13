@@ -16,6 +16,7 @@ import { designKey, envKeyOf, ENV_KEY, scenarioSig } from '../model/designs'
 import { COMPARE_3D, COMPARE_IDS, COMPARE_SUN, compareIds } from './panelsCompare'
 import { addsSig, lastEditAt } from '../model/edits'
 import { buildDiagramData, type DiagramData } from './data'
+import { diagramDataOf } from './dataCache'
 import { isSynthId, synthCtxOf } from './synth'
 import { svgBlob } from './export'
 import { paletteKey } from './palette'
@@ -28,7 +29,8 @@ import { isCancelled } from '../lib/jobCancel'
 import { panelRulesKey, rulesFor } from './panelRules'
 import { fontStyleBlob, svgBlobWithFont } from '../lib/fonts'
 import { lawCtxOf } from '../law/envelopeData'
-import { listPanelImages, putPanelImage } from '../model/db'
+import { getPanelImage, listPanelImageIds, putPanelImage } from '../model/db'
+import { idle, makeThumb } from './thumb'
 import { useLocalData } from '../lib/localData'
 import { nowIso } from '../model/project'
 import { ENVELOPE_ID } from './panelsEnvelope'
@@ -38,7 +40,14 @@ export interface CachedPanel extends RenderedPanel {
   key: string
   /** n = 보통 도판, p = 패널 모드 */
   mode: 'n' | 'p'
+  /** 화면에 보일 작은 그림 주소 (없으면 아직 만드는 중 — SVG 주소를 씀) */
+  thumb?: string
+  /** 작은 그림 원본 (저장할 때) */
+  thumbBlob?: Blob
 }
+
+/** 화면에 보일 그림 주소: 작은 그림이 있으면 그것, 없으면 SVG (2026-12-13) */
+export const shownUrl = (p: CachedPanel): string => p.thumb ?? p.url
 
 /**
  * 도판을 그리는 코드를 바꿔 브라우저에 저장해 둔 그림이 달라져야 하면 하나 올림
@@ -75,8 +84,104 @@ function cachePut(p: CachedPanel) {
     if (loose <= MAX_LOOSE) break
     if (pinned.has(k)) continue
     URL.revokeObjectURL(old.url)
+    if (old.thumb) URL.revokeObjectURL(old.thumb)
     cache.delete(k)
     loose--
+  }
+}
+
+/** 저장소에서 꺼내는 중인 `${프로젝트}|${보기}` (여러 화면이 함께 기다림) */
+const restoring = new Map<string, Promise<void>>()
+/** 꺼낸 그림·만든 작은 그림이 생기면 부르는 화면들 */
+const listeners = new Set<() => void>()
+const notify = () => listeners.forEach((f) => f())
+
+/**
+ * 새로고침 뒤 처음: 브라우저 저장소에 둔 그림을 **한 장씩** 꺼냄 (그리지 않음).
+ * 예전에는 한꺼번에 꺼내 반경 1.5km에서 0.9초 + 0.4초 멈췄음 (2026-12-13). order 순서(화면 순서)대로.
+ */
+function restorePanels(pid: string, mode: 'n' | 'p', order: string[], fontOf: (panelId: string) => ReturnType<typeof rulesFor>['font']): Promise<void> {
+  const tag = `${pid}|${mode}`
+  if (loaded.has(tag)) return Promise.resolve()
+  const cur = restoring.get(tag)
+  if (cur) return cur
+  const run = (async () => {
+    const ids = await listPanelImageIds(pid, mode).catch(() => [] as string[])
+    const rank = (id: string) => {
+      const i = order.indexOf(id.slice(tag.length + 1))
+      return i < 0 ? order.length : i
+    }
+    ids.sort((a, b) => rank(a) - rank(b))
+    let shown = performance.now()
+    for (const slot of ids) {
+      if (latest.has(slot)) continue
+      const r = await getPanelImage(slot).catch(() => undefined)
+      if (!r || latest.has(slot)) continue
+      const known = cache.get(r.key)
+      if (known) {
+        latest.set(slot, known)
+        continue
+      }
+      const font = mode === 'p' ? fontOf(r.panelId) : undefined
+      const fontCss = font ? await fontStyleBlob(font).catch(() => null) : null
+      const cp: CachedPanel = {
+        id: r.panelId,
+        svg: r.svg,
+        out: r.out,
+        key: r.key,
+        mode,
+        url: URL.createObjectURL(fontCss ? svgBlobWithFont(r.svg, fontCss) : svgBlob(r.svg)),
+        thumb: r.thumb ? URL.createObjectURL(r.thumb) : undefined,
+        thumbBlob: r.thumb,
+      }
+      latest.set(slot, cp)
+      cachePut(cp)
+      if (!cp.thumb) queueThumb(pid, cp)
+      // 화면은 0.1초에 한 번만 다시 그림
+      if (performance.now() - shown > 100) {
+        notify()
+        shown = performance.now()
+      }
+    }
+    loaded.add(tag)
+  })().finally(() => {
+    restoring.delete(tag)
+    notify()
+  })
+  restoring.set(tag, run)
+  return run
+}
+
+/** 작은 그림을 만들 차례 (쉬는 틈에 한 장씩 — 한 장에 0.05~0.1초) */
+const thumbQueue: { pid: string; p: CachedPanel }[] = []
+let thumbRunning = false
+
+function queueThumb(pid: string, p: CachedPanel) {
+  if (p.thumb || thumbQueue.some((q) => q.p.key === p.key && q.p.mode === p.mode)) return
+  thumbQueue.push({ pid, p })
+  if (!thumbRunning) void runThumbs()
+}
+
+async function runThumbs() {
+  thumbRunning = true
+  try {
+    while (thumbQueue.length) {
+      await idle()
+      const { pid, p } = thumbQueue.shift()!
+      const slot = `${pid}|${p.mode}|${p.id}`
+      // 그새 메모리에서 빠졌거나 이미 만든 그림이면 건너뜀
+      const now = cache.get(p.key)
+      if (!now || now.thumb) continue
+      const blob = await makeThumb(now.url)
+      if (!blob || cache.get(p.key) !== now) continue
+      const next: CachedPanel = { ...now, thumb: URL.createObjectURL(blob), thumbBlob: blob }
+      cache.set(p.key, next)
+      if (latest.get(slot) === now) latest.set(slot, next)
+      void savePanel(pid, next)
+      notify()
+    }
+  } finally {
+    thumbRunning = false
   }
 }
 
@@ -87,10 +192,34 @@ function usesOf(id: string, s: DiagramSettings): string[] {
   return o ? [o.base, o.top] : [id]
 }
 
-async function terrainOf(data: DiagramData): Promise<TerrainAnalysis | null> {
+async function analyze(data: DiagramData): Promise<TerrainAnalysis | null> {
   // 2m 지형 격자는 일꾼에서 (화면이 멈추지 않게, 2026-12-12)
   const fine = await fineTerrainAsync(data.ngii, data.center, fineHalfFor(data.R))
   return analyzeTerrain(data.center, data.boundary, data.R, fine).catch(() => null)
+}
+
+/** 같은 자료·같은 지형 출처(공개 / 내 PC)면 지형 분석을 한 번만 (2026-12-13 — 단계를 옮길 때마다 다시 해 멈췄음) */
+const terrainMemo = new WeakMap<DiagramData, Map<string, Promise<TerrainAnalysis | null>>>()
+/** 끝난 지형 분석 (다시 들어오면 기다리지 않고 바로 보이게) */
+const terrainDone = new WeakMap<DiagramData, Map<string, TerrainAnalysis>>()
+
+export function terrainOf(data: DiagramData, dem: string): Promise<TerrainAnalysis | null> {
+  let byDem = terrainMemo.get(data)
+  if (!byDem) terrainMemo.set(data, (byDem = new Map()))
+  const hit = byDem.get(dem)
+  if (hit) return hit
+  const run = analyze(data).catch(() => null)
+  byDem.set(dem, run)
+  // 못 했으면 다음에 다시 해 봄
+  void run.then((t) => {
+    if (!t && byDem.get(dem) === run) byDem.delete(dem)
+    if (t) {
+      let done = terrainDone.get(data)
+      if (!done) terrainDone.set(data, (done = new Map()))
+      done.set(dem, t)
+    }
+  })
+  return run
 }
 
 /**
@@ -179,12 +308,14 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
   const designSig = `${scenarioSig(project)}|${hashOf(addsSig(project))}`
   // 지형 자료(공개 / 내 PC 10m 타일 — 묶음 H2)가 바뀌면 자료부터 다시
   const local = useLocalData()
+  const demSig = local.index?.dem ? 'L' : 'P'
   const dataSig = `${local.index?.dem ? 'L' : 'P'}|${project.collectedAt ?? ''}|${envSig}|${ngiiSig}|${siteKey(project.site)}|${project.collectedRadiusM ?? project.site.radiusM}|${obsSig}|${hashOf(hideSig)}|${srcSig}|${hashOf(researchSig)}|${designSig}`
   const labelEdits = project.edits?.labels ?? []
   const labelSig = labelEdits.map((l) => `${l.panelId}:${l.key}:${l.dx.toFixed(1)},${l.dy.toFixed(1)}:${l.hidden ? 1 : 0}`).join('|')
   // 결론을 고칠 때마다 프로젝트 객체가 바뀌므로, 자료가 실제로 바뀐 때만 다시 만든다
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const data: DiagramData | null = useMemo(() => buildDiagramData(project), [dataSig, project.collected])
+  // 다른 단계에서 같은 자료로 만든 것이 있으면 그대로 (2026-12-13 — 단계를 옮길 때마다 다시 만들어 멈췄음)
+  const data: DiagramData | null = useMemo(() => diagramDataOf(project), [dataSig, project.collected])
   const date = collectedDate(project)
   const wantedIds = only ?? ORDERED_PANELS.map((p) => p.id)
   const ids = wantedIds.join(',')
@@ -277,48 +408,44 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
   // 대지 개요·보드의 '대지 높이' 줄: 지형 분석 하나만 (도판은 그리지 않음) — 화면이 먼저 뜨도록 조금 뒤에
   useEffect(() => {
     if (!data) return
+    const done = terrainDone.get(data)?.get(demSig)
+    if (done) {
+      setTerrain(done)
+      return
+    }
     let alive = true
     const h = window.setTimeout(() => {
-      void terrainOf(data).then((t) => alive && t && setTerrain(t))
+      void terrainOf(data, demSig).then((t) => alive && t && setTerrain(t))
     }, 800)
     return () => {
       alive = false
       window.clearTimeout(h)
     }
-  }, [data])
+  }, [data, demSig])
 
-  // 새로고침 뒤 처음: 브라우저 저장소에 둔 그림을 꺼냄 (그리지 않음)
+  // 새로고침 뒤 처음: 브라우저 저장소에 둔 그림을 한 장씩 꺼냄 (그리지 않음) — 꺼내는 동안은 '불러오는 중'
+  const [restoringNow, setRestoringNow] = useState(() => !loaded.has(`${pid}|${mode}`))
   useEffect(() => {
     const tag = `${pid}|${mode}`
-    if (loaded.has(tag)) return
     let alive = true
-    void (async () => {
-      const recs = await listPanelImages(pid, mode).catch(() => [])
-      loaded.add(tag)
-      for (const r of recs) {
-        const slot = `${pid}|${mode}|${r.panelId}`
-        if (latest.has(slot)) continue
-        const known = cache.get(r.key)
-        if (known) {
-          latest.set(slot, known)
-          continue
-        }
-        const font = mode === 'p' ? rulesFor(settingsRef.current, r.panelId).font : undefined
-        const fontCss = font ? await fontStyleBlob(font).catch(() => null) : null
-        const cp: CachedPanel = { id: r.panelId, svg: r.svg, out: r.out, key: r.key, mode, url: URL.createObjectURL(fontCss ? svgBlobWithFont(r.svg, fontCss) : svgBlob(r.svg)) }
-        latest.set(slot, cp)
-        cachePut(cp)
-      }
-      if (alive) setTick((t) => t + 1)
-    })()
+    const on = () => {
+      if (!alive) return
+      setTick((t) => t + 1)
+      setRestoringNow(!loaded.has(tag))
+    }
+    listeners.add(on)
+    setRestoringNow(!loaded.has(tag))
+    void restorePanels(pid, mode, ORDERED_PANELS.map((p) => p.id), (id) => rulesFor(settingsRef.current, id).font).then(on)
     return () => {
       alive = false
+      listeners.delete(on)
     }
   }, [pid, mode])
 
   // 그리기: 요청한 도판(generate)과 바로 그릴 도판(opts.auto) 중 지금 열쇠로 그린 적 없는 것만
   useEffect(() => {
-    if (!data) return
+    // 저장해 둔 그림을 다 꺼낸 뒤에 (꺼내기 전에 그리면 저장해 둔 것을 또 그림)
+    if (!data || restoringNow) return
     const wantDraw = jobs.filter((j) => !cache.has(j.key) && ((req && (req.all || req.ids.includes(j.def.id))) || autoIds.includes(j.def.id)))
     if (!wantDraw.length) {
       if (req) setReq(null)
@@ -337,7 +464,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
       setQueue(wantDraw.map((j) => j.def.id))
       const needsTerrain = wantDraw.some((j) => usesOf(j.def.id, settings).some((x) => TERRAIN_IDS.has(x)) || (isSynthId(j.def.id) && TERRAIN_IDS.has(synth.state.base)))
       if (needsTerrain) setProgress({ done: 0, total: wantDraw.length, label: '지형 분석' })
-      const t = needsTerrain ? await terrainOf(data) : null
+      const t = needsTerrain ? await terrainOf(data, demSig) : null
       if (!alive) return
       if (t) setTerrain(t)
       let drawn = 0
@@ -370,6 +497,8 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
           latest.set(slotOf(def.id), hit)
           cachePut(hit)
           void savePanel(pid, hit)
+          // 화면에 보일 작은 그림은 쉬는 틈에 (다 그리면 저장도 다시)
+          queueThumb(pid, hit)
           if (alive) setPanels((cur) => ({ ...cur, [def.id]: hit }))
         } catch (e) {
           console.error(`도판 ${def.id}를 그리지 못함`, e)
@@ -390,7 +519,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
       pw?.close()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobsSig, req, autoSig, data])
+  }, [jobsSig, req, autoSig, data, restoringNow])
 
   /** 도판 생성: ids를 주면 그 도판만, 없으면 이 화면이 맡은 도판 전부 — 지금 열쇠로 그린 적 없는 것만 그림 */
   const generate = useCallback((ids?: string[]) => {
@@ -401,15 +530,16 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
   const stop = useCallback(() => setReq(null), [])
 
   /** 그린 적 없거나 그린 뒤 자료·설정이 바뀐 도판 */
-  const stale = jobs.filter((j) => panels[j.def.id]?.key !== j.key && !cache.has(j.key)).map((j) => j.def.id)
+  // 저장소에서 꺼내는 동안은 아직 안 꺼낸 도판을 '그려야 함'으로 세지 않음
+  const stale = jobs.filter((j) => (panels[j.def.id] || !restoringNow) && panels[j.def.id]?.key !== j.key && !cache.has(j.key)).map((j) => j.def.id)
 
-  return { data, settings, panels, busy, terrain, progress, stale, queue, generate, stop, drawError }
+  return { data, settings, panels, busy, terrain, progress, stale, queue, generate, stop, drawError, restoring: restoringNow }
 }
 
 /** 그린 도판을 브라우저 저장소에 (실패해도 이 세션에서는 그대로 보임) */
 async function savePanel(projectId: string, p: CachedPanel): Promise<void> {
   try {
-    await putPanelImage({ id: `${projectId}|${p.mode}|${p.id}`, projectId, mode: p.mode, panelId: p.id, key: p.key, svg: p.svg, out: p.out, savedAt: nowIso() })
+    await putPanelImage({ id: `${projectId}|${p.mode}|${p.id}`, projectId, mode: p.mode, panelId: p.id, key: p.key, svg: p.svg, out: p.out, savedAt: nowIso(), ...(p.thumbBlob ? { thumb: p.thumbBlob } : {}) })
   } catch (e) {
     console.warn('그린 도판을 브라우저에 저장하지 못함', e)
   }

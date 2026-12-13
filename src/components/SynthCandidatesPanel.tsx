@@ -6,9 +6,9 @@ import { useEffect, useMemo, useState } from 'react'
 import type { DiagramData } from '../diagrams/data'
 import { CAND_GROUPS, candidateForScale, insertedKeys, synthCandidates, type CandGroupOut, type SynthCandidate } from '../diagrams/synthCandidates'
 import { symGlyph, SYMS } from '../diagrams/synthSymbols'
-import { fineHalfFor } from '../lib/terrainFine'
-import { fineTerrainAsync } from '../lib/terrainFineAsync'
-import { analyzeTerrain, type TerrainAnalysis } from '../lib/terrainSite'
+import { terrainOf } from '../diagrams/useDiagrams'
+import { useLocalData } from '../lib/localData'
+import type { TerrainAnalysis } from '../lib/terrainSite'
 import type { SynthItem, SynthSym } from '../model/types'
 
 export function SymIcon({ sym }: { sym: SynthSym }) {
@@ -34,6 +34,8 @@ export default function SynthCandidatesPanel({ data, R, scale, items, panelLabel
   const [open, setOpen] = useState(false)
   const [checked, setChecked] = useState<Set<string>>(new Set())
   const [terrain, setTerrain] = useState<TerrainState>({ s: 'idle' })
+  // 지형 분석은 ⑥·리포트와 같은 것을 같이 씀 (2026-12-13)
+  const demSig = useLocalData().index?.dem ? 'L' : 'P'
 
   // 지형: 처음 열 때 한 번 (같은 자료면 다시 계산하지 않음)
   useEffect(() => {
@@ -45,7 +47,7 @@ export default function SynthCandidatesPanel({ data, R, scale, items, panelLabel
     setTerrain({ s: 'loading' })
     void (async () => {
       try {
-        const t = await analyzeTerrain(data.center, data.boundary, data.R, await fineTerrainAsync(data.ngii, data.center, fineHalfFor(data.R)))
+        const t = await terrainOf(data, demSig)
         if (alive) setTerrain(t ? { s: 'done', t } : { s: 'fail' })
       } catch {
         if (alive) setTerrain({ s: 'fail' })
@@ -54,7 +56,7 @@ export default function SynthCandidatesPanel({ data, R, scale, items, panelLabel
     return () => {
       alive = false
     }
-  }, [open, terrain.s, data])
+  }, [open, terrain.s, data, demSig])
 
   const groups = useMemo(
     () => synthCandidates(data, { R, scale, terrain: terrain.s === 'done' ? terrain.t : null, terrainLoading: terrain.s === 'loading' || terrain.s === 'idle' }),

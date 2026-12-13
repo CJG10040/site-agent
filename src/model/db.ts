@@ -56,6 +56,11 @@ export interface PanelImageRecord {
   svg: string
   out: PanelOutput
   savedAt: string
+  /**
+   * 화면에 보일 작은 그림(WebP, 2026-12-13). 큰 SVG를 화면에 걸면 브라우저가 한 장에 0.05~0.1초씩 화면을 멈추고 읽어서
+   * ⑥ 도판 카드·⑨ 리포트는 이것을 보여 줌. 없으면(예전에 그린 것) 쉬는 틈에 만들어 넣음. 받기·인쇄·크게 보기는 SVG 그대로
+   */
+  thumb?: Blob
 }
 
 /**
@@ -332,6 +337,19 @@ export async function deleteFont(id: string): Promise<void> {
 export async function listPanelImages(projectId: string, mode: 'n' | 'p'): Promise<PanelImageRecord[]> {
   const all = await db.panelImages.where('projectId').equals(projectId).toArray()
   return all.filter((r) => r.mode === mode)
+}
+
+/**
+ * 그려 둔 도판의 번호표만 (그림은 읽지 않음). 한 장씩 getPanelImage로 꺼냄 —
+ * 반경 1.5km 프로젝트에서 55장(약 7천만 자)을 한꺼번에 꺼내면 화면이 0.9초 멈췄음 (2026-12-13)
+ */
+export async function listPanelImageIds(projectId: string, mode: 'n' | 'p'): Promise<string[]> {
+  const ids = (await db.panelImages.where('projectId').equals(projectId).primaryKeys()) as string[]
+  return ids.filter((id) => id.startsWith(`${projectId}|${mode}|`))
+}
+
+export async function getPanelImage(id: string): Promise<PanelImageRecord | undefined> {
+  return db.panelImages.get(id)
 }
 
 export async function putPanelImage(rec: PanelImageRecord): Promise<void> {

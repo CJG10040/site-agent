@@ -132,14 +132,17 @@ const inRing = (x: number, y: number, r: XY[]) => {
 }
 
 /** 면(구멍 포함)을 50m 칸에 넣어 점이 안에 있는지 빨리 */
+/** 칸 번호 → 숫자 열쇠 (2026-12-13: 글자 열쇠를 칸마다 만들어 ⑩에 들어갈 때 나무 세기가 느렸음 — 순서·결과는 같음). 모형 좌표는 대지 중심 ±수 km라 |j| < 2^19 */
+const gk = (i: number, j: number) => i * 1048576 + j
+
 class PolyIndex {
-  private cells = new Map<string, { outer: Ring; holes: XY[][] }[]>()
+  private cells = new Map<number, { outer: Ring; holes: XY[][] }[]>()
   add(outer: XY[], holes: XY[][] = []) {
     if (outer.length < 3) return
     const r = ringOf(outer)
     for (let i = Math.floor(r.b[0] / 50); i <= Math.floor(r.b[2] / 50); i++)
       for (let j = Math.floor(r.b[1] / 50); j <= Math.floor(r.b[3] / 50); j++) {
-        const k = `${i},${j}`
+        const k = gk(i, j)
         const a = this.cells.get(k)
         const item = { outer: r, holes }
         if (a) a.push(item)
@@ -147,7 +150,7 @@ class PolyIndex {
       }
   }
   has(x: number, y: number, pad = 0): boolean {
-    for (const p of this.cells.get(`${Math.floor(x / 50)},${Math.floor(y / 50)}`) ?? []) {
+    for (const p of this.cells.get(gk(Math.floor(x / 50), Math.floor(y / 50))) ?? []) {
       const b = p.outer.b
       if (x < b[0] - pad || x > b[2] + pad || y < b[1] - pad || y > b[3] + pad) continue
       if (inRing(x, y, p.outer.pts) && !p.holes.some((h) => inRing(x, y, h))) return true
@@ -158,7 +161,7 @@ class PolyIndex {
   any(x: number, y: number, r: number): boolean {
     for (let i = Math.floor((x - r) / 50); i <= Math.floor((x + r) / 50); i++)
       for (let j = Math.floor((y - r) / 50); j <= Math.floor((y + r) / 50); j++)
-        for (const p of this.cells.get(`${i},${j}`) ?? []) {
+        for (const p of this.cells.get(gk(i, j)) ?? []) {
           const b = p.outer.b
           if (x >= b[0] - r && x <= b[2] + r && y >= b[1] - r && y <= b[3] + r) return true
         }
@@ -176,7 +179,7 @@ const nearRing = (x: number, y: number, r: XY[], d: number) => r.some((p, i) => 
 
 /** 선분(폭 r) 색인 */
 class SegIndex {
-  private cells = new Map<string, { a: XY; b: XY; r: number; id: number; ux: number; uy: number }[]>()
+  private cells = new Map<number, { a: XY; b: XY; r: number; id: number; ux: number; uy: number }[]>()
   add(pts: XY[], r: number, id: number) {
     for (let i = 0; i + 1 < pts.length; i++) {
       const a = pts[i]
@@ -187,7 +190,7 @@ class SegIndex {
       const pad = r + 2
       for (let ci = Math.floor((Math.min(a[0], b[0]) - pad) / 25); ci <= Math.floor((Math.max(a[0], b[0]) + pad) / 25); ci++)
         for (let cj = Math.floor((Math.min(a[1], b[1]) - pad) / 25); cj <= Math.floor((Math.max(a[1], b[1]) + pad) / 25); cj++) {
-          const k = `${ci},${cj}`
+          const k = gk(ci, cj)
           const arr = this.cells.get(k)
           if (arr) arr.push(s)
           else this.cells.set(k, [s])
@@ -202,7 +205,7 @@ class SegIndex {
     const cj = Math.floor(y / 25)
     for (let i = ci - 1; i <= ci + 1; i++)
       for (let j = cj - 1; j <= cj + 1; j++)
-        for (const s of this.cells.get(`${i},${j}`) ?? []) {
+        for (const s of this.cells.get(gk(i, j)) ?? []) {
           const dd = segDist(x, y, s.a, s.b)
           if (dd < best) {
             best = dd
@@ -213,7 +216,7 @@ class SegIndex {
   }
   /** 점이 어떤 선분의 폭(+extra) 안에 있는지. skip(seg)가 참이면 건너뜀 */
   hit(x: number, y: number, extra: number, skip?: (s: { id: number; ux: number; uy: number }) => boolean): boolean {
-    for (const s of this.cells.get(`${Math.floor(x / 25)},${Math.floor(y / 25)}`) ?? []) {
+    for (const s of this.cells.get(gk(Math.floor(x / 25), Math.floor(y / 25))) ?? []) {
       if (skip && skip(s)) continue
       if (segDist(x, y, s.a, s.b) <= s.r + extra) return true
     }
@@ -223,9 +226,9 @@ class SegIndex {
 
 /** 이미 넣은 나무와 거리 */
 class PointGrid {
-  private cells = new Map<string, XY[]>()
+  private cells = new Map<number, XY[]>()
   add(x: number, y: number) {
-    const k = `${Math.floor(x / 10)},${Math.floor(y / 10)}`
+    const k = gk(Math.floor(x / 10), Math.floor(y / 10))
     const a = this.cells.get(k)
     if (a) a.push([x, y])
     else this.cells.set(k, [[x, y]])
@@ -234,7 +237,7 @@ class PointGrid {
     const r = Math.ceil(d / 10)
     const ci = Math.floor(x / 10)
     const cj = Math.floor(y / 10)
-    for (let i = ci - r; i <= ci + r; i++) for (let j = cj - r; j <= cj + r; j++) for (const p of this.cells.get(`${i},${j}`) ?? []) if (Math.hypot(p[0] - x, p[1] - y) < d) return true
+    for (let i = ci - r; i <= ci + r; i++) for (let j = cj - r; j <= cj + r; j++) for (const p of this.cells.get(gk(i, j)) ?? []) if (Math.hypot(p[0] - x, p[1] - y) < d) return true
     return false
   }
 }

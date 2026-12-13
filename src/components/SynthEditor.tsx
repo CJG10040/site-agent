@@ -13,10 +13,8 @@ import { autoSiteRadius, CARD_TYPE_LABEL, evidenceOf, evidenceText, hasEvidence,
 import { MANY_SYMBOLS } from '../diagrams/synthCandidates'
 import { symNo } from '../diagrams/synthPrompt'
 import { BUFFER_WIDTHS, DASH_LABEL, DIRECTION_TONES, SYM_GROUPS, SYM_ORDER, symOf, SYMS, VIEW_SPREADS, WEIGHT_LABEL } from '../diagrams/synthSymbols'
-import { useDiagrams } from '../diagrams/useDiagrams'
-import { fineHalfFor } from '../lib/terrainFine'
-import { fineTerrainAsync } from '../lib/terrainFineAsync'
-import { analyzeTerrain } from '../lib/terrainSite'
+import { terrainOf, useDiagrams } from '../diagrams/useDiagrams'
+import { useLocalData } from '../lib/localData'
 import { downloadBlob, nowIso } from '../model/project'
 import type { Project, SynthItem, SynthKind, SynthState, SynthSym, SynthTone } from '../model/types'
 import type { VWorldConfig } from '../sources/vworld'
@@ -49,6 +47,8 @@ const newId = () => `s${Date.now().toString(36)}${Math.random().toString(36).sli
 export default function SynthEditor({ project, update, config }: Props) {
   // 편집기는 고친 기호를 바로 보여야 하므로 종합 다이어그램 한 장은 바로 그림 (2026-11-22: 다른 곳은 알아서 그리지 않음)
   const { data, settings, panels } = useDiagrams(project, config.key, ['synth', SYNTH_SITE_ID], { auto: ['synth', SYNTH_SITE_ID] })
+  // 지형 분석은 ⑥·리포트와 같은 것을 같이 씀 (2026-12-13)
+  const demSig = useLocalData().index?.dem ? 'L' : 'P'
   const synth = useMemo(() => synthCtxOf(project), [project])
   const state = synth.state
   const [tool, setTool] = useState<Tool>('select')
@@ -113,7 +113,7 @@ export default function SynthEditor({ project, update, config }: Props) {
     let alive = true
     let url = ''
     void (async () => {
-      const t = TERRAIN_BASES.has(state.base) ? await analyzeTerrain(data.center, data.boundary, data.R, await fineTerrainAsync(data.ngii, data.center, fineHalfFor(data.R))).catch(() => null) : null
+      const t = TERRAIN_BASES.has(state.base) ? await terrainOf(data, demSig) : null
       const r = await renderPanel(panelDef, data, settings, config.key, collectedDate(project), t, { synth: { ...synth, baseOnly: true } })
       if (!alive) return
       const size = svgViewSize(r.svg)
