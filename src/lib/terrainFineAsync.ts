@@ -1,48 +1,53 @@
 // 대지 주변 2m 지형 격자를 일꾼(Web Worker)에서 만들어 lib/terrainFine의 캐시에 넣는다 (2026-12-12 최적화).
-// 그 뒤로는 fineTerrainCached가 바로 캐시를 돌려줌. 일꾼을 못 쓰면 화면에서 만듦(예전처럼).
+// 그 뒤로는 fineTerrainCached가 바로 캐시를 돌려줌.
+// 일꾼이 못 뜨거나 실패하면 알림 글(오류)로 돌려줌 — 화면에서 몰래 다시 계산하지 않음 (2026-12-13, 화면이 0.4~2초 멈췄음)
 
 import type { NgiiData } from '../diagrams/data'
 import type { TerrainGrid } from './terrain'
-import { fineCacheGet, fineCachePut, fineKey, fineTerrainCached } from './terrainFine'
+import { fineCacheGet, fineCachePut, fineKey } from './terrainFine'
 import type { FineJob, FineReply } from './terrainFine.worker'
 import { workerLoadFailed } from './siteVersion'
 
 let worker: Worker | null = null
-let broken = false
 let seq = 0
 const waiting = new Map<number, { resolve: (g: TerrainGrid | null) => void; reject: (e: Error) => void }>()
 /** 같은 열쇠를 만드는 중이면 그 약속을 함께 씀 */
 const pending = new Map<string, Promise<TerrainGrid | null>>()
 
-function getWorker(): Worker | null {
-  if (broken) return null
-  if (worker) return worker
-  try {
-    worker = new Worker(new URL('./terrainFine.worker.ts', import.meta.url), { type: 'module' })
-    worker.onmessage = (ev: MessageEvent<FineReply>) => {
-      const m = ev.data
-      const w = waiting.get(m.id)
-      if (!w) return
-      waiting.delete(m.id)
-      if (m.ok) w.resolve(m.grid)
-      else w.reject(new Error(m.message))
-    }
-    worker.onerror = (e) => {
-      // 일꾼이 아예 못 뜨면 화면에서 만들게 바꿈
-      broken = true
-      worker?.terminate()
-      worker = null
-      for (const w of waiting.values()) w.reject(new Error(e.message || workerLoadFailed('지형')))
-      waiting.clear()
-    }
-    return worker
-  } catch {
-    broken = true
-    return null
-  }
+/** 2m 지형 일꾼 오류 글 (화면에 그대로 보임) */
+export function fineWorkerError(message: string): Error {
+  return new Error(`2m 지형 일꾼 오류: ${message}`)
 }
 
-/** fineTerrainCached와 같은 결과를, 화면을 멈추지 않고 */
+function dropWorker(err: Error): void {
+  worker?.terminate()
+  worker = null
+  for (const w of waiting.values()) w.reject(err)
+  waiting.clear()
+}
+
+function getWorker(): Worker {
+  if (worker) return worker
+  const w = new Worker(new URL('./terrainFine.worker.ts', import.meta.url), { type: 'module' })
+  w.onmessage = (ev: MessageEvent<FineReply>) => {
+    const m = ev.data
+    const job = waiting.get(m.id)
+    if (!job) return
+    waiting.delete(m.id)
+    if (m.ok) job.resolve(m.grid)
+    else job.reject(fineWorkerError(m.message))
+  }
+  w.onmessageerror = () => dropWorker(fineWorkerError('보낸 자료를 읽지 못했습니다'))
+  w.onerror = (e) => {
+    e.preventDefault?.()
+    // 이 일꾼은 닫고, 다음에 부르면 새로 띄워 봄
+    dropWorker(fineWorkerError(e.message || workerLoadFailed('2m 지형')))
+  }
+  worker = w
+  return w
+}
+
+/** fineTerrainCached와 같은 결과를, 화면을 멈추지 않고. 일꾼이 실패하면 오류로 끝남 (화면에서 다시 계산하지 않음) */
 export function fineTerrainAsync(n: NgiiData | null, center: [number, number], half: number): Promise<TerrainGrid | null> {
   if (!n) return Promise.resolve(null)
   const key = fineKey(n, center, half)
@@ -50,20 +55,33 @@ export function fineTerrainAsync(n: NgiiData | null, center: [number, number], h
   if (hit !== undefined) return Promise.resolve(hit)
   const p0 = pending.get(key)
   if (p0) return p0
-  const w = getWorker()
-  if (!w) return Promise.resolve(fineTerrainCached(n, center, half))
   const id = ++seq
   const p = new Promise<TerrainGrid | null>((resolve, reject) => {
+    let w: Worker
+    try {
+      w = getWorker()
+    } catch (e) {
+      console.error(e)
+      reject(fineWorkerError(workerLoadFailed('2m 지형')))
+      return
+    }
     waiting.set(id, { resolve, reject })
     const job: FineJob = { id, n, center, half }
-    w.postMessage(job)
+    try {
+      w.postMessage(job)
+    } catch (e) {
+      waiting.delete(id)
+      reject(fineWorkerError(e instanceof Error ? e.message : String(e)))
+    }
   })
     .then((grid) => {
       fineCachePut(key, grid)
       return fineCacheGet(key) ?? null
     })
-    // 일꾼에서 실패하면 화면에서 한 번 더 (예전과 같은 결과·오류)
-    .catch(() => fineTerrainCached(n, center, half))
+    .catch((e: unknown) => {
+      console.error(e)
+      throw e
+    })
     .finally(() => pending.delete(key))
   pending.set(key, p)
   return p

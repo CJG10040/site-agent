@@ -361,7 +361,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
             <span className="muted small">그리는 동안에도 화면을 쓸 수 있습니다</span>
           </div>
         ) : drawError ? (
-          <span className="error">도판을 그리지 못했습니다: {drawError}</span>
+          <span className="error">{drawError}</span>
         ) : restoring ? (
           <span className="muted">그려 둔 도판을 불러오는 중… {visibleIds.filter((id) => panels[id]).length}장</span>
         ) : stopped && toDraw.length ? (

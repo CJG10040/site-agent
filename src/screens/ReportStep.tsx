@@ -281,7 +281,7 @@ export default function ReportStep({ project, update, config }: Props) {
               <progress max={diagramProgress?.total || 1} value={diagramProgress && diagramProgress.total > 0 ? diagramProgress.done : 0} aria-label="도판 생성 진행도" />
             </div>
           ) : diagramError ? (
-            <span className="error">도판을 그리지 못했습니다: {diagramError}</span>
+            <span className="error">{diagramError}</span>
           ) : (
             <span>
               {view === 'board' ? '보드' : '리포트'}에 넣을 <strong>도판 {diagramStale.length}장</strong>을 그려야 합니다
