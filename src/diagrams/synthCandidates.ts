@@ -251,6 +251,27 @@ function chainRoads(roads: Road[], xy: (lon: number, lat: number) => XY): { line
     const L = dist(a, b) || 1
     return [(b[0] - a[0]) / L, (b[1] - a[1]) / L]
   }
+  // 길 끝점 칸 (3m) — 이어질 길을 모든 길이 아니라 끝점이 가까운 길에서만 찾음 (2026-12-13, 반경 1km 길 7천 개에서 0.1초).
+  // 찾는 차례는 예전과 같음(길 번호 순, 정방향 먼저) — 기울기가 같은 두 길 중 고르는 것도 같음
+  const CELL = 3
+  const ends = new Map<number, number[]>()
+  const cellKey = (x: number, y: number) => Math.floor(x / CELL) * 1048576 + Math.floor(y / CELL)
+  lines.forEach((o, j) => {
+    if (o.length < 2) return
+    for (const q of [o[0], o[o.length - 1]]) {
+      const k = cellKey(q[0], q[1])
+      const l = ends.get(k)
+      if (!l) ends.set(k, [j])
+      else if (l[l.length - 1] !== j) l.push(j)
+    }
+  })
+  const nearEnds = (tip: XY): number[] => {
+    const out = new Set<number>()
+    const cx = Math.floor(tip[0] / CELL)
+    const cy = Math.floor(tip[1] / CELL)
+    for (let i = cx - 1; i <= cx + 1; i++) for (let k = cy - 1; k <= cy + 1; k++) for (const j of ends.get(i * 1048576 + k) ?? []) out.add(j)
+    return [...out].sort((a, b) => a - b)
+  }
   const memo = new Map<number, Chain>()
   const chainOf = (start: number): Chain => {
     const hit = memo.get(start)
@@ -265,8 +286,9 @@ function chainRoads(roads: Road[], xy: (lon: number, lat: number) => XY): { line
         let best = -1
         let bestRev = false
         let bestCos = Math.cos((40 * Math.PI) / 180)
-        lines.forEach((o, j) => {
-          if (used.has(j) || o.length < 2 || !sameW(roads[j].width, w)) return
+        for (const j of nearEnds(tip)) {
+          const o = lines[j]
+          if (used.has(j) || o.length < 2 || !sameW(roads[j].width, w)) continue
           for (const rev of [false, true]) {
             const s = rev ? o[o.length - 1] : o[0]
             if (dist(s, tip) > 3) continue
@@ -279,7 +301,7 @@ function chainRoads(roads: Road[], xy: (lon: number, lat: number) => XY): { line
               bestRev = rev
             }
           }
-        })
+        }
         if (best < 0) break
         used.add(best)
         const seq = bestRev ? [...lines[best]].reverse() : lines[best]
@@ -291,6 +313,81 @@ function chainRoads(roads: Road[], xy: (lon: number, lat: number) => XY): { line
     return ch
   }
   return { lines, chainOf }
+}
+
+/** 같은 도판 자료의 길 계산 (두 스케일·지형 분석 전후로 여러 번 불려도 한 번만 — 2026-12-13) */
+interface RoadCache {
+  lines: XY[][]
+  chainOf: (i: number) => Chain
+  /** 대지 중심에서 길까지 (평면 m) */
+  dc: Float64Array
+  /** 대지 경계까지 정확한 거리(turf) — 잰 것만, 아직이면 NaN */
+  ds: Float64Array
+  /** 정확한 거리가 이보다 짧을 수 없음 (상자 사이 평면 거리에서 10% + 10m 뺌 — 옹벽과 같은 어림) */
+  lb: Float64Array
+}
+const roadCache = new WeakMap<DiagramData, RoadCache>()
+
+function roadCacheOf(d: DiagramData, xy: (lon: number, lat: number) => XY): RoadCache {
+  const hit = roadCache.get(d)
+  if (hit) return hit
+  const { lines, chainOf } = chainRoads(d.roads, xy)
+  const n = d.roads.length
+  const siteBox = boxOf((d.boundary.type === 'Polygon' ? d.boundary.coordinates : d.boundary.coordinates.flat()).flat().map(([lon, lat]) => xy(lon, lat)))
+  const dc = new Float64Array(n)
+  const lb = new Float64Array(n)
+  d.roads.forEach((r, i) => {
+    dc[i] = lines[i].length ? nearestOnLine([0, 0], lines[i]).d : Infinity
+    const parts = r.geom.type === 'LineString' ? [r.geom.coordinates] : r.geom.coordinates
+    const pts = parts.flat().map(([lon, lat]) => xy(lon, lat))
+    lb[i] = pts.length ? (boxGap(boxOf(pts), siteBox) - 10) / 1.1 : -Infinity
+  })
+  const c: RoadCache = { lines, chainOf, dc, ds: new Float64Array(n).fill(NaN), lb }
+  roadCache.set(d, c)
+  return c
+}
+
+/** 대지 경계까지 정확한 거리 (한 번만 잼, 도형이 이상하면 Infinity) */
+function exactDs(d: DiagramData, c: RoadCache, i: number): number {
+  if (Number.isNaN(c.ds[i])) {
+    let v = Infinity
+    try {
+      v = lineToAreaDistanceM(d.roads[i].geom, d.boundary)
+    } catch {
+      /* 도형이 이상하면 뺌 */
+    }
+    c.ds[i] = v
+  }
+  return c.ds[i]
+}
+
+/**
+ * [...items].sort((a, b) => 폭 큰 순 || 거리 가까운 순)과 같은 차례로 하나씩 — 정확한 거리는 필요한 만큼만 잼.
+ * 아직 안 잰 길은 최소 거리(lb)로 견줘, 잰 것 중 가장 가까운 것이 안 잰 어느 길보다도 확실히 가까울 때 내놓음. 거리까지 같으면 원래 차례(안정 정렬)
+ */
+export function* byWidthThenDistance<T extends { r: Road; i: number }>(items: T[], ds: (x: T) => number, lb: (x: T) => number): Generator<T> {
+  const byW = new Map<number, { x: T; pos: number }[]>()
+  items.forEach((x, pos) => {
+    const w = x.r.width ?? 0
+    const g = byW.get(w)
+    if (g) g.push({ x, pos })
+    else byW.set(w, [{ x, pos }])
+  })
+  for (const w of [...byW.keys()].sort((a, b) => b - a)) {
+    const todo = byW.get(w)!.sort((a, b) => lb(a.x) - lb(b.x) || a.pos - b.pos)
+    const known: { x: T; pos: number; d: number }[] = []
+    let k = 0
+    while (k < todo.length || known.length) {
+      let best = -1
+      for (let i = 0; i < known.length; i++) if (best < 0 || known[i].d < known[best].d || (known[i].d === known[best].d && known[i].pos < known[best].pos)) best = i
+      if (k < todo.length && (best < 0 || !(known[best].d < lb(todo[k].x)))) {
+        known.push({ ...todo[k], d: ds(todo[k].x) })
+        k++
+        continue
+      }
+      yield known.splice(best, 1)[0].x
+    }
+  }
 }
 
 // ───────────────────────── 후보 ─────────────────────────
@@ -448,23 +545,30 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
 
   // ── 이동: 길
   const roads = d.roads
-  const { lines, chainOf } = chainRoads(roads, P.xy)
-  // 대지 경계까지 거리(turf, 느림)는 반경 안 길만 잼 (2026-12-13 — 모든 길을 재서 탭을 열 때 멈췄음. 결과는 같음)
+  const rc = roadCacheOf(d, P.xy)
+  const { chainOf } = rc
+  // 대지 경계까지 정확한 거리(turf, 느림)는 반경 안 길 중 쓰일 수 있는 것만, 한 번만 잼 (2026-12-13 — 결과는 같음)
   const near = roads
-    .map((r, i) => ({ r, i, ds: Infinity, dc: lines[i].length ? nearestOnLine([0, 0], lines[i]).d : Infinity }))
-    .filter((x) => x.dc <= R * 0.75)
-  for (const x of near) {
-    try {
-      x.ds = lineToAreaDistanceM(x.r.geom, d.boundary)
-    } catch {
-      /* 도형이 이상하면 뺌 */
-    }
-  }
+    .map((r, i) => ({
+      r,
+      i,
+      lb: rc.lb[i],
+      get ds() {
+        return exactDs(d, rc, i)
+      },
+    }))
+    .filter((x) => rc.dc[x.i] <= R * 0.75)
+  /** 거리가 lim 안인 길 (확실히 먼 길은 재지 않음) */
+  const within = (x: (typeof near)[number], lim: number) => x.lb <= lim && x.ds <= lim
   if (!roads.length) groups.이동.missing.push({ text: "차량 흐름·입구 — ④ 공간정보에서 '도로'를 모으면 나옴", scale: 'both' })
 
   // 차량 흐름: 대지 가까운 넓은 길 (폭 12m 이상), 한 길은 한 번만
   const usedChain = new Set<Chain>()
-  for (const x of [...near].filter((x) => (x.r.width ?? 0) >= 12).sort((a, b) => (b.r.width ?? 0) - (a.r.width ?? 0) || a.ds - b.ds)) {
+  for (const x of byWidthThenDistance(
+    near.filter((x) => (x.r.width ?? 0) >= 12),
+    (x) => x.ds,
+    (x) => x.lb,
+  )) {
     if (groups.이동.items.filter((c) => c.key.startsWith('car:')).length >= 3) break
     const ch = chainOf(x.i)
     if (usedChain.has(ch)) continue
@@ -487,7 +591,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
   }
 
   // 대지에 닿는 길의 입구 후보 (경계에서 길과 가장 가까운 곳)
-  const adj = near.filter((x) => x.ds <= (x.r.width ?? 4) / 2 + 8).sort((a, b) => (b.r.width ?? 0) - (a.r.width ?? 0))
+  const adj = near.filter((x) => within(x, (x.r.width ?? 4) / 2 + 8)).sort((a, b) => (b.r.width ?? 0) - (a.r.width ?? 0))
   const usedEntry = new Set<Chain>()
   for (const x of adj) {
     if (groups.이동.items.filter((c) => c.key.startsWith('entry:')).length >= 3) break
@@ -537,7 +641,7 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
 
   // 빠른 차가 다니는 길의 소음 (폭 20m 이상, 대지에서 150m 안)
   const usedNoise = new Set<Chain>()
-  for (const x of [...near].filter((x) => (x.r.width ?? 0) >= 20 && x.ds <= 150).sort((a, b) => a.ds - b.ds || (b.r.width ?? 0) - (a.r.width ?? 0))) {
+  for (const x of [...near].filter((x) => (x.r.width ?? 0) >= 20 && within(x, 150)).sort((a, b) => a.ds - b.ds || (b.r.width ?? 0) - (a.r.width ?? 0))) {
     if (groups.이동.items.filter((c) => c.key.startsWith('noise:')).length >= 2) break
     const ch = chainOf(x.i)
     if (usedNoise.has(ch)) continue
@@ -822,7 +926,12 @@ export function synthCandidates(d: DiagramData, o: CandOpts): CandGroupOut[] {
       seen.add(ch)
       const pl = clipToCircle(ch.pl, R * 0.9)
       if (pl.length < 2) continue
-      const hit = stores.map((st) => ({ st, q: nearestOnLine(st.xy, pl) })).filter((h) => h.q.d <= 25)
+      // 길 상자 + 25m 밖의 가게는 25m 안일 수 없음 — 그 안의 가게만 잼 (2026-12-13, 가게 수 × 길 수만큼 재느라 느렸음. 차례·결과 같음)
+      const [bx0, by0, bx1, by1] = boxOf(pl)
+      const hit = stores
+        .filter((st) => st.xy[0] >= bx0 - 25 && st.xy[0] <= bx1 + 25 && st.xy[1] >= by0 - 25 && st.xy[1] <= by1 + 25)
+        .map((st) => ({ st, q: nearestOnLine(st.xy, pl) }))
+        .filter((h) => h.q.d <= 25)
       if (hit.length < 3) continue
       // 가게가 늘어선 구간만 (앞뒤 10m)
       const s0 = Math.max(0, Math.min(...hit.map((h) => h.q.s)) - 10)

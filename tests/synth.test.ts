@@ -1,13 +1,13 @@
 // 종합 다이어그램 2판 남은 것 (2026-12-12): 분석 후보 뽑기 · 손그림 선 · 주장·핵심 발견 · 저장·옮기기.
 // 자료는 모두 지어낸 가짜 대지(tests/fixtures) — 국토지리정보원·유스퀘어 자료 아님.
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
-import { buildDiagramData, type DiagramData, type NgiiData } from '../src/diagrams/data'
+import { buildDiagramData, type DiagramData, type NgiiData, type Road } from '../src/diagrams/data'
 import { DEFAULT_RULES } from '../src/diagrams/panelRules'
 import { runPanelJob, type PanelReply } from '../src/diagrams/panelWork'
 import { DEFAULT_SETTINGS, renderPanel } from '../src/diagrams/render'
 import { sketchSvg } from '../src/diagrams/sketch'
 import { statementOf, SYNTH_DEFAULT, SYNTH_PANEL, synthCtxFrom } from '../src/diagrams/synth'
-import { insertedKeys, synthCandidates, type SynthCandidate } from '../src/diagrams/synthCandidates'
+import { byWidthThenDistance, insertedKeys, synthCandidates, type SynthCandidate } from '../src/diagrams/synthCandidates'
 import { buildSynthPrompt, findingsFromAnswer, parseSynthAnswer } from '../src/diagrams/synthPrompt'
 import { synthItemsSvg } from '../src/diagrams/synthSymbols'
 import { makeFrame } from '../src/diagrams/frame'
@@ -518,5 +518,32 @@ describe('다른 스케일 후보도 지금 탭에', () => {
     const items: SynthItem[] = [{ ...wideItem, id: 'w1' }]
     expect(insertedKeys(items, 'wide').has(entry.key)).toBe(true)
     expect(insertedKeys(items, 'site').has(entry.key)).toBe(false)
+  })
+})
+
+// 2026-12-13 남은 화면 멈춤: 차량 흐름 후보를 고르는 차례 — 정확한 거리는 필요한 만큼만 재도 '폭 큰 순 → 거리 가까운 순(같으면 원래 차례)' 정렬과 같아야 함
+describe('폭·거리 차례 (byWidthThenDistance)', () => {
+  test('무작위 길 300개(폭·거리 같은 것 섞음)에서 모두 정렬한 차례와 같고, 먼 길은 거리를 재지 않음', () => {
+    let seed = 11
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      return seed / 2 ** 32
+    }
+    for (let run = 0; run < 20; run++) {
+      const items = Array.from({ length: 300 }, (_, i) => {
+        const ds = Math.floor(rnd() * 40) * 5 // 같은 거리 많이
+        return { i, r: { width: [12, 15, 20, 20, 30][Math.floor(rnd() * 5)] } as unknown as Road, ds, lb: ds - rnd() * 20 }
+      })
+      const want = [...items].sort((a, b) => (b.r.width ?? 0) - (a.r.width ?? 0) || a.ds - b.ds).map((x) => x.i)
+      const asked = new Set<number>()
+      const got: number[] = []
+      for (const x of byWidthThenDistance(items, (x) => (asked.add(x.i), x.ds), (x) => x.lb)) got.push(x.i)
+      expect(got).toEqual(want)
+      // 앞의 몇 개만 꺼내면 거리도 몇 개만 잼
+      asked.clear()
+      const it = byWidthThenDistance(items, (x) => (asked.add(x.i), x.ds), (x) => x.lb)
+      for (let k = 0; k < 3; k++) it.next()
+      expect(asked.size).toBeLessThan(items.length / 2)
+    }
   })
 })
