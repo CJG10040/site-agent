@@ -166,28 +166,63 @@ async function fromNgii(cx: number, cy: number, radiusM: number, manifest: Terra
 const MAPTERHORN = (z: number, x: number, y: number) => `https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`
 const TERRARIUM = (z: number, x: number, y: number) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`
 
+/**
+ * 공개 지형 타일 → 10m 격자. 줄마다 필요한 타일을 함께 받고, 25ms마다 한 번 쉼 (2026-12-13 — 예전엔 칸마다 await해
+ * 반경 3km 환경 계산 격자(42만 칸)에서 한 번에 0.22초 화면이 멈췄음). 칸 값은 예전과 같은 식.
+ */
 async function fromTerrarium(cx: number, cy: number, radiusM: number, url = TERRARIUM, z = 15) {
   const g = emptyGrid(cx, cy, radiusM, 150)
   const n = 2 ** z
-  const tiles = new Map<string, Promise<ImageData | null>>()
+  const tiles = new Map<number, Promise<ImageData | null>>()
+  const got = new Map<number, ImageData | null>()
   const lonLatAt = (col: number, row: number) => utmkToWgs84(g.x0 + (col + 0.5) * 10, g.y0 - (row + 0.5) * 10)
-  for (let row = 0; row < g.ny; row++)
+  const fxs = new Float64Array(g.nx)
+  const fys = new Float64Array(g.nx)
+  const keys = new Float64Array(g.nx)
+  let t0 = performance.now()
+  for (let row = 0; row < g.ny; row++) {
+    const wait: Promise<ImageData | null>[] = []
     for (let col = 0; col < g.nx; col++) {
       const [lon, lat] = lonLatAt(col, row)
       const fx = ((lon + 180) / 360) * n
       const fy = ((1 - Math.log(Math.tan((lat * Math.PI) / 180) + 1 / Math.cos((lat * Math.PI) / 180)) / Math.PI) / 2) * n
       const tx = Math.floor(fx)
       const ty = Math.floor(fy)
-      const k = `${tx}/${ty}`
-      if (!tiles.has(k)) tiles.set(k, decode(url(z, tx, ty)))
-      const img = await tiles.get(k)!
+      const k = tx * n + ty
+      fxs[col] = fx
+      fys[col] = fy
+      keys[col] = k
+      if (!tiles.has(k)) {
+        const p = decode(url(z, tx, ty)).then((img) => {
+          got.set(k, img)
+          return img
+        })
+        tiles.set(k, p)
+      }
+      if (!got.has(k)) wait.push(tiles.get(k)!)
+    }
+    if (wait.length) {
+      await Promise.all(wait)
+      t0 = performance.now()
+    }
+    for (let col = 0; col < g.nx; col++) {
+      const img = got.get(keys[col])
       if (!img) continue
+      const fx = fxs[col]
+      const fy = fys[col]
+      const tx = Math.floor(fx)
+      const ty = Math.floor(fy)
       const w = img.width
       const px = Math.min(w - 1, Math.floor((fx - tx) * w))
       const py = Math.min(w - 1, Math.floor((fy - ty) * w))
       const q = (py * w + px) * 4
       g.z[row * g.nx + col] = img.data[q] * 256 + img.data[q + 1] + img.data[q + 2] / 256 - 32768
     }
+    if (performance.now() - t0 > 25) {
+      await new Promise((r) => setTimeout(r, 0))
+      t0 = performance.now()
+    }
+  }
   return g
 }
 

@@ -71,9 +71,17 @@ export interface PartRecord {
   /** `${projectId}|${key}` */
   id: string
   projectId: string
-  key: HeavyKey
+  /** 'designs' · 수집 원자료는 갈래마다 'collected:<갈래>' (2026-12-13) — 예전 판은 'collected' 하나에 통째로 */
+  key: HeavyKey | `${typeof LAYER_PREFIX}${string}`
   value: unknown
 }
+
+/**
+ * 수집 원자료는 갈래(레이어)마다 따로 씀 (2026-12-13 남은 화면 멈춤): 예전엔 갈래 하나만 바뀌어도(환경 계산 결과를 넣는 등)
+ * 건물 2만 동을 포함한 원자료 전체를 다시 써서 저장할 때마다 0.14초 멈췄음. 이제 바뀐 갈래만, 큰 갈래도 하나씩 나눠 씀.
+ * 예전 판('collected' 한 칸)은 읽을 때 그대로 쓰고, 다음 저장 때 갈래마다 나눠 쓰고 지움.
+ */
+const LAYER_PREFIX = 'collected:'
 
 /** 따로 저장하는 큰 갈래 */
 const HEAVY = ['collected', 'designs'] as const
@@ -153,7 +161,14 @@ db.version(7)
   })
 
 /** 프로젝트마다 마지막으로 저장소와 맞춘 큰 갈래 (같은 물건이면 다시 쓰지 않음) */
-const savedHeavy = new Map<string, Partial<Record<HeavyKey, unknown>>>()
+interface Saved {
+  designs?: unknown
+  /** 저장소에 갈래마다 있는 수집 원자료 (갈래 이름 → 그때의 물건) */
+  layers: Record<string, unknown>
+  /** 예전 판 'collected' 한 칸이 아직 있음 */
+  legacy: boolean
+}
+const savedHeavy = new Map<string, Saved>()
 
 export interface ProjectSummary {
   id: string
@@ -184,9 +199,16 @@ export async function getProject(id: string): Promise<Project | undefined> {
   )
   if (!rec) return undefined
   const p = { ...rec } as unknown as Record<string, unknown>
-  for (const part of parts) p[part.key] = part.value
-  if (!p.collected) p.collected = {}
-  savedHeavy.set(id, Object.fromEntries(HEAVY.map((k) => [k, p[k]])))
+  let legacy: Record<string, unknown> | null = null
+  const layers: Record<string, unknown> = {}
+  for (const part of parts) {
+    if (part.key === 'collected') legacy = (part.value as Record<string, unknown> | null) ?? {}
+    else if (part.key.startsWith(LAYER_PREFIX)) layers[part.key.slice(LAYER_PREFIX.length)] = part.value
+    else p[part.key] = part.value
+  }
+  // 갈래마다 쓴 것이 예전 한 칸보다 새것
+  p.collected = { ...(legacy ?? {}), ...layers }
+  savedHeavy.set(id, { designs: p.designs, layers, legacy: legacy !== null })
   return p as unknown as Project
 }
 
@@ -194,17 +216,40 @@ export async function putProject(project: Project): Promise<void> {
   const rec = project as unknown as Record<string, unknown>
   const light: Record<string, unknown> = { ...rec }
   for (const k of HEAVY) delete light[k]
-  const prev = savedHeavy.get(project.id)
-  const changed = HEAVY.filter((k) => !prev || !(k in prev) || prev[k] !== rec[k])
+  const id = project.id
+  const prev = savedHeavy.get(id)
+  const collected = (rec.collected ?? {}) as Record<string, unknown>
   await db.transaction('rw', [db.projects, db.parts], async () => {
     await db.projects.put(light as unknown as Project)
-    for (const k of changed) {
-      if (rec[k] === undefined) await db.parts.delete(`${project.id}|${k}`)
-      else await db.parts.put({ id: `${project.id}|${k}`, projectId: project.id, key: k, value: rec[k] })
+    if (!prev || !('designs' in prev) || prev.designs !== rec.designs) {
+      if (rec.designs === undefined) await db.parts.delete(`${id}|designs`)
+      else await db.parts.put({ id: `${id}|designs`, projectId: id, key: 'designs', value: rec.designs })
     }
+    // 저장소에 있는 갈래: 맞춰 둔 적이 없으면 저장소에서 읽어 봄
+    let stored: Record<string, unknown>
+    let legacy: boolean
+    if (prev) {
+      stored = prev.layers
+      legacy = prev.legacy
+    } else {
+      const keys = (await db.parts.where('projectId').equals(id).primaryKeys()) as string[]
+      stored = {}
+      for (const k of keys) if (k.startsWith(`${id}|${LAYER_PREFIX}`)) stored[k.slice(`${id}|${LAYER_PREFIX}`.length)] = NOT_SAME
+      legacy = keys.includes(`${id}|collected`)
+    }
+    // 바뀐 갈래만 (큰 갈래도 하나씩 — 한 번에 원자료 전체를 복사하지 않음)
+    for (const [k, v] of Object.entries(collected)) {
+      if (stored[k] === v && k in stored) continue
+      await db.parts.put({ id: `${id}|${LAYER_PREFIX}${k}`, projectId: id, key: `${LAYER_PREFIX}${k}`, value: v })
+    }
+    for (const k of Object.keys(stored)) if (!(k in collected)) await db.parts.delete(`${id}|${LAYER_PREFIX}${k}`)
+    if (legacy) await db.parts.delete(`${id}|collected`)
   })
-  savedHeavy.set(project.id, Object.fromEntries(HEAVY.map((k) => [k, rec[k]])))
+  savedHeavy.set(id, { designs: rec.designs, layers: { ...collected }, legacy: false })
 }
+
+/** 저장소 내용을 모르는 갈래 (늘 다시 씀) */
+const NOT_SAME = Symbol('다시 씀')
 
 /**
  * '과거와 현재' 단계를 없앰 (2026-12-12 사용자 결정: 굳이 필요 없음) — 예전에 그 단계에서 올린 옛 항공사진과
