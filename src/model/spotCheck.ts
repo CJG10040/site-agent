@@ -84,11 +84,21 @@ export interface ContourDrop {
   len: number
 }
 
+/**
+ * 칸 번호 → 숫자 열쇠 (2026-12-13: 글자 열쇠 `${i},${j}`를 점 수십만 개마다 만들어 처음 한 번이 1초 넘게 걸렸음).
+ * |gy| < 2^19 (위도 90° ÷ 60m ≈ 16만)이라 겹치지 않음
+ */
+const cellKey = (i: number, j: number) => i * 1048576 + j
+
 interface Index {
   kx: number
   ky: number
-  cells: Map<string, Ev[]>
+  cells: Map<number, Ev[]>
+  /** 증거 id 수 (같은 id를 한 번만 세는 표의 크기) */
+  nIds: number
   walls: Wall[]
+  /** 칸마다 30m 안에 들 수 있는 옹벽 (2026-12-13: 점마다 모든 옹벽과 거리를 재 처음 한 번이 1초 걸렸음) */
+  wallCells: Map<number, Wall[]>
   decks: Deck[]
   /** 높이 오타로 뺀 등고선 — 증거 id · 모은 목록에서 몇 번째 */
   dead: Set<number>
@@ -118,9 +128,9 @@ function indexOf(project: Project, ctx: PickCtx): Index | null {
   if (cache?.key === key) return cache.idx
   const kx = 111320 * Math.cos((lat0 * Math.PI) / 180)
   const ky = 110574
-  const cells = new Map<string, Ev[]>()
+  const cells = new Map<number, Ev[]>()
   const put = (e: Ev) => {
-    const k = `${Math.floor(e.x / CELL)},${Math.floor(e.y / CELL)}`
+    const k = cellKey(Math.floor(e.x / CELL), Math.floor(e.y / CELL))
     const a = cells.get(k)
     if (a) a.push(e)
     else cells.set(k, [e])
@@ -165,6 +175,27 @@ function indexOf(project: Project, ctx: PickCtx): Index | null {
     if (!(h > 0.3)) continue
     for (const l of linesOf(f.geometry)) if (l.length > 1) walls.push({ pts: l.map((p) => [p[0] * kx, p[1] * ky] as [number, number]), h })
   }
+  // 옹벽 둘레 상자 + 30m가 걸치는 칸마다 그 옹벽을 넣어 둠 — 30m 밖 옹벽은 어차피 세지 않으므로 결과는 같음
+  const wallCells = new Map<number, Wall[]>()
+  for (const w of walls) {
+    let x0 = Infinity
+    let y0 = Infinity
+    let x1 = -Infinity
+    let y1 = -Infinity
+    for (const [x, y] of w.pts) {
+      if (x < x0) x0 = x
+      if (x > x1) x1 = x
+      if (y < y0) y0 = y
+      if (y > y1) y1 = y
+    }
+    for (let j = Math.floor((y0 - WALL_R) / CELL); j <= Math.floor((y1 + WALL_R) / CELL); j++)
+      for (let i = Math.floor((x0 - WALL_R) / CELL); i <= Math.floor((x1 + WALL_R) / CELL); i++) {
+        const k = cellKey(i, j)
+        const a = wallCells.get(k)
+        if (a) a.push(w)
+        else wallCells.set(k, [w])
+      }
+  }
   // 다리·고가 상판 위 표고점은 땅이 아니라 상판 높이 — 땅 만들기에서는 따로 빼고(structureZones), 3D·DXF 높이 글자로는 맞는 값이라 그대로 둠
   const decks: Deck[] = []
   for (const f of fs('bridge')) {
@@ -178,22 +209,25 @@ function indexOf(project: Project, ctx: PickCtx): Index | null {
       decks.push({ bb: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], rings })
     }
   }
-  const idx: Index = { kx, ky, cells, walls, decks, dead: new Set(), deadAt: new Set(), contoursDropped: [] }
+  const idx: Index = { kx, ky, cells, nIds: id, walls, wallCells, decks, dead: new Set(), deadAt: new Set(), contoursDropped: [] }
   judgeContours(idx, lines)
   cache = { key, idx }
   return idx
 }
 
-/** 30m 안 가장 높은 옹벽·석축 높이 */
-function wallHAt(walls: Wall[], x: number, y: number): number {
+/** 30m 안 가장 높은 옹벽·석축 높이 (그 점의 칸에 넣어 둔 옹벽만 봄) */
+function wallHAt(idx: Index, x: number, y: number): number {
   let h = 0
-  for (const w of walls) if (w.h > h && segDist(x, y, w.pts) <= WALL_R) h = w.h
+  for (const w of idx.wallCells.get(cellKey(Math.floor(x / CELL), Math.floor(y / CELL))) ?? []) if (w.h > h && segDist(x, y, w.pts) <= WALL_R) h = w.h
   return h
 }
 
 /** 높이 오타 등고선 고르기 (맨 위 설명) — idx.dead·deadAt·contoursDropped를 채움 */
 function judgeContours(idx: Index, lines: Line[]) {
-  const { cells, walls, dead } = idx
+  const { cells, dead } = idx
+  // 한 번 본 등고선 id 표시 (Set 대신 — 같은 결과, 점마다 Set을 만들지 않게)
+  const seenAt = new Int32Array(idx.nIds)
+  let stamp = 0
   /** 그 선이 튀면 가장 가까운 쪽 끝 증거 높이(평균), 아니면 null */
   const judge = (ln: Line): number | null => {
     const step = Math.max(1, Math.floor(ln.pts.length / 30))
@@ -209,27 +243,36 @@ function judgeContours(idx: Index, lines: Line[]) {
       let nLines = 0
       for (const R of [CONTOUR_R, CONTOUR_R_WIDE]) {
         const r = Math.ceil(R / CELL)
-        const ids = new Set<number>()
+        stamp++
+        let ids = 0
         mx = -Infinity
         mn = Infinity
         for (let j = gy - r; j <= gy + r; j++)
-          for (let i = gx - r; i <= gx + r; i++)
-            for (const e of cells.get(`${i},${j}`) ?? []) {
+          for (let i = gx - r; i <= gx + r; i++) {
+            const es = cells.get(cellKey(i, j))
+            if (!es) continue
+            for (const e of es) {
               // 같은 높이 선(자기 자신·조각·같은 오타)과 이미 뺀 선은 증거가 아님
               if (e.z === ln.z || dead.has(e.id)) continue
-              if (Math.hypot(e.x - x, e.y - y) > R) continue
+              const ex = e.x - x
+              const ey = e.y - y
+              if (ex > R || ex < -R || ey > R || ey < -R || Math.hypot(ex, ey) > R) continue
               if (e.z > mx) mx = e.z
               if (e.z < mn) mn = e.z
-              if (e.c) ids.add(e.id)
+              if (e.c && seenAt[e.id] !== stamp) {
+                seenAt[e.id] = stamp
+                ids++
+              }
             }
-        nLines = ids.size
+          }
+        nLines = ids
         if (nLines >= 2) break
       }
       // 다른 등고선이 2줄 안 되면 판단하지 않음 (표고점만으로는 등고선을 빼지 않음)
       if (nLines < 2) continue
       seen++
       const jump = mn > ln.z ? mn - ln.z : mx < ln.z ? ln.z - mx : 0
-      const wallNeed = wallHAt(walls, x, y) + 1.5
+      const wallNeed = wallHAt(idx, x, y) + 1.5
       const need = Math.max(CONTOUR_JUMP, wallNeed)
       // 0m 선은 둘레가 모두 20m 넘게 높으면 평평하지 않아도 튐 — 진짜 0m(바닷가)는 60m 안에 5·10·15m 선이 있음
       const zeroGap = ln.z === 0 && mn > Math.max(2 * CONTOUR_JUMP, wallNeed)
@@ -314,7 +357,9 @@ export function checkSpots(project: Project, ctx: PickCtx, spots: Feat[]): SpotC
   const pts = spots.filter((f) => f.geometry?.type === 'Point')
   const idx = pts.length ? indexOf(project, ctx) : null
   if (!idx) return { keep: spots, dropped: [] }
-  const { kx, ky, cells, walls, decks, dead } = idx
+  const { kx, ky, cells, decks, dead } = idx
+  const seenAt = new Int32Array(idx.nIds)
+  let stamp = 0
   const onDeck = (x: number, y: number) =>
     decks.some((d) => {
       if (x < d.bb[0] - 2 || x > d.bb[2] + 2 || y < d.bb[1] - 2 || y > d.bb[3] + 2) return false
@@ -346,26 +391,36 @@ export function checkSpots(project: Project, ctx: PickCtx, spots: Feat[]): SpotC
     let maxE = -Infinity
     let minE = Infinity
     let nearest = Infinity
-    const ids = new Set<number>()
+    stamp++
+    let ids = 0
     for (let j = gy - r; j <= gy + r; j++)
-      for (let i = gx - r; i <= gx + r; i++)
-        for (const e of cells.get(`${i},${j}`) ?? []) {
-          const d = Math.hypot(e.x - x, e.y - y)
+      for (let i = gx - r; i <= gx + r; i++) {
+        const es = cells.get(cellKey(i, j))
+        if (!es) continue
+        for (const e of es) {
+          const ex = e.x - x
+          const ey = e.y - y
+          if (ex > SPOT_CHECK_R || ex < -SPOT_CHECK_R || ey > SPOT_CHECK_R || ey < -SPOT_CHECK_R) continue
+          const d = Math.hypot(ex, ey)
           if (d > SPOT_CHECK_R) continue
           // 자기 자신·겹친 같은 점, 높이 오타로 뺀 등고선은 증거가 아님
           if ((d < 1 && Math.abs(e.z - z) < 0.05) || dead.has(e.id)) continue
-          ids.add(e.id)
+          if (seenAt[e.id] !== stamp) {
+            seenAt[e.id] = stamp
+            ids++
+          }
           if (e.z + e.tol >= z) hiOk = true
           if (e.z - e.tol <= z) loOk = true
           if (e.z > maxE) maxE = e.z
           if (e.z < minE) minE = e.z
           if (d < nearest) nearest = d
         }
-    if (ids.size < 2 || (hiOk && loOk) || !Number.isFinite(z)) {
+      }
+    if (ids < 2 || (hiOk && loOk) || !Number.isFinite(z)) {
       keep.push(f)
       continue
     }
-    const wallH = wallHAt(walls, x, y)
+    const wallH = wallHAt(idx, x, y)
     const need = Math.max(SPOT_JUMP, wallH + 1.5)
     const jump = !hiOk ? z - maxE : minE - z
     const spread = maxE - minE
