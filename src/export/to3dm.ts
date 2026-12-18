@@ -1,9 +1,10 @@
-// 라이노 .3dm 쓰기 — rhino3dm(MIT, McNeel)을 내보낼 때만 불러온다 (wasm 약 2.7MB).
+// 라이노 .3dm 쓰기 — rhino3dm(MIT, McNeel)을 내보낼 때만 불러온다 (wasm 약 2.7MB, 브라우저가 되면 64비트판 약 2.8MB).
 // 레이어: 정보 / 대지 경계 / 건물(대지 안·주변·층수 모름) / 지형(면·등고선·계곡선) / 도로(면·중심선) / 필지 / 공원·녹지 / 하천
 // 지면에 놓이는 선·면은 지형 높이를 따라 얹는다(조금 띄움). 지구 위치(Earth Anchor)에 원점의 경위도·해발을 적는다.
 
 import type { RhinoModule } from 'rhino3dm'
 import wasmUrl from 'rhino3dm/rhino3dm.wasm?url'
+import wasm64Url from 'rhino3dm/wasm64/rhino3dm.wasm?url'
 import { dashesOf, densify, modelNotes, offsetLine, triangulate, type Poly, type SiteModel, type XY } from './siteModel'
 import { gableGeometry, parapetGeometry, ROOF_LABEL } from './roofs'
 import { WALK_EDGE } from './streetDetail'
@@ -144,10 +145,83 @@ export function free(o: unknown) {
 }
 
 let rhinoP: Promise<RhinoModule> | null = null
+let rhinoBits: 32 | 64 = 32
 
+/**
+ * 브라우저가 64비트 wasm 메모리(memory64)를 아는지 — 메모리 한 칸만 있는 아주 작은 모듈로 물어봄.
+ * 크롬·엣지 133+, 파이어폭스 134+는 됨, 사파리는 아직 안 됨 (2026-12)
+ */
+export function hasWasm64(): boolean {
+  try {
+    return typeof WebAssembly === 'object' && WebAssembly.validate(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 5, 3, 1, 4, 0]))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 라이노 모듈 불러오기. 32비트판은 메모리를 2GB까지만 써서 큰 모형(1.5km '자세히'·2~3km '보통')은 파일을 쓰다 모자람 (2026-12-18):
+ * 브라우저가 되면 같은 패키지의 64비트판(16GB까지)을 쓰고, 안 되거나 못 불러오면 32비트판
+ */
 export function loadRhino(): Promise<RhinoModule> {
-  rhinoP ??= import('rhino3dm/rhino3dm.module.js').then((m) => (m.default as (o: object) => Promise<RhinoModule>)({ locateFile: () => wasmUrl }))
+  type Start = (o: object) => Promise<RhinoModule>
+  rhinoP ??= (async () => {
+    if (hasWasm64())
+      try {
+        const m = await import('rhino3dm/wasm64/rhino3dm.module.js')
+        const r = await (m.default as Start)({ locateFile: () => wasm64Url })
+        rhinoBits = 64
+        return r
+      } catch (e) {
+        console.warn('라이노 모듈 64비트판을 못 불러와 32비트판으로', e)
+      }
+    const m = await import('rhino3dm/rhino3dm.module.js')
+    const r = await (m.default as Start)({ locateFile: () => wasmUrl })
+    rhinoBits = 32
+    return r
+  })().catch((e: unknown) => {
+    rhinoP = null
+    throw e
+  })
   return rhinoP
+}
+
+/** 지금 불러온 라이노 모듈이 32비트판(메모리 2GB까지)인지 64비트판인지 */
+export const rhinoMemoryBits = (): 32 | 64 => rhinoBits
+
+/** 파일이 커서 라이노 모듈 메모리가 모자랄 때 — 화면에 그대로 보이는 말 */
+export class RhinoTooBigError extends Error {
+  constructor() {
+    super(
+      "파일이 너무 커서 라이노 모듈 메모리가 모자라 끝까지 쓰지 못했습니다 (쓰다 만 파일은 내려받지 않음) — 범위를 줄이거나 디테일 단계를 낮추거나 재질을 '재질 없음'으로 바꿔 다시 해 보세요" +
+        (rhinoBits === 32 ? '. 이 브라우저는 라이노 모듈에 메모리를 2GB까지만 줍니다 — 최신 크롬·엣지·파이어폭스에서는 더 큰 파일도 만들 수 있어요' : ''),
+    )
+    this.name = 'RhinoTooBigError'
+  }
+}
+
+/**
+ * 끝까지 쓴 .3dm인지: 라이노 파일은 맨 끝에 '파일 끝' 표시(0x7FFF)와 파일 전체 길이를 적는다.
+ * 라이노 모듈 메모리가 모자라면 toByteArray가 쓰다 만 앞부분을 알림 없이 돌려줌 (2026-12-18 확인: 가짜 동네 1.5km '자세히'가 128MB에서 잘림 —
+ * 잘린 길이는 쓰기 버퍼 크기(2의 거듭제곱 MiB) 근처)
+ */
+export function is3dmComplete(b: Uint8Array): boolean {
+  const n = b.length
+  if (n < 32) return false
+  const dv = new DataView(b.buffer, b.byteOffset, n)
+  // 버전 5 이상: 표시 4바이트 + 길이 8바이트(=8) + 파일 길이 8바이트
+  if (dv.getUint32(n - 20, true) === 0x7fff && dv.getUint32(n - 16, true) === 8 && dv.getUint32(n - 12, true) === 0) return dv.getBigUint64(n - 8, true) === BigInt(n)
+  // 옛 버전: 표시 4 + 길이 4(=4) + 파일 길이 4
+  return dv.getUint32(n - 12, true) === 0x7fff && dv.getUint32(n - 8, true) === 4 && dv.getUint32(n - 4, true) === n
+}
+
+/** 문서를 .3dm 바이트로 — 덜 써졌으면 내려받기로 넘기지 않고 알아듣게 멈춤 */
+export function write3dm(doc: { toByteArray(): Uint8Array }): Uint8Array {
+  const b = doc.toByteArray()
+  if (is3dmComplete(b)) return b
+  // 메모리를 다 쓴 모듈은 버리고 다음엔 새로 (일꾼은 끝나면 닫히지만 화면 쪽에서 만든 경우를 위해)
+  rhinoP = null
+  throw new RhinoTooBigError()
 }
 
 export interface ExportMeta {
@@ -1024,12 +1098,13 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     }
 
     await step('파일 쓰는 중 — 라이노 모듈이 한 번에 써서 퍼센트가 한동안 그대로일 수 있음', 0.93)
-    return doc.toByteArray()
+    return write3dm(doc)
   } catch (e) {
+    if (e instanceof RhinoTooBigError) throw e
     // wasm 메모리를 넘으면 Aborted() — 모듈이 죽으니 다음엔 새로 불러오고, 알아듣게 (2026-11-16: 1,000m 범위 자세히 + 무늬 재질에서 확인)
     if (/Aborted|memory/i.test(String(e))) {
       rhinoP = null
-      throw new Error("파일이 너무 커서 라이노 모듈 메모리를 넘었습니다 — 범위를 줄이거나 디테일 단계를 낮추거나 재질을 '재질 없음'으로 바꿔 다시 해 보세요")
+      throw new RhinoTooBigError()
     }
     throw e
   } finally {

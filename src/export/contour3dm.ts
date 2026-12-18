@@ -1,7 +1,7 @@
 // 15-B 콘타 모형 → 라이노 .3dm (mm). 레이저 판 도면(판마다 레이어, 선 색: 외곽 자르기 분홍 · 구멍 자르기 빨강 · 새김 파랑)
 // + 재료 판 테두리 + 번호 붙은 3D 조립 안내(판을 두께만큼 쌓은 솔리드). 조립 모습은 원점(대지 중심), 재료 판은 그 오른쪽에 나란히.
 
-import { free, loadRhino, yieldUi, type ExportMeta } from './to3dm'
+import { free, loadRhino, write3dm, yieldUi, type ExportMeta } from './to3dm'
 import { placedShapes, ROAD_T, type ContourPlan, type EngraveKind } from './contour'
 import type { XY } from './siteModel'
 
@@ -188,7 +188,7 @@ export async function contourTo3dm(plan: ContourPlan, meta: ExportMeta, elev: nu
     }
 
     await step('파일 쓰는 중', 0.9)
-    return doc.toByteArray()
+    return write3dm(doc)
   } finally {
     free(doc)
   }
