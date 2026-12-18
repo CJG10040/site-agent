@@ -4,6 +4,7 @@
 // 사용자 결정(2026-11-11): 원점은 대지 중심, 파일에 원점의 실제 좌표를 적는다. 지형은 지금의 10m 격자로 먼저 만들고,
 // 나중에 더 정밀한 지형(1·5m DEM, 현황측량)을 구하면 terrainAround 자리만 바꿔 끼운다.
 
+import type { DrapeCounts } from './modelSize'
 import { bboxClip, difference, featureCollection, intersect, polygon as turfPolygon, union } from '@turf/turf'
 import { contours } from 'd3-contour'
 import earcut from 'earcut'
@@ -185,6 +186,8 @@ export interface SiteModel {
   dims: ModelDims
   /** 위 높이 함수들의 자료 (일꾼에 넘겨 다시 만들 때 — modelTransfer.ts). decks는 항목을 꺼도 그대로 (roadAt이 씀) */
   samp: { ground: GroundData | null; water: WaterData | null; z0: number; decks: Deck[] }
+  /** 땅에 얹는 면의 삼각형 수 (예상 파일 크기용, 모형 일꾼이 셈 — modelSize.ts). 없으면 그때 셈 */
+  drapeCounts?: DrapeCounts
 }
 
 export interface ModelRail {
