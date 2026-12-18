@@ -1,5 +1,6 @@
 // ⑩ 3D 예상 파일 크기 (2026-12-18): 화면의 '예상 파일 약 n MB'가 실제로 쓴 .3dm 크기와 가까운지 가짜 동네로 본다.
-// 예전 어림은 반경 1km에서 실제의 절반쯤이었음. 틀리면 조금 크게(실제보다 작게 말하면 학생이 놀람) — 실제의 0.95~1.25배.
+// 예전 어림은 반경 1km에서 실제의 절반쯤이었음(이 동네 1.2km에서 0.62~0.66배). 틀리면 조금 크게(실제보다 작게 말하면 학생이 놀람).
+// 광주 실제 자료에선 +3~10%. 가짜 동네는 반듯해서 라이노가 더 잘 줄여(압축) +5~23%로 나옴 → 실제의 0.95~1.3배면 통과.
 // 자료는 모두 지어낸 가짜 동네(tests/fixtures/fakeTown) — 국토지리정보원·유스퀘어 자료 아님.
 import { beforeAll, describe, expect, test, vi } from 'vitest'
 import { modelStats } from '../src/export/modelBuild'
@@ -30,7 +31,7 @@ async function townModel(R: number, block = 100): Promise<SiteModel> {
 
 const near = (est: number, act: number) => {
   const r = est / act
-  return { r: Math.round(r * 100) / 100, ok: r >= 0.95 && r <= 1.25 }
+  return { r: Math.round(r * 100) / 100, ok: r >= 0.95 && r <= 1.3 }
 }
 
 describe('3D 예상 파일 크기 ≈ 실제 .3dm', () => {
