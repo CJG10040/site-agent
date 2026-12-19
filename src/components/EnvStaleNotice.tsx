@@ -54,24 +54,27 @@ export default function EnvStaleNotice({ project, update }: Props) {
   if (!needs.length && !run.busy && !run.error) return null
   const stale = needs.filter((n) => n.state === 'stale')
   const missing = needs.filter((n) => n.state === 'missing')
+  // .notice는 세로로 쌓는 틀이라 글은 한 덩어리(span)로
   return (
     <p className={`notice small env-stale${run.error ? ' error' : ''}`} role="status">
       {run.busy ? (
-        `환경 계산 중 · ${run.busy} (하나에 몇 초~1분, 다른 단계로 가도 이어서 함)`
+        <span>환경 계산 중 · {run.busy} (하나에 몇 초~1분, 다른 단계로 가도 이어서 함)</span>
       ) : (
         <>
-          {run.error && <>환경 계산을 하지 못했습니다: {run.error}. </>}
-          {stale.length > 0 && (
-            <>
-              환경 계산(일조·하늘·가시권·바람·열쾌적)이 더하거나 뺀 건물보다 옛것입니다 — <strong>{stale.map((n) => n.name).join(' · ')}</strong>의 환경 도판
-              {stale.some((n) => !n.id) ? '·환경 사실 카드' : ''}는 아직 예전 값입니다.{' '}
-            </>
-          )}
-          {missing.length > 0 && (
-            <>
-              <strong>{missing.map((n) => n.name).join(' · ')}</strong>은 아직 환경 계산을 하지 않아 그 안의 환경 도판이 비어 보입니다.{' '}
-            </>
-          )}
+          <span>
+            {run.error && <>환경 계산을 하지 못했습니다: {run.error}. </>}
+            {stale.length > 0 && (
+              <>
+                환경 계산(일조·하늘·가시권·바람·열쾌적)이 더하거나 뺀 건물보다 옛것입니다 — <strong>{stale.map((n) => n.name).join(' · ')}</strong>의 환경 도판
+                {stale.some((n) => !n.id) ? '·환경 사실 카드' : ''}는 아직 예전 값입니다.{' '}
+              </>
+            )}
+            {missing.length > 0 && (
+              <>
+                <strong>{missing.map((n) => n.name).join(' · ')}</strong>은 아직 환경 계산을 하지 않아 그 안의 환경 도판이 비어 보입니다.
+              </>
+            )}
+          </span>
           {needs.length > 0 && (
             <button type="button" className="btn small" onClick={() => void runAll(project, needs, update)}>
               {stale.length ? '다시 계산' : '계산하기'} ({needs.map((n) => n.name).join(' · ')})

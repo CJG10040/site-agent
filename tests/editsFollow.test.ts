@@ -53,7 +53,7 @@ describe('더하거나 뺀 건물 → ⑤ 주변 건물 카드', () => {
     const after = withEdits(before)
     expect(text(after, 'bldg-count')).toBe('반경 300m 안에 건물 11동이 있다 (학생이 더한 1동·뺀 1동 반영).')
     expect(text(after, 'bldg-floors')).toContain('가장 높은 건물은 지상 30층')
-    expect(text(after, 'bldg-floors')).toContain('(학생이 더한 1동·뺀 1동 반영).')
+    expect(text(after, 'bldg-floors')).toMatch(/중앙값 [\d.]+층 · 학생이 더한 1동·뺀 1동 반영\)\.$/)
     // 사용승인 연도: 더한 건물은 연도 모름, 뺀 건물(1985)은 빠짐 → 11동 중 10동
     expect(text(after, 'bldg-age')).toContain('확인되는 10동')
     // 바뀐 글은 예전 글을 history에 남김

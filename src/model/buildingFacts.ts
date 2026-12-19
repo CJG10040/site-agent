@@ -85,9 +85,9 @@ export function buildingDrafts(x: BuildingFactInput): DraftFact[] {
   const removed = drop.size
   const n = rows.length
   // 학생이 고친 것을 넣었으면 카드 끝에 한 줄로
-  const edited = added || removed ? ` (학생이 ${[added ? `더한 ${fmt(added)}동` : '', removed ? `뺀 ${fmt(removed)}동` : ''].filter(Boolean).join('·')} 반영)` : ''
-  // 끝 마침표 앞에 넣음: '… 11동이 있다 (학생이 더한 1동·뺀 1동 반영).'
-  const withNote = (s: string) => (edited ? s.replace(/\.?$/, `${edited}.`) : s)
+  const what = [added ? `더한 ${fmt(added)}동` : '', removed ? `뺀 ${fmt(removed)}동` : ''].filter(Boolean).join('·')
+  // 끝 마침표 앞에 넣음: '… 11동이 있다 (학생이 더한 1동·뺀 1동 반영).' — 끝이 괄호면 그 안에 '(… 4층 · 학생이 뺀 1동 반영).'
+  const withNote = (s: string) => (!what ? s : s.endsWith(').') ? `${s.slice(0, -2)} · 학생이 ${what} 반영).` : s.replace(/\.?$/, ` (학생이 ${what} 반영).`))
   const src = x.sources
   const out: DraftFact[] = []
   const fact = (auto_key: string, text: string) => out.push({ auto_key, type: 'FACT', topic: '주변 건물', text: withNote(text), sources: src, confidence: 'high', human_validation_required: false })
