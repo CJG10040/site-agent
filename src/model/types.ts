@@ -223,6 +223,11 @@ export interface Project {
   site: Site
   collectedAt: string | null
   collectedRadiusM: number | null
+  /**
+   * 수집 범위 모양 (2026-12-19부터 'square' = 반경을 감싼 정사각형). 없으면 예전처럼 원으로 받은 자료 —
+   * 사각·직사각·칸 채움 틀 도판의 모서리가 비어 있어 ⑥에서 다시 수집하라고 알림
+   */
+  collectedShape?: 'square'
   /** 수집할 때의 대지 경계 식별값 (대지가 바뀌었는지 알기 위함) */
   collectedSiteKey?: string | null
   /** 수집할 자료 묶음 (데이터 선택 화면). 없으면 전부 */

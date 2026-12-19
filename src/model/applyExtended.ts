@@ -580,14 +580,16 @@ export function addSgisFacts(ctx: FactContext, sg: SgisOutcome): void {
 
   // 반경 안 집계구
   if (sg.statsAreas.length > 0 && sg.latestYear) {
-    const sArea = base('집계구 경계·주요지표', 'sgis:statsarea', `집계구 (반경 ${ctx.radiusM}m에 걸친 ${sg.statsAreas.length}곳)`, {
+    // 원자료는 정사각형에 걸친 것 전부, 카드 숫자는 반경 원에 걸친 것만 (2026-12-19)
+    const inR = sg.statsAreas.filter((f) => ctx.inCircle(f.geometry))
+    const sArea = base('집계구 경계·주요지표', 'sgis:statsarea', `집계구 (반경 ${ctx.radiusM}m에 걸친 ${inR.length}곳)`, {
       time_range: `${sg.latestYear}년`,
       raw_ref: 'sgis:statsarea',
       feature_count: sg.statsAreas.length,
       original_url: `${SGIS_PUBLIC_BASE}/boundary/userarea.geojson?cd=4`,
     })
     project.collected['sgis:statsarea'] = { dataset_id: 'sgis:statsarea', retrieved_at: sg.retrievedAt, features: sg.statsAreas }
-    const props = sg.statsAreas.map((f) => f.properties)
+    const props = inR.map((f) => f.properties)
     const pops = props.map((p) => p.tot_ppltn as number | null).filter((x): x is number => x !== null)
     const masked = props.length - pops.length
     push({

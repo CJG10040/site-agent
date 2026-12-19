@@ -18,7 +18,8 @@ const MAX_ORIGINS = 6000
 
 /** 받는 반경: 15분 도보권(1,200m) + 여유, 걷는 규모 선택도(수집 반경 + 800m) 중 큰 쪽 */
 export function networkRadius(displayR: number): number {
-  return Math.max(1500, displayR + WALK_R)
+  // 2026-12-19: 사각 틀 모서리(반경 × √2)까지 덮게
+  return Math.max(1500, displayR + WALK_R, Math.ceil(displayR * Math.SQRT2) + 100)
 }
 
 export function linesOf(g: Geometry | null): Position[][] {
