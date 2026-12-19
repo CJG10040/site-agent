@@ -147,8 +147,8 @@ export function blockView(d: DiagramData): BlockView | null {
   return cached(d, 'blocks', () => {
     const v = netView(d)
     if (!v) return null
-    // 수집 반경 + 300m 안 길만으로 면을 만든다 (먼 곳의 큰 면 제외)
-    const faces = blocks(v.net).filter((f) => f.area < 400000 && Math.hypot(...ringCentroid(f.ring)) <= d.R + 300)
+    // 수집 범위(반경을 감싼 정사각형 — 2026-12-19) + 300m 안 길만으로 면을 만든다 (먼 곳의 큰 면 제외)
+    const faces = blocks(v.net).filter((f) => f.area < 400000 && Math.max(...ringCentroid(f.ring).map(Math.abs)) <= d.R + 300)
     const site = faces.find((f) => pointInRings([0, 0], [f.ring])) ?? null
     return { faces, site }
   })
