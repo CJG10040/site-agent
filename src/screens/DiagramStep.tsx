@@ -761,14 +761,15 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
                         </ul>
                       )}
                       {!empty && p?.out.basis && <BasisList basis={p.out.basis} onHide={hideBasis} />}
-                      {panelView && !empty && <PanelRulesOne id={def.id} settings={settings} fonts={fonts} setSettings={setSettings} />}
                       {feedbackForPanel(project, def.id).map((f) => (
                         <p key={f.id} className="small diagram-feedback">
                           <span className={`fb-badge status-${f.status}`}>{FB_STATUS_LABEL[f.status]}</span> {f.id} {f.who}: {f.text}
                         </p>
                       ))}
+                      {/* 아래쪽(규칙·결론·단추)은 카드 바닥에 붙여 한 줄의 카드끼리 높이를 맞춤 (2026-12-19 사용자: 레이아웃 통일) */}
                       {!empty && (
-                        <>
+                        <div className="diagram-foot">
+                          {panelView && <PanelRulesOne id={def.id} settings={settings} fonts={fonts} setSettings={setSettings} />}
                           <label className="field">
                             <span className="label">결론 한 문장</span>
                             <textarea
@@ -788,6 +789,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
                               ))}
                             </div>
                           )}
+                          {/* 단추는 늘 두 줄: 위 = 리포트에 넣기 · 바탕도 · 평면/3D (없는 도판도 같은 높이), 아래 = 내려받기 */}
                           <div className="row diagram-actions">
                             <label className="check-row small">
                               <input type="checkbox" checked={note.include} onChange={(e) => patchNote(def.id, { include: e.target.checked })} />
@@ -821,6 +823,8 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
                                 })}
                               </div>
                             )}
+                          </div>
+                          <div className="row diagram-downloads">
                             <button type="button" className="btn small ghost" disabled={!p} onClick={() => downloadSvg(def)}>
                               SVG
                             </button>
@@ -828,7 +832,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
                               PNG
                             </button>
                           </div>
-                        </>
+                        </div>
                       )}
                     </div>
                   </article>

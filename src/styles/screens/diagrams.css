@@ -365,6 +365,16 @@
   flex-direction: column;
   gap: 8px;
   padding: 12px 12px 12px;
+  /* 카드 남은 높이를 채워 아래쪽(.diagram-foot)을 바닥에 붙임 */
+  flex: 1;
+}
+
+/* 규칙·결론·단추: 카드 바닥에 붙여 같은 줄 카드끼리 높이를 맞춤 (2026-12-19) */
+.diagram-foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .diagram-body h4 {
@@ -497,6 +507,14 @@
 
 .diagram-actions {
   align-items: center;
+  flex-wrap: nowrap;
+  /* 평면/3D 단추가 없는 도판도 같은 높이 */
+  min-height: 28px;
+}
+
+.diagram-downloads {
+  gap: 4px;
+  margin-top: -4px;
 }
 
 .check-row.small {
