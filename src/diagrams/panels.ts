@@ -4,8 +4,8 @@
 import type { SymScale, SymStep, TypeScale } from './typeScale'
 import { contours } from 'd3-contour'
 import { area, booleanPointInPolygon, feature, featureCollection, intersect, point } from '@turf/turf'
-import type { LineString, MultiLineString, Position } from 'geojson'
-import { geometryToAreaDistanceM, lineToAreaDistanceM, overlapsSite, pointToAreaDistanceM, radiusCircle, type Areal } from '../lib/geo'
+import type { Geometry, LineString, MultiLineString, Position } from 'geojson'
+import { circleFilter, geometryToAreaDistanceM, lineToAreaDistanceM, overlapsSite, pointToAreaDistanceM, radiusCircle, type Areal } from '../lib/geo'
 import { wgs84ToUtmk } from '../lib/proj'
 import { sunAt, sunAtDate, sunPathFeatures, SUN_DAYS } from '../lib/sun'
 import { contourInterval, contourLines, rangeText, SLOPE_BINS, type TerrainAnalysis } from '../lib/terrainSite'
@@ -96,9 +96,9 @@ function median(values: number[]): number {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
 }
 
-function frameArea(f: Frame): number {
-  // 칸 채움(fill)은 분석 범위가 원이라 원 넓이로 (바깥은 흐리게만 보임)
-  return f.shape === 'circle' || f.shape === 'fill' ? Math.PI * f.R * f.R : 4 * f.R * f.R * (f.hx / MAP_R) * (f.hy / MAP_R)
+/** 요약 수치를 세는 넓이 — 틀 모양과 상관없이 반경 원 (2026-12-19 사용자 결정: 숫자는 원 그대로, 모서리 자료는 그림에만) */
+function radiusArea(f: Frame): number {
+  return Math.PI * f.R * f.R
 }
 
 /**
@@ -130,9 +130,24 @@ function grouped(items: { d: string; key: string }[], styles: Record<string, { f
   return out
 }
 
-function inFrame(c: PanelCtx, g: Areal): boolean {
+/**
+ * 요약 수치에 셀 도형 — 대표점이 반경 원 안 (2026-12-19: 자료는 반경을 감싼 정사각형으로 받지만 숫자는 원 기준 그대로.
+ * 예전엔 틀 안(사각 틀이면 사각)이었음 — 그때도 자료가 원 안뿐이라 실제로는 원 안을 셌음)
+ */
+function inRadius(c: PanelCtx, g: Geometry): boolean {
   const ct = centroidOf(g)
-  return !!ct && c.f.inside(ct[0], ct[1])
+  return !!ct && c.f.polar(ct[0], ct[1]).d <= c.f.R
+}
+
+/** 반경 원에 걸친 도형 (구역·시설·집계구처럼 큰 면, 긴 도로) — 요약 수치용 */
+const circleFilters = new WeakMap<Frame, (g: Geometry | null | undefined) => boolean>()
+function touchesRadius(c: PanelCtx, g: Geometry | null | undefined): boolean {
+  let f = circleFilters.get(c.f)
+  if (!f) {
+    f = circleFilter([c.f.lon0, c.f.lat0], c.f.R)
+    circleFilters.set(c.f, f)
+  }
+  return f(g)
 }
 
 function baseBuildings(c: PanelCtx, color = c.pal.base): PanelLayer {
@@ -593,11 +608,11 @@ export const PANELS: PanelDef[] = [
       const styles: Record<string, { fill: string; stroke: string; width: number; opacity: number; label: string }> = {}
       layers.forEach((l, i) => (styles[l] = { fill: catColor(c.pal, i), stroke: catColor(c.pal, i), width: 2.5, opacity: 0.22, label: layerLabel(l) }))
       const onSite = [...new Set(items.filter((x) => overlapsSite(x.geom, c.d.boundary)).map((x) => x.name))]
-      const names = [...new Set(items.map((x) => x.name))]
+      const names = [...new Set(items.filter((x) => touchesRadius(c, x.geom)).map((x) => x.name))]
       return {
         layers: [baseBuildings(c), { id: '구역·지구', svg: grouped(items.map((x) => ({ d: c.f.path(x.geom), key: x.layer })), styles) }],
         legend: layers.map((l) => ({ color: styles[l].fill, label: layerLabel(l), shape: 'outline' as const })),
-        summary: items.length
+        summary: names.length
           ? [onSite.length ? `대지에 걸친 것: ${onSite.join(', ')}` : '대지에 걸친 구역·지구 없음', `반경 안: ${names.slice(0, 8).join(', ')}`]
           : ['반경 안에 지정된 용도지구·구역·보호구역·재해구역이 없음 (빈 도판 자체가 "지정 없음"의 근거)'],
         caption: `용도지구·지구단위계획구역·개발제한구역·보호구역·재해위험지구 등(브이월드) · ${c.date} 수집 · 법적 효력은 토지이음에서 확인`,
@@ -628,7 +643,7 @@ export const PANELS: PanelDef[] = [
       return {
         layers: [baseBuildings(c), { id: '도시계획시설', svg: grouped(items.map((x) => ({ d: c.f.path(x.geom), key: x.layer })), styles) }],
         legend: layers.map((l) => ({ color: styles[l].fill, label: styles[l].label })),
-        summary: [`반경 안 도시계획시설 ${fmt(items.length)}곳 (${layers.map((l) => styles[l].label).join(', ')})`, `대지에서 가까운 것: ${uniqNear.join(', ')}`],
+        summary: [`반경 안 도시계획시설 ${fmt(items.filter((x) => touchesRadius(c, x.geom)).length)}곳 (${layers.map((l) => styles[l].label).join(', ')})`, `대지에서 가까운 것: ${uniqNear.join(', ')}`],
         caption: `도시계획시설(브이월드 도시계획 정보) · ${c.date} 수집 · 결정된 시설 부지이며 실제 조성 여부는 현장 확인`,
       }
     },
@@ -641,13 +656,13 @@ export const PANELS: PanelDef[] = [
     render: (c) => {
       const ps = c.d.parcels
       if (!ps.length) return { layers: [], legend: [], summary: [], caption: '', empty: '반경 안 지적 자료가 없습니다' }
-      const lots = ps.filter((p) => !['도', '천', '구', '제', '철', '유'].includes(p.jimok) && inFrame(c, p.geom))
+      const lots = ps.filter((p) => !['도', '천', '구', '제', '철', '유'].includes(p.jimok) && inRadius(c, p.geom))
       const d = ps.map((p) => c.f.path(p.geom, false)).join('')
       return {
         layers: [{ id: '필지선', svg: `<path d="${d}" fill="none" stroke="${c.pal.ink}" stroke-opacity="0.55" stroke-width="0.7"/>` }],
         legend: [{ color: c.pal.ink, label: '필지 경계', shape: 'outline' }],
         summary: [
-          `반경 안 필지 ${fmt(ps.length)}개 (도로·하천 등 제외 ${fmt(lots.length)}개)`,
+          `반경 안 필지 ${fmt(ps.filter((p) => inRadius(c, p.geom)).length)}개 (도로·하천 등 제외 ${fmt(lots.length)}개)`,
           lots.length ? `필지 면적 중앙값 ${fmt(median(lots.map((p) => p.area)))}㎡` : '',
           `대지는 ${c.d.parcels.filter((p) => p.onSite).length || '?'}필지`,
         ].filter(Boolean),
@@ -676,7 +691,7 @@ export const PANELS: PanelDef[] = [
       bins.forEach((b, i) => (styles[`b${i}`] = { fill: colors[i], stroke: c.pal.paper, width: 0.6, label: b.label }))
       const isInfra = (j: string) => ['도', '천', '구', '제', '철', '유'].includes(j)
       const items = ps.map((p) => ({ d: c.f.path(p.geom, false), key: isInfra(p.jimok) ? 'infra' : `b${bins.findIndex((b) => p.area < b.max)}` }))
-      const lots = ps.filter((p) => !isInfra(p.jimok) && inFrame(c, p.geom))
+      const lots = ps.filter((p) => !isInfra(p.jimok) && inRadius(c, p.geom))
       const small = lots.filter((p) => p.area < 200).length
       const siteArea = c.d.parcels.filter((p) => p.onSite).reduce((a, p) => a + p.area, 0)
       const bigger = lots.filter((p) => p.area > siteArea).length
@@ -705,7 +720,7 @@ export const PANELS: PanelDef[] = [
       const styles: Record<string, { fill: string; stroke: string; width: number; label: string }> = {}
       for (const id of ids) styles[id] = { fill: landuseColor(c.pal, id), stroke: c.pal.paper, width: 0.5, label: landuseLabel(id) }
       const items = ps.map((p) => ({ d: c.f.path(p.geom, false), key: landuseOf(p.use) }))
-      const inside = ps.filter((p) => inFrame(c, p.geom))
+      const inside = ps.filter((p) => inRadius(c, p.geom))
       const total = inside.reduce((a, p) => a + p.area, 0)
       const byArea = new Map<string, number>()
       const byCount = new Map<string, number>()
@@ -749,7 +764,7 @@ export const PANELS: PanelDef[] = [
       const styles: Record<string, { fill: string; stroke: string; width: number; label: string }> = {}
       for (const id of ids) styles[id] = { fill: jimokColor(c.pal, id), stroke: c.pal.paper, width: 0.5, label: id === 'unknown' ? '미상' : JIMOK_GROUPS.find((g) => g.id === id)!.label }
       const items = ps.map((p) => ({ d: c.f.path(p.geom, false), key: jimokGroupOf(p.jimok) }))
-      const inside = ps.filter((p) => inFrame(c, p.geom))
+      const inside = ps.filter((p) => inRadius(c, p.geom))
       const total = inside.reduce((a, p) => a + p.area, 0)
       const byArea = new Map<string, number>()
       const byCount = new Map<string, number>()
@@ -786,7 +801,7 @@ export const PANELS: PanelDef[] = [
       const all = c.d.buildings
       const bs = existingOf(c)
       if (!all.length && !c.d.siteExisting.length) return { layers: [], legend: [], summary: [], caption: '', empty: '건물 자료가 없습니다' }
-      const inside = bs.filter((b) => inFrame(c, b.geom))
+      const inside = bs.filter((b) => inRadius(c, b.geom))
       const cover = inside.reduce((a, b) => a + b.area, 0)
       const marks = siteMarks(c)
       return {
@@ -794,7 +809,7 @@ export const PANELS: PanelDef[] = [
         legend: [{ color: c.pal.ink, label: '건물' }, ...marks.legend],
         summary: [
           `반경 안 건물 ${fmt(inside.length)}동`,
-          `건물이 땅을 덮은 비율 약 ${pct(cover, frameArea(c.f))}% (건물 바닥 면적 합 ÷ 도판 면적)`,
+          `건물이 땅을 덮은 비율 약 ${pct(cover, radiusArea(c.f))}% (건물 바닥 면적 합 ÷ 도판 면적)`,
           `건물 바닥 면적 중앙값 ${fmt(median(inside.map((b) => b.area)))}㎡`,
           designLine(c),
         ].filter(Boolean),
@@ -816,7 +831,7 @@ export const PANELS: PanelDef[] = [
       const label = (id: string) => (id === 'other' ? '기타' : id === 'unknown' ? '미상' : USE_CLASSES.find((u) => u.id === id)!.label)
       const styles: Record<string, { fill: string; label: string }> = {}
       for (const id of ids) styles[id] = { fill: useColor(c.pal, id), label: label(id) }
-      const inside = bs.filter((b) => inFrame(c, b.geom))
+      const inside = bs.filter((b) => inRadius(c, b.geom))
       const counts = new Map<string, number>()
       for (const b of inside) counts.set(useClass(b.use), (counts.get(useClass(b.use)) ?? 0) + 1)
       const known = inside.length - (counts.get('unknown') ?? 0)
@@ -862,7 +877,7 @@ export const PANELS: PanelDef[] = [
       const styles: Record<string, { fill: string; label: string }> = { unknown: { fill: c.pal.unknown, label: '미상' } }
       bins.forEach((b, i) => (styles[`b${i}`] = { fill: colors[i], label: b.label }))
       const keyOf = (b: Bld) => (b.year === null ? 'unknown' : `b${bins.findIndex((x) => x.test(b.year!))}`)
-      const inside = bs.filter((b) => inFrame(c, b.geom))
+      const inside = bs.filter((b) => inRadius(c, b.geom))
       const years = inside.map((b) => b.year).filter((y): y is number => y !== null)
       const cut = new Date().getFullYear() - 30
       const decade = bins.map((b) => [b.label, years.filter(b.test).length] as const).sort((a, b) => b[1] - a[1])[0]
@@ -906,7 +921,7 @@ export const PANELS: PanelDef[] = [
       const styles: Record<string, { fill: string; label: string }> = { unknown: { fill: c.pal.unknown, label: '미상' } }
       FLOOR_BINS.forEach((b, i) => (styles[`b${i}`] = { fill: colors[i], label: b.label }))
       const keyOf = (b: Bld) => (b.floors === null ? 'unknown' : `b${FLOOR_BINS.findIndex((x) => x.test(b.floors!))}`)
-      const inside = bs.filter((b) => inFrame(c, b.geom))
+      const inside = bs.filter((b) => inRadius(c, b.geom))
       const fl = inside.map((b) => b.floors).filter((n): n is number => n !== null)
       const top = inside.filter((b) => b.floors !== null).sort((a, b) => b.floors! - a.floors!)[0]
       const tc = top ? centroidOf(top.geom) : null
@@ -952,7 +967,7 @@ export const PANELS: PanelDef[] = [
       const hot = themeColor(c.pal, { default: '#2f6fd6', cvd: '#0072b2', mono: '#2a2a2a' }, c.pal.cat[3])
       const styles = { hi: { fill: hot, label: `${th}층 이상` }, lo: { fill: c.pal.base, label: `${th}층 미만` }, unknown: { fill: mix(c.pal.paper, c.pal.unknown, 0.5), label: '미상' } }
       const keyOf = (b: Bld) => (b.floors === null ? 'unknown' : b.floors >= th ? 'hi' : 'lo')
-      const inside = bs.filter((b) => inFrame(c, b.geom))
+      const inside = bs.filter((b) => inRadius(c, b.geom))
       const highs = inside.filter((b) => b.floors !== null && b.floors >= th)
       const nearest = highs
         .filter((b) => !b.onSite)
@@ -986,7 +1001,7 @@ export const PANELS: PanelDef[] = [
       const hot = themeColor(c.pal, { default: '#d9822b', cvd: '#e69f00', mono: '#4a4a4a' }, c.pal.cat[1])
       const styles = { lo: { fill: hot, label: `${th}층 이하` }, hi: { fill: c.pal.base, label: `${th}층 초과` }, unknown: { fill: mix(c.pal.paper, c.pal.unknown, 0.5), label: '미상' } }
       const keyOf = (b: Bld) => (b.floors === null ? 'unknown' : b.floors <= th ? 'lo' : 'hi')
-      const inside = bs.filter((b) => inFrame(c, b.geom) && b.floors !== null)
+      const inside = bs.filter((b) => inRadius(c, b.geom) && b.floors !== null)
       const lows = inside.filter((b) => b.floors! <= th)
       const near = c.d.buildings.filter((b) => !b.onSite && b.floors !== null && (geometryToAreaDistanceM(b.geom, c.d.boundary) ?? 99) <= 50)
       return {
@@ -1122,7 +1137,8 @@ export const PANELS: PanelDef[] = [
         .map((r) => r.width)
         .filter((w): w is number => w !== null)
       const adjText = [...new Set(adj.map((w) => Math.round(w)))].sort((a, b) => b - a)
-      const count = bins.map((_, i) => rs.filter((r) => keyOf(r.width) === i).length)
+      const rsIn = rs.filter((r) => touchesRadius(c, r.geom))
+      const count = bins.map((_, i) => rsIn.filter((r) => keyOf(r.width) === i).length)
       // 수치지도를 올렸으면 실제 도로 면(인도 포함)을 바탕에 옅게
       const areaSvg = c.d.ngii?.roads.length
         ? `<path d="${c.d.ngii.roads.map((g) => c.f.path(g)).join('')}" fill="${mix(c.pal.paper, c.pal.ink, 0.14)}" stroke="none"/>`
@@ -1301,13 +1317,14 @@ export const PANELS: PanelDef[] = [
           return false
         }
       })
-      const vals = sa.map((s) => s.extra.density).filter((v): v is number => v !== null)
+      const saIn = sa.filter((s) => touchesRadius(c, s.geom))
+      const vals = saIn.map((s) => s.extra.density).filter((v): v is number => v !== null)
       return {
         layers: [{ id: '인구밀도', svg: grouped(sa.map((s) => ({ d: c.f.path(s.geom), key: keyOf(s.extra.density) })), styles) }, baseBuildings(c, 'rgba(255,255,255,0.45)')],
         legend: [...labels.map((l, i) => ({ color: colors[i], label: `${l} 명/㎢` })), { color: c.pal.unknown, label: '값 가려짐' }],
         summary: [
           siteArea?.extra.density !== null && siteArea?.extra.density !== undefined ? `대지가 속한 집계구 인구밀도 약 ${fmt(siteArea.extra.density)}명/㎢` : '대지가 속한 집계구 값 없음',
-          vals.length ? `반경 안 집계구 ${sa.length}곳: ${fmt(Math.min(...vals))}~${fmt(Math.max(...vals))}명/㎢` : '',
+          vals.length ? `반경 안 집계구 ${saIn.length}곳: ${fmt(Math.min(...vals))}~${fmt(Math.max(...vals))}명/㎢` : '',
         ].filter(Boolean),
         caption: `통계청 SGIS 집계구 인구(${sa[0]?.extra.year ?? ''}년) · 사는 사람 기준이며 낮에 머무는 사람(생활인구)과 다름 · 인원이 적은 곳은 값이 가려짐`,
       }
@@ -1324,6 +1341,10 @@ export const PANELS: PanelDef[] = [
       const counts = new Map<string, number>()
       for (const st of ss) counts.set(st.kind, (counts.get(st.kind) ?? 0) + 1)
       const kinds = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)
+      const ssIn = ss.filter((st) => c.f.polar(st.lon, st.lat).d <= c.f.R)
+      const countsIn = new Map<string, number>()
+      for (const st of ssIn) countsIn.set(st.kind, (countsIn.get(st.kind) ?? 0) + 1)
+      const kindsIn = [...countsIn.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)
       const top = kinds.slice(0, 7)
       const other = mix(c.pal.paper, c.pal.ink, 0.45)
       const colorOf = (k: string) => (top.includes(k) ? catColor(c.pal, top.indexOf(k)) : other)
@@ -1378,10 +1399,15 @@ export const PANELS: PanelDef[] = [
       const byColor = new Map<string, string[]>()
       const withStores = new Set(per.keys())
       const domCount = new Map<string, number>()
+      // 요약 숫자는 반경 원 안 건물·상가만 (2026-12-19 — 모서리는 그림에만)
+      let withStoresIn = 0
       for (const [i, m] of per) {
         const dom = [...m.entries()].sort((a, b) => b[1] - a[1])[0][0]
         const col = colorOf(dom)
-        domCount.set(dom, (domCount.get(dom) ?? 0) + 1)
+        if (inRadius(c, blds[i].b.geom)) {
+          withStoresIn++
+          domCount.set(dom, (domCount.get(dom) ?? 0) + 1)
+        }
         const l = byColor.get(col)
         const d = c.f.path(blds[i].b.geom, false)
         if (l) l.push(d)
@@ -1404,8 +1430,8 @@ export const PANELS: PanelDef[] = [
         legend: [...top.map((k) => ({ color: colorOf(k), label: k })), ...(kinds.length > 7 ? [{ color: other, label: '그 밖의 업종' }] : []), { color: c.pal.base, label: '상가 자료 없는 건물' }],
         legendTitle: '건물마다 가장 많은 상가 업종으로 칠함',
         summary: [
-          `상가업소 ${fmt(ss.length)}곳: ${kinds.slice(0, 3).map((k) => `${k} ${pct(counts.get(k) ?? 0, ss.length)}%`).join(', ')}`,
-          `상가가 있는 건물 ${fmt(withStores.size)}동${domTop.length ? ` — ${domTop.map(([k, n]) => `${k} 위주 ${fmt(n)}동`).join(', ')}` : ''}`,
+          `상가업소 ${fmt(ssIn.length)}곳: ${kindsIn.slice(0, 3).map((k) => `${k} ${pct(countsIn.get(k) ?? 0, ssIn.length)}%`).join(', ')}`,
+          `상가가 있는 건물 ${fmt(withStoresIn)}동${domTop.length ? ` — ${domTop.map(([k, n]) => `${k} 위주 ${fmt(n)}동`).join(', ')}` : ''}`,
           `대지 경계 50m 안 상가 ${near.length}곳`,
         ],
         caption: `소상공인시장진흥공단 상가(상권)정보 · 상가 좌표가 들어 있는(또는 8m 안) 건물에 담음${loose.length ? `, 건물을 못 찾은 ${fmt(loose.length)}곳은 점` : ''} · ${c.date} 수집 · 분기 갱신 자료로 최근 개·폐업이 빠졌을 수 있음`,

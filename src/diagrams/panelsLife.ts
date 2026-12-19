@@ -10,7 +10,7 @@ import { mclsLabel, storeGroup, STORE_GROUP_NOTE, storeTime, STORE_TIME_LABEL, t
 import { basisItem, groupBasis, storeBasis } from './basis'
 import { esc, type BasisGroup, type LegendItem, type PanelOutput } from './compose'
 import type { DiagramData, Pt } from './data'
-import { MAP_CX, MAP_CY, MAP_R } from './frame'
+import { centroidOf, MAP_CX, MAP_CY, MAP_R } from './frame'
 import { groupOf, iconSvg, poiGroups } from './icons'
 import { netView, projOf, walkshed, walkToPoint, WALK_SPEED } from './move'
 import { isStock, mix } from './palette'
@@ -117,7 +117,9 @@ const storesTimePanel: PanelDef = {
       for (const st of list) n[timeOf(st)]++
       const top = (Object.entries(n) as [StoreTime, number][]).sort((a, b) => b[1] - a[1])[0]
       const key: StoreTime | 'mixed' = top[1] / list.length > 0.5 ? top[0] : 'mixed'
-      bldCount[key]++
+      // 건물 수는 반경 원 안만 (2026-12-19)
+      const ct = centroidOf(c.d.buildings[i].geom)
+      if (ct && c.f.polar(ct[0], ct[1]).d <= c.f.R) bldCount[key]++
       const d = c.f.path(c.d.buildings[i].geom, false)
       const l = byColor.get(col[key])
       if (l) l.push(d)
@@ -140,7 +142,8 @@ const storesTimePanel: PanelDef = {
       for (const st of list) n[timeOf(st)]++
       return { n, total: list.length }
     }
-    const all = share(ss)
+    // 숫자는 반경 원 안만 (2026-12-19 — 모서리 상가는 그림에만)
+    const all = share(ss.filter((st) => c.f.polar(st.lon, st.lat).d <= c.f.R))
     const nearList = ss.filter((st) => near100(c, st))
     const near = share(nearList)
     const nightNames = [...new Set(nearList.filter((st) => timeOf(st) === 'night').map((st) => mclsLabel(st.label ?? '')))].filter(Boolean)
@@ -174,7 +177,8 @@ const storesComparePanel: PanelDef = {
   group: '사회·경제',
   needs: "공간정보에서 '상가 업종 구성'을 수집하세요.",
   render: (c): PanelOutput => {
-    const ss = c.d.stores
+    // 비교는 수집 반경 원 안 상가로 (2026-12-19: 정사각형 모서리까지 받지만 숫자는 원 기준 그대로)
+    const ss = c.d.stores.filter((st) => c.f.polar(st.lon, st.lat).d <= c.d.R)
     if (!ss.length) return { layers: [], legend: [], summary: [], caption: '', empty: '상가업소 자료가 없습니다', noFrame: true, hideBase: true }
     // 비슷한 중분류는 12묶음으로 (한식·일식·서양식 → 음식점 등)
     const keyOf = (st: Pt) => storeGroup(st.kind ?? '', st.label ?? '')

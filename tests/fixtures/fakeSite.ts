@@ -25,6 +25,8 @@ const BUILDINGS: [number, number, number, number, number, string, string][] = [
   [110, -80, 150, -50, 2, '종교시설', '19950505'],
   [-160, 100, -120, 140, 3, '교육연구시설', '20000301'],
   [150, 100, 200, 150, 20, '공동주택', '20210601'],
+  // 북동 모서리: 반경 300m 원 밖, 반경을 감싼 정사각형 안 (2026-12-19 정사각형 수집 — 사각 틀 도판엔 보이고 '반경 안' 숫자엔 안 셈)
+  [235, 235, 285, 285, 3, '제2종근린생활시설', '20000101'],
 ]
 
 export function fakeSiteProject(): Project {
@@ -50,6 +52,8 @@ export function fakeSiteProject(): Project {
       { geometry: rect(-140, -100, -20, -30), properties: { pnu: '0000000000100040000', jibun: '4 대' } },
       { geometry: rect(30, -100, 160, -30), properties: { pnu: '0000000000100050000', jibun: '5 대' } },
       { geometry: rect(-250, -250, -170, -150), properties: { pnu: '0000000000100060000', jibun: '6 전' } },
+      // 북동 모서리 (원 밖·정사각형 안)
+      { geometry: rect(225, 225, 295, 295), properties: { pnu: '0000000000100070000', jibun: '7 대' } },
     ]),
     LT_L_N3A0020000: layer('LT_L_N3A0020000', [
       { geometry: line([[-300, 25], [300, 25]]), properties: { rvwd: 20, rdln: 4, onsd: 'ITH002' } },
@@ -80,6 +84,7 @@ export function fakeSiteProject(): Project {
         [60, -60, '소매', '의류'],
         [100, 40, '생활서비스', '미용실'],
         [-110, -60, '교육', '학원'],
+        [255, 270, '음식', '한식'], // 북동 모서리 (원 밖·정사각형 안)
       ].map(([x, y, l, m], i) => ({ geometry: pt(x as number, y as number), properties: { name: `가게${i + 1}`, lcls: l, mcls: m } })),
     ),
     'sgis:statsarea': layer('sgis:statsarea', [

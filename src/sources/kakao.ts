@@ -129,6 +129,18 @@ export async function poisAround(keys: ApiKeys, lon: number, lat: number, radius
     for (let c = queue.shift(); c; c = queue.shift()) {
       try {
         const r = await search(keys, c.code, lon, lat, radiusM, 15)
+        // 2026-12-19: 반경 안을 다 받았으면(15곳 미만) 반경을 감싼 정사각형 모서리의 장소도 채움 — 사각 틀 도판 모서리용.
+        // 개수(total)는 반경 원 그대로 (숫자는 원 기준)
+        if (r.total > 0 && r.total < 15) {
+          const kx = 111320 * Math.cos((lat * Math.PI) / 180)
+          const wide = await search(keys, c.code, lon, lat, radiusM * Math.SQRT2, 15)
+          const have = new Set(r.places.map((p) => p.id))
+          for (const p of wide.places) {
+            if (r.places.length >= 15) break
+            if (have.has(p.id) || !(p.distance > radiusM)) continue
+            if (Math.abs((p.lon - lon) * kx) <= radiusM && Math.abs((p.lat - lat) * 110574) <= radiusM) r.places.push(p)
+          }
+        }
         let nearestBeyond: Poi | null = null
         if (r.total === 0 && c.widenTo && c.widenTo > radiusM) {
           const wide = await search(keys, c.code, lon, lat, c.widenTo, 1)

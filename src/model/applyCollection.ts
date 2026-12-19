@@ -4,8 +4,8 @@
 //  3) 사실(FACT)·미확인(UNKNOWN) 카드 초안 생성 — 사용자가 확인해야 확정됨
 // 원칙: 데이터가 없으면 지어내지 않고 UNKNOWN으로 남긴다. 계산값은 계산값이라고 밝힌다.
 
-import type { LineString, MultiLineString } from 'geojson'
-import { lineToAreaDistanceM, areaToAreaDistanceM, areaM2, isAreal, isLinear, overlapsSite, type Areal } from '../lib/geo'
+import type { Geometry, LineString, MultiLineString } from 'geojson'
+import { lineToAreaDistanceM, areaToAreaDistanceM, areaM2, circleFilter, isAreal, isLinear, overlapsSite, type Areal } from '../lib/geo'
 import { sunSummaries } from '../lib/sun'
 import type { CollectOutcome, CollectProgress, LayerOutcome } from '../sources/collect'
 import { SOURCE_NAME } from '../sources/vworld'
@@ -38,6 +38,11 @@ export interface FactContext {
   /** 지적도 도형으로 계산한 대지 면적(㎡) */
   areaValue: number
   radiusM: number
+  /**
+   * 반경 원에 걸치는 도형인지 (2026-12-19: 자료는 반경을 감싼 정사각형으로 받고, '반경 n m 안' 숫자는 원 기준 그대로 셈).
+   * 원자료(project.collected)는 정사각형 전부를 두고, 카드 숫자만 이것으로 거름
+   */
+  inCircle: (g: Geometry | null | undefined) => boolean
 }
 
 export const VWORLD_LICENSE = '브이월드 오픈API 이용약관에 따름 (출처 표기 필요)'
@@ -199,9 +204,16 @@ export function applyCollection(project: Project, outcome: CollectOutcome, bound
 
   project.collectedAt = outcome.finishedAt
   project.collectedRadiusM = radiusM
+  project.collectedShape = 'square'
   project.collectedSiteKey = siteKey(site)
 
   // ── 2. 사실 카드 초안
+  // 원자료는 위에서 정사각형 전부를 넣었고, 카드의 '반경 n m 안' 숫자·이름은 반경 원에 걸친 것만으로 (2026-12-19 사용자 결정)
+  const inCircle = circleFilter(outcome.center, radiusM)
+  outcome = {
+    ...outcome,
+    layers: outcome.layers.map((o) => (o.layer.scope === 'radius' ? { ...o, features: o.features.filter((f) => inCircle(f.geometry)) } : o)),
+  }
   const layer = (id: string): LayerOutcome | undefined => outcome.layers.find((o) => o.layer.id === id)
   const drafts: DraftFact[] = []
   const fact = (d: Omit<DraftFact, 'type' | 'confidence' | 'human_validation_required'> & Partial<DraftFact>) =>
@@ -512,7 +524,7 @@ export function applyCollection(project: Project, outcome: CollectOutcome, bound
   }
 
   // 확장 수집: 토지(브이월드 부동산), 건축물대장, SGIS
-  const ctx: FactContext = { project, newSource, push: fact, boundary, areaValue, radiusM }
+  const ctx: FactContext = { project, newSource, push: fact, boundary, areaValue, radiusM, inCircle }
   if (outcome.land) addLandFacts(ctx, outcome.land)
   if (outcome.register) addRegisterFacts(ctx, outcome.register)
   if (outcome.sgis) addSgisFacts(ctx, outcome.sgis)

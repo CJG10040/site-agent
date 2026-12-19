@@ -403,7 +403,7 @@ function windClipsSite(d: DiagramData): boolean {
   return siteFarOf(d) > windFrameR(d) - 5
 }
 
-/** 바람 흐름선 (도판 원 안, 평균 흐름 벡터를 따라감) */
+/** 바람 흐름선 (도판 틀 안 — 원형 틀은 원, 사각 틀은 정사각형, 평균 흐름 벡터를 따라감) */
 function windStreamlines(c: PanelCtx, px: PackedGridLike, py: PackedGridLike, d: XY, l: XY): string {
   const gx = unpackGrid(px)
   const gy = unpackGrid(py)
@@ -419,7 +419,7 @@ function windStreamlines(c: PanelCtx, px: PackedGridLike, py: PackedGridLike, d:
     if (!Number.isFinite(u) || !Number.isFinite(v)) return null
     return [u * d[0] + v * l[0], u * d[1] + v * l[1]]
   }
-  const lines = traceStreamlines(vel, R, { sep: R / 15, step: Math.max(1.5, R / 110) })
+  const lines = traceStreamlines(vel, R, { sep: R / 15, step: Math.max(1.5, R / 110), square: c.f.shape !== 'circle' })
   return streamlineSvg(lines, ([x, y]) => [MAP_CX + x * c.f.s, MAP_CY - y * c.f.s], c.pal.ink)
 }
 
