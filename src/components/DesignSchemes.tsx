@@ -2,15 +2,20 @@
 // 라이노 .3dm을 올려 매스로 쓸 레이어를 고르고 이름을 붙여 안으로 저장한다. 안마다 이름 바꾸기·지우기.
 // 앱이 내보낸 .3dm(대지 중심 = 원점, 미터) 위에 그렸으면 위치가 그대로 맞는다.
 // '주변 변경' 레이어(자료에 없는 새 건물 등)는 안이 아니라 '학생이 더한 건물'로 넣는다 (C5) — 모든 안에 공통.
+// 2026-12-19 필지 바닥 파일: 위에서 받은 파일이면 앱이 넣은 바닥·참고 레이어는 읽지 않고, 주변 필지 레이어는 그 필지의 자료 건물을 빼고 바꿈.
 
 import { useMemo, useState } from 'react'
 import type { DiagramData } from '../diagrams/data'
+import { projectDims } from '../export/modelDims'
 import type { Read3dmResult } from '../export/read3dm'
+import { isStarterRef, parseStarter, starterFromLayers, type StarterInfo } from '../export/starter3dm'
 import { meshToMassing } from '../lib/massing'
 import { utmkToWgs84, wgs84ToUtmk } from '../lib/proj'
 import { applyPlace, designMassing, dropDesignEnv, nextDesignName } from '../model/designs'
 import { editsOf, newEditId } from '../model/edits'
+import { applyNeighborChanges, neighborChanges } from '../model/starterApply'
 import DesignPlacement, { anchorOffset, meshCenter } from './DesignPlacement'
+import ParcelStarter from './ParcelStarter'
 import { newId, nowIso } from '../model/project'
 import type { AddEdit, DesignScheme, Project } from '../model/types'
 
@@ -54,6 +59,8 @@ interface Pending {
   /** 주변 건물로 더할 레이어 */
   around: Set<string>
   name: string
+  /** 앱이 준 필지 바닥 파일이면 그 표 */
+  starter: StarterInfo | null
 }
 
 /** 고른 레이어들의 삼각형을 하나로 (1mm로 반올림) */
@@ -89,17 +96,27 @@ export default function DesignSchemes({ project, update, data }: Props) {
     try {
       const { read3dm } = await import('../export/read3dm')
       const res = await read3dm(new Uint8Array(await f.arrayBuffer()))
-      const withTris = res.layers.filter((l) => l.triangles > 0)
+      const starter = parseStarter(res.strings) ?? starterFromLayers(res.layers.map((l) => l.path))
+      // 앱이 넣은 바닥·참고 레이어는 매스가 아님
+      const withTris = res.layers.filter((l) => l.triangles > 0 && !isStarterRef(starter, l.path))
       if (!withTris.length) {
         setError('매스로 읽을 수 있는 물체가 없습니다. 메시·돌출·폴리서피스로 그린 매스가 있는지, 굽은 면이면 라이노에서 Mesh로 바꿔 저장했는지 확인하세요.')
         setBusy(null)
         return
       }
-      const hinted = withTris.filter((l) => DESIGN_HINT.test(l.path))
-      const pick = new Set((hinted.length ? hinted : withTris.filter((l) => !AROUND_HINT.test(l.path))).map((l) => l.path))
-      if (!pick.size) withTris.forEach((l) => pick.add(l.path))
-      const around = new Set(withTris.filter((l) => !pick.has(l.path) && CHANGE_HINT.test(l.path)).map((l) => l.path))
-      setPending({ fileName: f.name, res, pick, around, name: nextDesignName(project) })
+      let pick: Set<string>
+      let around: Set<string>
+      if (starter) {
+        // 필지 바닥 파일: 내 대지 레이어 = 안, 주변 필지 레이어 = 주변 건물
+        pick = new Set(withTris.filter((l) => l.path === starter.design).map((l) => l.path))
+        around = new Set(withTris.filter((l) => starter.parcels.some((p) => p.layer === l.path) || (!starter.parcels.length && CHANGE_HINT.test(l.path))).map((l) => l.path))
+      } else {
+        const hinted = withTris.filter((l) => DESIGN_HINT.test(l.path))
+        pick = new Set((hinted.length ? hinted : withTris.filter((l) => !AROUND_HINT.test(l.path))).map((l) => l.path))
+        if (!pick.size) withTris.forEach((l) => pick.add(l.path))
+        around = new Set(withTris.filter((l) => !pick.has(l.path) && CHANGE_HINT.test(l.path)).map((l) => l.path))
+      }
+      setPending({ fileName: f.name, res, pick, around, name: nextDesignName(project), starter })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
@@ -123,14 +140,21 @@ export default function DesignSchemes({ project, update, data }: Props) {
         anchor,
       }
     }
-    // 주변 변경 레이어 → 높이 단계별 발자국을 '학생이 더한 건물'로 (설계안과 같은 위치 맞춤)
+    // 필지 바닥 파일의 주변 필지 레이어 → 필지마다 더한 건물 + 그 필지 자료 건물 빼기
+    const starterLayers = new Set([...pending.around].filter((l) => pending.starter?.parcels.some((p) => p.layer === l)))
+    const changes =
+      pending.starter && starterLayers.size
+        ? neighborChanges(data, pending.starter, pending.res.meshes, starterLayers, scheme ? scheme.place : autoPlace(pending.res, mergeLayers(pending.res, starterLayers), data), pending.fileName, nowIso())
+        : []
+    // 그 밖의 주변 변경 레이어 → 높이 단계별 발자국을 '학생이 더한 건물'로 (설계안과 같은 위치 맞춤)
     const adds: AddEdit[] = []
-    if (pending.around.size) {
-      const mesh = mergeLayers(pending.res, pending.around)
+    const otherAround = new Set([...pending.around].filter((l) => !starterLayers.has(l)))
+    if (otherAround.size) {
+      const mesh = mergeLayers(pending.res, otherAround)
       const place = scheme ? scheme.place : autoPlace(pending.res, mesh, data)
       const m = meshToMassing(applyPlace(mesh, place))
       const [X0, Y0] = wgs84ToUtmk(data.center[0], data.center[1])
-      const layers = [...pending.around].join(', ')
+      const layers = [...otherAround].join(', ')
       const base = pending.fileName.replace(/\.3dm$/i, '')
       for (const b of m?.blocks ?? []) {
         adds.push({
@@ -151,8 +175,8 @@ export default function DesignSchemes({ project, update, data }: Props) {
         d.designs = [...(d.designs ?? []), scheme]
         d.scenario = scheme.id
       }
-      if (adds.length) {
-        const e = editsOf(d)
+      if (adds.length || changes.length) {
+        const e = applyNeighborChanges(editsOf(d), changes)
         d.edits = { ...e, adds: [...e.adds, ...adds] }
       }
     })
@@ -162,8 +186,9 @@ export default function DesignSchemes({ project, update, data }: Props) {
   return (
     <section className="block design-schemes">
       <h3>설계안</h3>
+      <ParcelStarter data={data} modelDims={projectDims(project)} title={project.brief.projectName || '대지'} baseName={(project.brief.projectName || '대지').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 30)} />
       <p className="help">
-        아래 작업대에서 받은 <strong>.3dm</strong>(대지 중심 = 원점, 미터)을 라이노에서 열고, 그 위에 매스를 그려 저장한 뒤 올리세요. 메시·돌출·폴리서피스를 읽고, 굽은 면은 라이노에서 <code>Mesh</code>로 바꾸거나 음영 보기로 한 번 본 뒤 저장해야 읽힙니다. 안을 여러 개 올려 위의 '보는 안'에서 고르면 도판과 3D 모형이 그 안으로 바뀝니다(⑥ 도판 위에도 같은 고르기가 있음).
+        <strong>2. 그린 파일 올리기</strong> — 위에서 받은 바닥 파일이나 아래 작업대에서 받은 <strong>.3dm</strong>(대지 중심 = 원점, 미터)을 라이노에서 열고, 그 위에 매스를 그려 저장한 뒤 올리세요. 메시·돌출·폴리서피스를 읽고, 굽은 면은 라이노에서 <code>Mesh</code>로 바꾸거나 음영 보기로 한 번 본 뒤 저장해야 읽힙니다. 안을 여러 개 올려 위의 '보는 안'에서 고르면 도판과 3D 모형이 그 안으로 바뀝니다(⑥ 도판 위에도 같은 고르기가 있음).
       </p>
 
       {designs.length > 0 && (
@@ -199,7 +224,16 @@ export default function DesignSchemes({ project, update, data }: Props) {
 }
 
 function PendingView({ pending, setPending, data, onSave }: { pending: Pending; setPending: (p: Pending | null) => void; data: DiagramData; onSave: () => void }) {
-  const { res } = pending
+  const { res, starter } = pending
+  // 앱이 넣은 바닥·참고 레이어는 목록에서 뺌
+  const layers = res.layers.filter((l) => !isStarterRef(starter, l.path))
+  const refCount = res.layers.length - layers.length
+  // 주변 필지마다 빼고 바꿀 자료 건물 (미리 보기)
+  const preview = useMemo(() => {
+    if (!starter) return []
+    const ls = [...pending.around].filter((l) => starter.parcels.some((p) => p.layer === l))
+    return ls.length ? neighborChanges(data, starter, res.meshes, ls, { dx: 0, dy: 0, dz: 0, rot: 0 }, pending.fileName, '') : []
+  }, [starter, pending.around, data, res, pending.fileName])
   const ok = res.objects.filter((o) => o.status === 'ok').length
   const partial = res.objects.filter((o) => o.status === 'partial')
   const skipped = res.objects.filter((o) => o.status === 'skip')
@@ -243,7 +277,7 @@ function PendingView({ pending, setPending, data, onSave }: { pending: Pending; 
       </p>
       <fieldset className="scheme-layers">
         <legend className="label">매스로 쓸 레이어</legend>
-        {res.layers.map((l) => (
+        {layers.map((l) => (
           <label key={l.path} className="check-row small">
             <input type="checkbox" checked={pending.pick.has(l.path)} disabled={!l.triangles} onChange={() => toggle(l.path, 'pick')} />
             {l.path} <span className="muted">— 물체 {l.objects}개{l.triangles ? `, 삼각형 ${fmt(l.triangles)}` : ', 매스 없음'}</span>
@@ -252,7 +286,7 @@ function PendingView({ pending, setPending, data, onSave }: { pending: Pending; 
       </fieldset>
       <fieldset className="scheme-layers">
         <legend className="label">주변 건물로 더할 레이어 <span className="muted small">— 자료에 아직 없는 새 건물 등, 모든 안에 공통 (⑥ '학생이 고친 것'에서 되돌리기)</span></legend>
-        {res.layers
+        {layers
           .filter((l) => l.triangles > 0)
           .map((l) => (
             <label key={l.path} className="check-row small">
@@ -261,6 +295,24 @@ function PendingView({ pending, setPending, data, onSave }: { pending: Pending; 
             </label>
           ))}
       </fieldset>
+      {starter && (
+        <div className="small">
+          <p className="muted">
+            앱이 준 필지 바닥 파일입니다{refCount ? ` — 바닥·참고 레이어 ${refCount}개는 읽지 않음` : ''}.
+            {!pending.pick.size && ' 내 대지 레이어에 그린 매스가 없어 안은 만들지 않습니다.'}
+          </p>
+          {preview.length > 0 && (
+            <ul>
+              {preview.map((c) => (
+                <li key={c.layer}>
+                  {c.jibun}: 그린 건물 {c.adds.length ? `높이 단계 ${c.adds.length}개` : '없음'} →{' '}
+                  {c.found ? (c.hides.length ? `이 필지의 자료 건물 ${c.hides.length}동을 빼고 바꿈` : '이 필지에 자료 건물이 없어 더하기만') : '이 필지를 지금 자료에서 찾지 못해 더하기만 (옛 건물은 ⑥ 자료 빼기로)'}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {placeOk ? (
         <p className="small muted">위치: 대지 중심 원점 기준으로 맞습니다{res.anchor ? ' (파일의 지구 기준점이 대지 중심과 같음)' : ''}.</p>
       ) : (

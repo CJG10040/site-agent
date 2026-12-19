@@ -1250,7 +1250,7 @@ export function hideLayerLabel(l: HideLayer): string {
   return LAYER_LABEL[l]
 }
 
-function bldDesc(b: Bld): string {
+export function bldDesc(b: Bld): string {
   const h = bldHeight(b)
   return `건물 · ${b.name || '이름 없음'} · ${b.floors ? `${b.floors}층` : '층수 모름'}${h ? ` (약 ${Math.round(h)}m)` : ''}`
 }

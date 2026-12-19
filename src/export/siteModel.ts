@@ -63,6 +63,8 @@ export interface ModelArea {
 }
 
 export interface ModelParcel extends ModelArea {
+  /** 필지 고유번호 (2026-12-19 필지 바닥 파일 — 고른 필지를 다시 찾을 때) */
+  pnu: string
   jibun: string
   jimok: string
   onSite: boolean
@@ -1231,7 +1233,7 @@ export async function buildSiteModel(
   const parcels: ModelParcel[] = []
   for (const p of d.parcels) {
     const polys = clipPolys(polysOf(p.geom, f), half)
-    if (polys.length) parcels.push({ polys, name: p.jibun, jibun: p.jibun, jimok: p.jimok, onSite: p.onSite })
+    if (polys.length) parcels.push({ polys, name: p.jibun, pnu: p.pnu, jibun: p.jibun, jimok: p.jimok, onSite: p.onSite })
   }
 
   const linesOfGeom = (g: { type: string; coordinates: unknown }) =>

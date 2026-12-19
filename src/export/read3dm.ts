@@ -50,6 +50,8 @@ export interface Read3dmResult {
   meshes: Record<string, TriMesh>
   /** 읽은 것 전체의 범위 (미터) [minX, minY, minZ, maxX, maxY, maxZ], 없으면 null */
   bbox: [number, number, number, number, number, number] | null
+  /** 문서 문자열 (앱이 준 필지 바닥 파일이면 'site-agent:starter' — starter3dm.ts) */
+  strings: Record<string, string>
 }
 
 type Rhino = RhinoModule
@@ -245,6 +247,14 @@ export async function read3dm(bytes: Uint8Array): Promise<Read3dmResult> {
     free(ea)
     free(settings)
 
+    // 문서 문자열 (표 객체는 free 하지 않음 — delete가 항목 지우기)
+    const strings: Record<string, string> = {}
+    const st = doc.strings()
+    for (let i = 0; i < st.count; i++) {
+      const kv = st.get(i) as unknown
+      if (Array.isArray(kv) && typeof kv[0] === 'string') strings[kv[0]] = String(kv[1] ?? '')
+    }
+
     const layerTable = doc.layers()
     const layerPath = new Map<number, string>()
     for (let i = 0; i < layerTable.count; i++) {
@@ -363,7 +373,7 @@ export async function read3dm(bytes: Uint8Array): Promise<Read3dmResult> {
     const layers: Read3dmLayer[] = [...layerPath.entries()]
       .map(([index, path]) => ({ index, path, objects: objects.filter((o) => o.layer === path).length, triangles: objects.filter((o) => o.layer === path).reduce((n, o) => n + o.triangles, 0) }))
       .filter((l) => l.objects > 0)
-    return { units, scale, anchor, layers, objects, meshes, bbox }
+    return { units, scale, anchor, layers, objects, meshes, bbox, strings }
   } finally {
     free(doc)
   }
