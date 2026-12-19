@@ -2,8 +2,10 @@
 // 필지마다 바닥(평평한 판 + 땅 모양)과 둘레 50m 건물·땅(잠긴 참고)이 든 .3dm을 받는다. 그 위에 모델링해 아래 '올리기'에 다시 올리면 제자리.
 // 높이는 ⑩ 렌더링 모델과 같은 방식으로 만든 땅에서 잼 (대지 중심 지면 = 0).
 
+import { booleanPointInPolygon, feature, point } from '@turf/turf'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DiagramData } from '../diagrams/data'
+import { centroidOf } from '../diagrams/frame'
 import { buildModelFor, halfRangeFor } from '../export/modelBuild'
 import { isCancelled } from '../export/modelJob'
 import { STARTER_MARGIN, starterPlan, starterTo3dm } from '../export/starter3dm'
@@ -63,10 +65,14 @@ export default function ParcelStarter({ data, modelDims, title, baseName }: Prop
               .join('L')}Z`,
         )
         .join('')
+    const siteF = feature(data.boundary)
     const parcels: MapParcel[] = data.parcels.map((p) => {
       const box = [Infinity, Infinity, -Infinity, -Infinity]
       const d = pathOf(arealRings(p.geom), box)
-      return { pnu: p.pnu, jibun: p.jibun, onSite: p.onSite, d, box: box as MapParcel['box'], c: [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] }
+      // 직접 그린 대지면 가운데가 대지 안인 필지도 내 대지로 (따로 고르지 않음)
+      const ct = centroidOf(p.geom)
+      const onSite = p.onSite || (!!ct && booleanPointInPolygon(point(ct), siteF))
+      return { pnu: p.pnu, jibun: p.jibun, onSite, d, box: box as MapParcel['box'], c: [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] }
     })
     const bld = data.buildings
       .filter((b) => b.src !== 'design')

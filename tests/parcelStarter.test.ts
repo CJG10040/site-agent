@@ -34,13 +34,14 @@ beforeAll(async () => {
   const n = fakeNgii({ contours: [10, 20, 30, 40].map((z, i) => ({ pts: circle(260 - i * 60).map(([x, y]): XY => [x + 60, y + 80]), z })) })
   data = { ...(buildDiagramData(project) as DiagramData), ngii: n }
   model = await buildSiteModel(modelDataOf(data), HALF, { grid: fineTerrain(n, CENTER, HALF + 20) })
-  plan = starterPlan(model, [P2, P5, 'no-such-parcel'])
+  // '1 대'는 직접 그린 대지 바로 밑 필지 — 내 대지에 이미 들어가 따로 넣지 않음
+  plan = starterPlan(model, [P2, P5, 'no-such-parcel', '0000000000100010000'])
   bytes = await starterTo3dm(model, plan, { title: '[시험]' })
   res = await read3dm(bytes)
 }, 120_000)
 
 describe('바닥 정하기', () => {
-  test('내 대지 + 고른 주변 필지, 없는 필지는 뺌', () => {
+  test('내 대지 + 고른 주변 필지, 없는 필지·대지 밑 필지는 뺌', () => {
     expect(plan.floors.map((f) => f.key)).toEqual(['site', P2, P5])
     expect(plan.floors[0].layer).toBe(DESIGN_LAYER)
     expect(plan.floors[1].layer).toBe(neighborLayer('2 대'))

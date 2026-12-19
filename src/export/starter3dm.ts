@@ -88,7 +88,8 @@ export function starterPlan(m: SiteModel, pnus: string[]): StarterPlan {
   const used = new Set<string>()
   for (const pnu of pnus) {
     const p = m.parcels.find((q) => q.pnu === pnu && !q.onSite)
-    if (!p || used.has(pnu)) continue
+    // 가운데가 대지 안인 필지(직접 그린 대지)는 내 대지 바닥에 이미 들어감
+    if (!p || used.has(pnu) || insidePolys(polyCenter(p.polys), m.site)) continue
     used.add(pnu)
     let layer = neighborLayer(p.jibun)
     // 지번이 같은 필지가 둘이면 (다른 동) 번호 끝자리로 나눔
