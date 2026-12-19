@@ -3,6 +3,7 @@
 
 import { meshToMassing, type Massing } from '../lib/massing'
 import type { EnvResult } from '../sources/env'
+import { buildingEditSig, lastEditAt } from './edits'
 import type { DesignScheme, Project } from './types'
 
 /** 지금 보는 설계안 (없거나 지워졌으면 null = 현황) */
@@ -83,16 +84,57 @@ export function dropDesignEnv(p: Project, id: string, keep?: string): void {
   if (changed) p.collected = next
 }
 
-/** 보는 설계안의 환경 계산 결과 담기 (사실 카드는 현황 결과로만 만듦) */
-export function storeDesignEnv(p: Project, e: EnvResult): void {
-  const d = activeDesign(p)
+/** 설계안의 환경 계산 결과 담기 — id가 없으면 보는 안 (사실 카드는 현황 결과로만 만듦) */
+export function storeDesignEnv(p: Project, e: EnvResult, id?: string): void {
+  const d = id ? (p.designs?.find((x) => x.id === id) ?? null) : activeDesign(p)
   if (!d) return
-  const key = envKeyOf(p)
+  const key = `${ENV_KEY}@${designKey(d)}`
   dropDesignEnv(p, d.id, key)
   p.collected = {
     ...p.collected,
     [key]: { dataset_id: key, retrieved_at: e.computedAt, features: [{ type: 'Feature' as const, geometry: null, properties: e as unknown as Record<string, unknown> }] },
   }
+}
+
+// ───────────────────────── 환경 계산이 지금 건물로 한 것인지 (2026-12-19) ─────────────────────────
+// 사용자 결정: 자동으로 다시 하지 않고 ⑥·⑨·⑩에 안내 + 다시 계산 단추. 설계안이 없어도(주변 변경만) 알리고, 비교 도판에 쓰는 다른 안도 본다.
+
+type EnvLike = Pick<EnvResult, 'computedAt' | 'editSig'>
+
+/** 이 결과가 지금의 더하거나 뺀 건물로 계산한 것인지 */
+export function envFresh(e: EnvLike | null | undefined, p: Pick<Project, 'edits'>): boolean {
+  if (!e) return false
+  if (e.editSig !== undefined) return e.editSig === buildingEditSig(p)
+  // 예전 결과(서명 없음): 마지막으로 고친 때보다 나중에 계산했으면 최신으로 봄
+  const t = lastEditAt(p)
+  return !t || e.computedAt >= t
+}
+
+/** 저장된 환경 계산 결과 (없으면 null) */
+export function envAt(p: Pick<Project, 'collected'>, key: string): EnvLike | null {
+  return (p.collected[key]?.features[0]?.properties as unknown as EnvLike | undefined) ?? null
+}
+
+export interface EnvNeed {
+  /** 설계안 id, 현황이면 null */
+  id: string | null
+  name: string
+  /** stale = 바뀐 건물보다 옛것 · missing = 이 안은 아직 계산 안 함 */
+  state: 'stale' | 'missing'
+}
+
+/** 다시 계산할 것들 — 현황 계산을 한 번도 안 했으면 비움(④ 수집에서 함) */
+export function envNeeds(p: Pick<Project, 'collected' | 'designs' | 'edits'>): EnvNeed[] {
+  const now = envAt(p, ENV_KEY)
+  if (!now) return []
+  const out: EnvNeed[] = []
+  if (!envFresh(now, p)) out.push({ id: null, name: '현황', state: 'stale' })
+  for (const d of p.designs ?? []) {
+    const e = envAt(p, `${ENV_KEY}@${designKey(d)}`)
+    if (!e) out.push({ id: d.id, name: d.name, state: 'missing' })
+    else if (!envFresh(e, p)) out.push({ id: d.id, name: d.name, state: 'stale' })
+  }
+  return out
 }
 
 /** 다음 안 이름: A안, B안, … */

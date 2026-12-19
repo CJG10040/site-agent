@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import EnvStaleNotice from '../components/EnvStaleNotice'
 import { flushSync } from 'react-dom'
 import { usePhotoUrl } from '../components/PhotoThumb'
 import { areaM2, siteBoundary } from '../lib/geo'
@@ -248,6 +249,9 @@ export default function ReportStep({ project, update, config }: Props) {
   return (
     <div className="report-page">
       <style>{`@media print { ${pageCss} }`}</style>
+      <div className="no-print">
+        <EnvStaleNotice project={project} update={update} />
+      </div>
 
       <div className="report-view-switch no-print">
         <div className="segmented" role="radiogroup" aria-label="보기">

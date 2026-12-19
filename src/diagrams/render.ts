@@ -56,7 +56,7 @@ export function settingsOf(project: Project): DiagramSettings {
 export interface RenderExtra {
   synth?: SynthCtx | null
   labels?: LabelEdit[]
-  scenarios?: { id: string; name: string; d: DiagramData; editedAt?: string }[]
+  scenarios?: { id: string; name: string; d: DiagramData; envStale?: boolean }[]
   panel?: PanelRules | null
   law?: LawCtx | null
 }

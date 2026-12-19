@@ -12,9 +12,9 @@ import { analyzeTerrain, type TerrainAnalysis } from '../lib/terrainSite'
 import { observationsOf } from '../model/observations'
 import { siteKey } from '../model/project'
 import type { DiagramSettings, Project } from '../model/types'
-import { designKey, envKeyOf, ENV_KEY, scenarioSig } from '../model/designs'
+import { designKey, envAt, envFresh, envKeyOf, ENV_KEY, scenarioSig } from '../model/designs'
 import { COMPARE_3D, COMPARE_IDS, COMPARE_SUN, compareIds } from './panelsCompare'
-import { addsSig, lastEditAt } from '../model/edits'
+import { addsSig } from '../model/edits'
 import { buildDiagramData, type DiagramData } from './data'
 import { diagramDataOf } from './dataCache'
 import { isSynthId, synthCtxOf } from './synth'
@@ -346,12 +346,16 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
     .map((id) => {
       const d = designs.find((x) => x.id === id)
       const envKey = d ? `${ENV_KEY}@${designKey(d)}` : ENV_KEY
-      return `${d ? designKey(d) : 'now'}@${project.collected[envKey]?.retrieved_at ?? ''}`
+      return `${d ? designKey(d) : 'now'}@${project.collected[envKey]?.retrieved_at ?? ''}@${envFresh(envAt(project, envKey), project) ? 1 : 0}`
     })
     .join('|')
+  const envStaleOf = (id: string) => {
+    const d = designs.find((x) => x.id === id)
+    return !envFresh(envAt(project, d ? `${ENV_KEY}@${designKey(d)}` : ENV_KEY), project)
+  }
   const compareScenarios = () =>
     designs.length
-      ? cmpIds.map((id) => ({ id, name: designs.find((x) => x.id === id)?.name ?? '현황', d: buildDiagramData({ ...project, scenario: id || null })!, editedAt: lastEditAt(project) })).filter((s) => !!s.d)
+      ? cmpIds.map((id) => ({ id, name: designs.find((x) => x.id === id)?.name ?? '현황', d: buildDiagramData({ ...project, scenario: id || null })!, envStale: envStaleOf(id) })).filter((s) => !!s.d)
       : []
   // 건축 가능 영역 도판 (2026-11-21 묶음 E6): ⑪ 입력·주용도·주소(조례 지역)·필지 면적이 바뀌면 그 도판만 다시
   const lawSig = JSON.stringify(lawCtxOf(project))

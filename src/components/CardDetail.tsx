@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { dependents, setReaction } from '../model/cards'
+import DepsChanged from './DepsChanged'
 import { FB_STATUS_LABEL, feedbackForCard } from '../model/feedback'
 import { cardTitle, isAiCard, REACTION_LABEL, TYPE_LABEL } from '../model/prompts'
 import { nowIso } from '../model/project'
@@ -125,6 +126,7 @@ export default function CardDetail({ project, cardId, update, onSelect, onClose 
         </div>
       ) : (
         <>
+          <DepsChanged project={project} card={card} onAck={() => patch(() => {})} onSelect={onSelect} />
           {card.fields?.['제목'] && card.type !== 'HYPOTHESIS' && <h3 className="detail-title">{card.fields['제목']}</h3>}
           <p className={`detail-text${card.type === 'HYPOTHESIS' ? ' detail-title' : ''}`}>{card.type === 'HYPOTHESIS' ? cardTitle(card) : card.text}</p>
           {fieldKeys.length > 0 && (

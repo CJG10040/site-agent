@@ -56,7 +56,7 @@ export interface PanelCtx {
   /** 도판 id → '도판 12 바람장미' (종합 도판의 근거 표기) */
   panelLabel?: (id: string) => string
   /** 설계안 비교 도판 (2026-11-21 묶음 C9): 비교할 안마다 자료 */
-  scenarios?: { id: string; name: string; d: DiagramData; editedAt?: string }[]
+  scenarios?: { id: string; name: string; d: DiagramData; envStale?: boolean }[]
   /** 다른 도판을 다른 자료(안)로 그림 (설계안 비교) */
   renderOther?: (id: string, d: DiagramData) => Promise<PanelOutput | null>
   /** 글자 단계 배율 (2026-11-21 묶음 D1): 보통 도판은 모두 1, 패널 모드는 규칙에서 */

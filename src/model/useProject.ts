@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { dropRemovedPast, getProject, putProject } from './db'
+import { refreshBuildingFacts } from './buildingFacts'
+import { buildingEditSig } from './edits'
 import { nowIso } from './project'
 import type { Project } from './types'
 
@@ -91,6 +93,9 @@ export function applyUpdate(current: Project, fn: (draft: Project) => void): Pro
     } else if (copied.has(k) && sameJson(a, b)) draft[k] = b
   }
   const next = draft as unknown as Project
+  // 학생이 건물을 더하거나 뺐으면 ⑤ 주변 건물 카드도 다시 셈 (2026-12-19 — 어느 화면에서 고쳐도)
+  const before = current as Project
+  if (next.edits !== before.edits && buildingEditSig(next) !== buildingEditSig(before)) refreshBuildingFacts(next)
   next.updatedAt = nowIso()
   return next
 }

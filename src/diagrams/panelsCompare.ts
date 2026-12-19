@@ -37,9 +37,9 @@ function layout(n: number, rows: number) {
   return { W, size, cell, height }
 }
 
-/** 안마다 환경 계산이 학생이 고친 것(더한·뺀 건물)보다 먼저면 그 안 이름 */
-function staleNames(ss: { id: string; name: string; d: DiagramData; editedAt?: string }[]): string[] {
-  return ss.filter((s) => s.editedAt && s.d.env && s.d.env.computedAt < s.editedAt).map(scenarioName)
+/** 안마다 환경 계산이 지금의 더한·뺀 건물로 한 것이 아니면 그 안 이름 */
+function staleNames(ss: { id: string; name: string; d: DiagramData; envStale?: boolean }[]): string[] {
+  return ss.filter((s) => s.envStale && s.d.env).map(scenarioName)
 }
 
 /** 1000×1000 지도 그림을 칸에 넣음 (틀로 자르고, 틀·대지 윤곽) */

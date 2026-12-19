@@ -19,6 +19,7 @@ import {
   SENSE_PRESETS,
 } from '../model/observations'
 import { newId, nowIso } from '../model/project'
+import DepsChanged from '../components/DepsChanged'
 import { mergeObservations, readProjectFile, storeIncomingPhotos } from '../model/transfer'
 import type { Card, ObservationDetail, Project } from '../model/types'
 import { effectiveDomain, type BaseMap, type VWorldConfig } from '../sources/vworld'
@@ -488,6 +489,7 @@ export default function ObserveStep({ project, update, config, baseMap, onBaseMa
               지도·공공데이터에 없던 <strong>새로운 발견</strong>이다
             </label>
 
+            {selected && <DepsChanged project={project} card={selected} onAck={() => patch(() => {})} />}
             <FactLinker facts={facts} links={det!.links} onChange={(links) => patch((_c, d) => void (d.links = links))} />
           </div>
         )}
