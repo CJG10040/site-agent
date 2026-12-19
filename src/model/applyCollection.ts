@@ -12,10 +12,11 @@ import { SOURCE_NAME } from '../sources/vworld'
 import { addLandFacts, addRegisterFacts, addSgisFacts } from './applyExtended'
 import { addClimateFacts, addLandAreaFacts, addNearbyLayerFacts, addPoiFacts, addStoreFacts, addTerrainFacts, addTransitFacts } from './applyNearby'
 import { addMoveFacts, storeMove } from './applyMove'
+import { buildingDrafts } from './buildingFacts'
 import type { SpeedSnapshot } from '../sources/its'
-import { jimokName, useName } from './codes'
+import { jimokName } from './codes'
 import { makeCard, nextNumber, nowIso, siteKey } from './project'
-import { cleanNames, fmt, listText, median, pct, str, uniq } from './textUtil'
+import { cleanNames, fmt, listText, str, uniq } from './textUtil'
 import type { Card, CardType, Project, SourceRecord } from './types'
 import type { DiagramData } from '../diagrams/data'
 
@@ -355,75 +356,21 @@ export function applyCollection(project: Project, outcome: CollectOutcome, bound
     })
   }
 
-  // 주변 건물
+  // 주변 건물 (학생이 더하거나 뺀 건물까지 넣어 셈 — 2026-12-19, buildingFacts.ts)
   const bOut = layer('LT_C_BLDGINFO')
-  if (bOut?.state === 'ok') {
-    const src = [layerSource.LT_C_BLDGINFO]
-    const props = bOut.features.map((f) => f.properties)
-    const n = props.length
-    const note = bOut.truncated ? ` (전체 ${fmt(bOut.total)}동 중 ${fmt(n)}동 기준)` : ''
-    fact({ auto_key: 'bldg-count', topic: '주변 건물', text: `반경 ${radiusM}m 안에 건물 ${fmt(n)}동이 있다${note}.`, sources: src })
-
-    const floors = props.map((p) => Number(p.grnd_flr)).filter((v) => Number.isFinite(v) && v > 0)
-    if (floors.length > 0) {
-      const low = floors.filter((f) => f <= 3).length
-      const mid = floors.filter((f) => f >= 4 && f <= 7).length
-      const high = floors.filter((f) => f >= 8).length
-      fact({
-        auto_key: 'bldg-floors',
-        topic: '주변 건물',
-        text: `반경 안 건물의 지상층수는 1~3층 ${pct(low, floors.length)}%, 4~7층 ${pct(mid, floors.length)}%, 8층 이상 ${pct(high, floors.length)}%이며, 가장 높은 건물은 지상 ${Math.max(...floors)}층이다 (층수 확인 ${fmt(floors.length)}동 기준, 중앙값 ${fmt(median(floors), 1)}층).`,
-        sources: src,
-      })
-    }
-
-    // 용도가 비어 있는 건물이 많으므로, 용도가 확인되는 건물만으로 비율을 낸다
-    const useCounts = new Map<string, number>()
-    let useKnown = 0
-    for (const p of props) {
-      if (!str(p.usability)) continue
-      useKnown++
-      const u = useName(p.usability)
-      useCounts.set(u, (useCounts.get(u) ?? 0) + 1)
-    }
-    const topUses = [...useCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
-    if (topUses.length > 0) {
-      fact({
-        auto_key: 'bldg-use',
-        topic: '주변 건물',
-        text: `주용도가 확인되는 ${fmt(useKnown)}동 중 ${topUses.map(([u, c]) => `${u} ${pct(c, useKnown)}%`).join(', ')} 순으로 많다 (반경 안 건물의 ${pct(n - useKnown, n)}%는 용도 정보 없음).`,
-        sources: src,
-      })
-    }
-
-    const thisYear = new Date().getFullYear()
-    const years = props
-      .map((p) => Number(str(p.useapr_day).slice(0, 4)))
-      .filter((y) => Number.isInteger(y) && y >= 1900 && y <= thisYear)
-    if (years.length > 0) {
-      const cutoff = thisYear - 30
-      const old = years.filter((y) => y < cutoff).length
-      fact({
-        auto_key: 'bldg-age',
-        topic: '주변 건물',
-        text: `사용승인 연도가 확인되는 ${fmt(years.length)}동 중 ${pct(old, years.length)}%가 ${cutoff}년 이전에 지어진(30년 이상) 건물이며, 사용승인 연도 중앙값은 ${Math.round(median(years))}년이다.`,
-        sources: src,
-      })
-    }
-
-    const heightKnown = props.filter((p) => Number(p.height) > 0).length
-    if (pct(heightKnown, n) < 50) {
-      drafts.push({
-        auto_key: 'bldg-height-unknown',
-        type: 'UNKNOWN',
-        topic: '주변 건물',
-        text: `반경 안 건물 중 높이(m)가 기록된 건물은 ${pct(heightKnown, n)}%뿐이다. 실제 높이와 스카이라인은 현장이나 다른 자료로 확인해야 한다.`,
-        sources: src,
-        confidence: 'low',
-        human_validation_required: true,
-      })
-    }
-  }
+  if (bOut?.state === 'ok')
+    drafts.push(
+      ...buildingDrafts({
+        features: bOut.features,
+        radiusM,
+        truncated: !!bOut.truncated,
+        total: bOut.total ?? bOut.features.length,
+        sources: [layerSource.LT_C_BLDGINFO],
+        hides: project.edits?.hides ?? [],
+        adds: project.edits?.adds ?? [],
+        inCircle,
+      }),
+    )
 
   // 도로
   const rOut = layer('LT_L_MOCTLINK')

@@ -22,7 +22,7 @@ export interface PanelJob {
   vworldKey: string
   date: string
   terrain: Ref<TerrainAnalysis> | null
-  extra: Omit<RenderExtra, 'scenarios'> & { scenarios?: { id: string; name: string; d: Ref<DiagramData>; editedAt?: string }[] }
+  extra: Omit<RenderExtra, 'scenarios'> & { scenarios?: { id: string; name: string; d: Ref<DiagramData>; envStale?: boolean }[] }
 }
 
 export type PanelReply = { type: 'done'; panel: RenderedPanel; rasters: Pixels[] } | { type: 'error'; message: string }

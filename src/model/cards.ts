@@ -65,3 +65,20 @@ export function mvpProgress(project: Project): MvpProgress[] {
 export function aiCards(project: Project): Card[] {
   return project.cards.filter(isAiCard)
 }
+
+/**
+ * 학생 카드(⑦ 관찰·⑧ 해석·가설)가 기대는 카드 중 그 카드를 마지막으로 손본 뒤에 글이 바뀐 것 (2026-12-19 사용자 결정: 표시만, 글은 그대로).
+ * 사실 카드는 다시 수집·환경 계산·더하거나 뺀 건물로 글이 바뀌면 history에 예전 글이 쌓인다. 학생 카드를 손보거나 '확인함'을 누르면 표시가 사라진다.
+ */
+export function changedDeps(project: Pick<Project, 'cards'>, card: Card): Card[] {
+  if (card.origin === 'data') return []
+  const ids = new Set([...card.related_card_ids, ...(card.observation?.links ?? []).map((l) => l.cardId)])
+  if (!ids.size) return []
+  const out: Card[] = []
+  for (const c of project.cards) {
+    if (!ids.has(c.id) || c.status === 'rejected') continue
+    const last = c.history[c.history.length - 1]
+    if (last && last.at > card.updated_at) out.push(c)
+  }
+  return out
+}

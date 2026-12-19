@@ -685,7 +685,12 @@ details > summary {
   font-weight: 500;
 }
 
-.scenario-picker .scenario-env {
-  flex-basis: 100%;
-  margin: 2px 0 0;
+/* 환경 계산이 바뀐 건물보다 옛것일 때 (2026-12-19, EnvStaleNotice — ⑥·⑨·⑩) */
+.notice.env-stale {
+  margin: 10px 0 0;
+}
+
+/* ⑦·⑧ 학생 카드: 기대는 카드가 바뀜 (2026-12-19, DepsChanged) */
+.notice.deps-changed {
+  margin: 0 0 10px;
 }

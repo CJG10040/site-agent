@@ -12,6 +12,7 @@ import { sampleAt, terrainAround, terrainSourceLabel, type TerrainGrid } from '.
 import { baseOffset, fineHalfFor } from '../lib/terrainFine'
 import { fineTerrainAsync } from '../lib/terrainFineAsync'
 import { arealRings, localProj } from '../lib/xy'
+import { buildingEditSig } from '../model/edits'
 import type { Project } from '../model/types'
 import type { VWorldConfig } from './vworld'
 import { DIR16, prevailing } from './wind'
@@ -34,6 +35,8 @@ export interface EnvResult extends EnvOutput {
   /** 건물 자료 (수치지도를 올렸으면 함께) */
   buildingSource?: string
   thermal: { ta: number; rh: number; ws: number; days: number; alt: number; az: number; label: string } | null
+  /** 계산할 때의 더하거나 뺀 건물 서명 (2026-12-19 — 지금과 다르면 '아직 반영 안 됨'). 예전 결과엔 없음 */
+  editSig?: string
 }
 
 function steps(lon: number, lat: number, day: (typeof SUN_DAYS)[number]['key']): SunStep[] {
@@ -187,6 +190,7 @@ export async function computeEnv(project: Project, config: VWorldConfig | null, 
     center: d.center,
     R,
     computedAt: new Date().toISOString(),
+    editSig: buildingEditSig(project),
     buildings: buildings.length,
     unknownHeights,
     terrainSource: terr?.source ?? null,

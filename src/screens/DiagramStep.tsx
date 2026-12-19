@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { BasisItem, PanelOutput } from '../diagrams/compose'
 import { hideLayerLabel } from '../diagrams/data'
 import BasisList from '../components/BasisList'
+import EnvStaleNotice from '../components/EnvStaleNotice'
 import ScenarioPicker from '../components/ScenarioPicker'
 import CompareControls from '../components/CompareControls'
 import { COMPARE_IDS } from '../diagrams/panelsCompare'
@@ -305,6 +306,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
           결론은 해석 단계의 프롬프트와 리포트에 함께 들어갑니다. 모르는 값은 회색 '미상'으로 두었습니다.
         </p>
         <ScenarioPicker project={project} update={update} onGoModel={onGoModel} />
+        <EnvStaleNotice project={project} update={update} />
       </header>
 
       {!project.collectedAt && (

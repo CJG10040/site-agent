@@ -17,6 +17,16 @@ export function lastEditAt(project: Pick<Project, 'edits'>): string {
   return t
 }
 
+/** 더하거나 뺀 건물이 바뀌었는지 가늠하는 서명 (건물만 — 환경 계산·건물 카드가 기대는 것) */
+export function buildingEditSig(p: Pick<Project, 'edits'>): string {
+  const h = (p.edits?.hides ?? [])
+    .filter((x) => x.layer === 'building')
+    .map((x) => `${x.lon.toFixed(6)},${x.lat.toFixed(6)}`)
+    .sort()
+  const a = (p.edits?.adds ?? []).map((x) => `${x.id}:${x.ring.length}:${x.ring[0]?.[0]?.toFixed(6) ?? ''}:${x.floors ?? ''}:${x.heightM ?? ''}:${x.use}`).sort()
+  return `${h.join(';')}|${a.join(';')}`
+}
+
 /** 더한 건물이 바뀌었는지 가늠하는 서명 (도판·계산을 다시 할 때) */
 export function addsSig(project: Pick<Project, 'edits'>): string {
   return (project.edits?.adds ?? []).map((a) => `${a.id}:${a.ring.length}:${a.floors ?? ''}:${a.heightM ?? ''}:${a.use}`).join(',')

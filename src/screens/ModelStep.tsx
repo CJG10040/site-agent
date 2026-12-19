@@ -4,6 +4,7 @@
 import { lazy, Suspense, useMemo } from 'react'
 import DesignSchemes from '../components/DesignSchemes'
 import NgiiUpload from '../components/NgiiUpload'
+import EnvStaleNotice from '../components/EnvStaleNotice'
 import ScenarioPicker from '../components/ScenarioPicker'
 import RoofLookup from '../components/RoofLookup'
 import TreePanel from '../components/TreePanel'
@@ -67,6 +68,7 @@ export default function ModelStep({ project, update, config, keys, onGoData, onG
           지면입니다.
         </p>
         <ScenarioPicker project={project} update={update} />
+        <EnvStaleNotice project={project} update={update} />
       </header>
 
       {!data ? (
