@@ -16,6 +16,7 @@ vi.mock('../src/lib/jsonp', () => ({
 }))
 
 const { areaTiles, queryFeaturesInArea } = await import('../src/sources/vworld')
+const { radiusSquare } = await import('../src/lib/geo')
 
 const CENTER: [number, number] = [126.9, 35.15]
 const config = { key: 'test-key', domain: 'http://localhost' }
@@ -36,6 +37,17 @@ function samplePoints(rKm: number, step = 150): [number, number][] {
   const dLat = 1 / 110574
   const dLon = 1 / (111320 * Math.cos((CENTER[1] * Math.PI) / 180))
   for (let x = -r; x <= r; x += step) for (let y = -r; y <= r; y += step) if (Math.hypot(x, y) <= r) out.push([CENTER[0] + x * dLon, CENTER[1] + y * dLat])
+  return out
+}
+
+/** 정사각형 범위 안을 고르게 찍은 점 (모서리 포함, 가장자리 10m 안쪽) */
+function squarePoints(rKm: number, step = 150): [number, number][] {
+  const out: [number, number][] = []
+  const r = rKm * 1000 - 10
+  const dLat = 1 / 110574
+  const dLon = 1 / (111320 * Math.cos((CENTER[1] * Math.PI) / 180))
+  const xs = [...Array.from({ length: Math.floor((2 * r) / step) + 1 }, (_, i) => -r + i * step), r]
+  for (const x of xs) for (const y of xs) out.push([CENTER[0] + x * dLon, CENTER[1] + y * dLat])
   return out
 }
 
@@ -83,6 +95,26 @@ describe('queryFeaturesInArea (실제로 보내는 범위)', () => {
     const missed = samplePoints(3).filter((p) => !polys.some((g) => booleanPointInPolygon(point(p), g)))
     expect(missed).toEqual([])
   })
+
+  // 2026-12-19: 수집은 반경을 감싼 정사각형 — 사각 틀 도판 모서리까지
+  test('정사각형 반경 1km(4㎢)는 한 번에, 보낸 범위가 네 모서리까지 덮음', async () => {
+    const r = await queryFeaturesInArea(config, { layerId: 'LT_C_BLDGINFO', geometry: true, area: radiusSquare(CENTER, 1000) })
+    expect(r.tiles).toBe(1)
+    const g = wktPolygon(sent[0].geomFilter)
+    const corners = squarePoints(1)
+    expect(corners.filter((p) => !booleanPointInPolygon(point(p), g))).toEqual([])
+  })
+
+  for (const rKm of [1.6, 3])
+    test(`정사각형 반경 ${rKm}km: 칸마다 10㎢ 한도 안, 합치면 정사각형 전체(모서리 포함)를 덮음`, async () => {
+      const r = await queryFeaturesInArea(config, { layerId: 'LT_C_BLDGINFO', geometry: true, area: radiusSquare(CENTER, rKm * 1000) })
+      expect(r.tiles).toBeGreaterThan(1)
+      const polys = sent.map((p) => wktPolygon(p.geomFilter))
+      expect(polys).toHaveLength(r.tiles)
+      for (const g of polys) expect(km2(g)).toBeLessThanOrEqual(10)
+      const missed = squarePoints(rKm).filter((p) => !polys.some((g) => booleanPointInPolygon(point(p), g)))
+      expect(missed).toEqual([])
+    })
 
   test('칸 경계에 걸친 도형은 두 칸에서 와도 한 번만', async () => {
     const shared = { type: 'Feature', id: 'B-1', properties: { bld_nm: '경계 건물' }, geometry: { type: 'Point', coordinates: CENTER } }
