@@ -125,7 +125,9 @@ export type Pt = [number, number]
  * 이미 그은 선과 너무 가까워지면 멈춘다. 좌표는 미터, vel이 null이면(건물·범위 밖) 멈춘다.
  * @param R 그릴 원의 반지름(m) — 원 밖으로 나가면 멈춤
  */
-export function traceStreamlines(vel: (x: number, y: number) => Pt | null, R: number, opts: { sep?: number; step?: number; minSpeed?: number } = {}): Pt[][] {
+export function traceStreamlines(vel: (x: number, y: number) => Pt | null, R: number, opts: { sep?: number; step?: number; minSpeed?: number; square?: boolean } = {}): Pt[][] {
+  // 사각 틀이면 정사각형 범위(모서리까지), 원형 틀이면 원 (2026-12-19)
+  const outside = (x: number, y: number, r: number) => (opts.square ? Math.max(Math.abs(x), Math.abs(y)) > r : Math.hypot(x, y) > r)
   const dsep = opts.sep ?? R / 16
   const dtest = dsep * 0.45
   const h = opts.step ?? dsep / 6
@@ -162,7 +164,7 @@ export function traceStreamlines(vel: (x: number, y: number) => Pt | null, R: nu
       const u2 = v2 && unit(v2)
       if (!u2) break
       const q: Pt = [p[0] + h * dir * u2[0], p[1] + h * dir * u2[1]]
-      if (Math.hypot(q[0], q[1]) > R) break
+      if (outside(q[0], q[1], R)) break
       if (near(q[0], q[1], dtest)) break
       // 제자리를 맴돌면 멈춤
       if (pts.length > 8) {
@@ -176,7 +178,7 @@ export function traceStreamlines(vel: (x: number, y: number) => Pt | null, R: nu
   }
   // 씨앗: 고른 격자 (가운데부터 바깥으로 — 대지 주변 선이 먼저 자리를 잡게)
   const seeds: Pt[] = []
-  for (let x = -R; x <= R; x += dsep) for (let y = -R; y <= R; y += dsep) if (Math.hypot(x, y) < R * 0.97) seeds.push([x + (Math.round(y / dsep) & 1 ? dsep * 0.5 : 0), y])
+  for (let x = -R; x <= R; x += dsep) for (let y = -R; y <= R; y += dsep) if (!outside(x, y, R * 0.97)) seeds.push([x + (Math.round(y / dsep) & 1 ? dsep * 0.5 : 0), y])
   seeds.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]))
   const lines: Pt[][] = []
   for (const s of seeds) {

@@ -145,7 +145,7 @@ function choicePanel(scale: 'walk' | 'wide'): PanelDef {
         .map((_, i) => i)
         .filter((i) => {
           const m = v.net.edges[i].coords[Math.floor(v.net.edges[i].coords.length / 2)]
-          return Math.hypot(m[0], m[1]) <= frameM
+          return Math.max(Math.abs(m[0]), Math.abs(m[1])) <= frameM
         })
         .sort((a, b) => (vals[a] ?? -1) - (vals[b] ?? -1))
       for (const i of order) {
@@ -215,7 +215,7 @@ export const MOVE_PANELS: PanelDef[] = [
       let fill = ''
       for (const [k, ds] of byKey) fill += `<g id="${esc(bins[k].label)}"><path d="${ds.join('')}" fill="${colors[k]}" stroke="${c.pal.paper}" stroke-width="1.2"/></g>`
       const roadD = v.net.edges
-        .filter((e) => Math.hypot(...e.coords[0]) <= c.f.R + 150)
+        .filter((e) => Math.max(...e.coords[0].map(Math.abs)) <= c.f.R + 150)
         .map((e) => xyPath(c, e.coords))
         .join('')
       const inR = b.faces.filter((f) => Math.hypot(...ringCentroid(f.ring)) <= c.d.R)
@@ -291,7 +291,7 @@ export const MOVE_PANELS: PanelDef[] = [
       const frameM = c.f.R + 100
       v.net.edges.forEach((e, i) => {
         const mid = e.coords[Math.floor(e.coords.length / 2)]
-        if (Math.hypot(mid[0], mid[1]) > frameM) return
+        if (Math.max(Math.abs(mid[0]), Math.abs(mid[1])) > frameM) return
         base.push({ d: xyPath(c, e.coords), color: mix(c.pal.paper, c.pal.ink, 0.22), width: 0.8 })
         // 걷는 거리는 길 위에서 직선적으로 변하므로, 시간 경계가 바뀌는 자리에서만 자른다
         const da = w.dist[e.a]

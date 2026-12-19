@@ -270,7 +270,7 @@ export default function SiteStep({ project, update, config, baseMap, onBaseMap, 
             }
           />
           <p className="help">
-            대지 중심에서 이 거리 안의 건물·도로·시설을 모읍니다. 슬라이더를 끌거나 눈금을 누르세요 ({R_MIN}m~{R_MAX / 1000}km, 50m 단위). 3D 모형 범위도 이 반경까지 고를 수 있습니다.
+            대지 중심에서 이 거리 안의 건물·도로·시설을 모읍니다(사각 틀 도판 모서리까지 차도록 반경을 감싼 정사각형, 가로·세로 {(site.radiusM * 2).toLocaleString('ko-KR')}m로 받음 — '반경 안' 숫자는 원 기준). 슬라이더를 끌거나 눈금을 누르세요 ({R_MIN}m~{R_MAX / 1000}km, 50m 단위). 3D 모형 범위도 이 반경까지 고를 수 있습니다.
           </p>
           {site.radiusM > 1000 && (
             <p className="help">

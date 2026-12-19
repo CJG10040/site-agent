@@ -316,6 +316,16 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
         </p>
       )}
 
+      {project.collectedAt && !project.collectedShape && (settings.frame !== 'circle' || panelView) && (
+        <p className="notice">
+          이 프로젝트는 예전 방식(반경 원 안)으로 수집해서 사각 틀 도판의 모서리가 비어 있습니다. 공간정보를 다시 수집하면 반경을 감싼 정사각형까지 받아 모서리가 찹니다
+          (원형 틀 도판은 그대로).{' '}
+          <button type="button" className="link-btn" onClick={onGoData}>
+            공간정보 수집
+          </button>
+        </p>
+      )}
+
       {overview && (
         <section className="overview-card">
           <div>

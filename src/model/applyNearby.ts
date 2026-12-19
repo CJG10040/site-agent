@@ -474,7 +474,7 @@ export function addStoreFacts(ctx: FactContext, o: ApiOutcome<StoresResult>): vo
       dataset_id: 'sbiz:storeListInRadius',
       retrieved_at: o.retrievedAt,
       update_date: r?.stdrYm ? `${r.stdrYm.slice(0, 4)}년 ${Number(r.stdrYm.slice(4, 6))}월 기준` : null,
-      spatial_scale: r ? `대지 중심 반경 ${r.radiusM}m` : '대지 중심 반경',
+      spatial_scale: r ? `대지 중심 반경 ${r.radiusM}m${r.radiusM > ctx.radiusM ? ` (반경 ${ctx.radiusM}m를 감싼 정사각형 모서리까지 — 숫자는 반경 ${ctx.radiusM}m 안만)` : ''}` : '대지 중심 반경',
       raw_ref: r?.stores.length ? 'sbiz:stores' : null,
       limitations:
         '사업자 등록 등을 바탕으로 분기마다 갱신되는 자료로, 최근 개·폐업이 반영되지 않았을 수 있음. 노점·무등록 영업은 없음. 층 정보는 비어 있는 경우가 많음.' +
@@ -506,22 +506,27 @@ export function addStoreFacts(ctx: FactContext, o: ApiOutcome<StoresResult>): vo
       properties: { name: s.name, lcls: s.lcls, mcls: s.mcls, scls: s.scls, floor: s.floor, bld: s.bldNm, addr: s.addr },
     })),
   }
-  const n = r.stores.length
+  // 2026-12-19: 반경을 감싼 정사각형 모서리까지 받음 — 카드 숫자는 반경 원 안만 (사용자 결정: 숫자는 원 그대로)
+  const R = Math.min(ctx.radiusM, r.radiusM)
+  const inR = r.stores.filter((s) => ctx.inCircle({ type: 'Point', coordinates: [s.lon, s.lat] }))
+  const n = inR.length
   if (n === 0) {
-    push({ auto_key: 'stores-count', topic: '상권', text: `대지 중심 반경 ${r.radiusM}m 안에 등록된 상가업소가 없다.`, sources: [src], confidence: 'medium' })
+    push({ auto_key: 'stores-count', topic: '상권', text: `대지 중심 반경 ${R}m 안에 등록된 상가업소가 없다.`, sources: [src], confidence: 'medium' })
     return
   }
-  const lcls = countBy(r.stores.map((s) => s.lcls || '분류 없음'))
+  // 받는 개수 한도에 걸렸으면 전체 수를 받은 것 중 원 안 비율로 어림
+  const total = r.truncated ? Math.round((r.total * n) / Math.max(1, r.stores.length)) : n
+  const lcls = countBy(inR.map((s) => s.lcls || '분류 없음'))
   push({
     auto_key: 'stores-count',
     topic: '상권',
-    text: `대지 중심 반경 ${r.radiusM}m 안에 상가업소 ${fmt(r.total)}곳이 등록돼 있다${r.stdrYm ? ` (${r.stdrYm.slice(0, 4)}년 ${Number(r.stdrYm.slice(4, 6))}월 기준)` : ''}. 업종 대분류는 ${lcls
+    text: `대지 중심 반경 ${R}m 안에 상가업소 ${r.truncated ? '약 ' : ''}${fmt(total)}곳이 등록돼 있다${r.stdrYm ? ` (${r.stdrYm.slice(0, 4)}년 ${Number(r.stdrYm.slice(4, 6))}월 기준)` : ''}. 업종 대분류는 ${lcls
       .slice(0, 5)
       .map(([k, c]) => `${k} ${pct(c, n)}%`)
       .join(', ')} 순이다.`,
     sources: [src],
   })
-  const mcls = countBy(r.stores.map((s) => mclsName(s.mcls)).filter(Boolean))
+  const mcls = countBy(inR.map((s) => mclsName(s.mcls)).filter(Boolean))
   if (mcls.length > 0) {
     push({
       auto_key: 'stores-mcls',
@@ -533,7 +538,7 @@ export function addStoreFacts(ctx: FactContext, o: ApiOutcome<StoresResult>): vo
       sources: [src],
     })
   }
-  const floors = r.stores.map((s) => floorClass(s.floor)).filter((v): v is NonNullable<typeof v> => v !== null)
+  const floors = inR.map((s) => floorClass(s.floor)).filter((v): v is NonNullable<typeof v> => v !== null)
   if (floors.length >= 10) {
     const c = (k: string) => floors.filter((f) => f === k).length
     push({
@@ -566,7 +571,7 @@ export function addStoreFacts(ctx: FactContext, o: ApiOutcome<StoresResult>): vo
     for (const s of list) c[storeTime(s.lcls, s.mcls, s.scls)]++
     return c
   }
-  const sa = shares(r.stores)
+  const sa = shares(inR)
   const sn = shares(near100)
   const sText = (c: { day: number; allday: number; night: number }, total: number) => `낮 업종 ${pct(c.day, total)}%·종일(음식·카페·편의점) ${pct(c.allday, total)}%·밤 업종(주점·노래방·PC방·숙박) ${pct(c.night, total)}%`
   push({
@@ -580,7 +585,7 @@ export function addStoreFacts(ctx: FactContext, o: ApiOutcome<StoresResult>): vo
     const key = (s: (typeof r.stores)[number]) => mclsLabel(s.mcls || s.lcls || '분류 없음')
     const all = new Map<string, number>()
     const nr = new Map<string, number>()
-    for (const s of r.stores) all.set(key(s), (all.get(key(s)) ?? 0) + 1)
+    for (const s of inR) all.set(key(s), (all.get(key(s)) ?? 0) + 1)
     for (const s of near100) nr.set(key(s), (nr.get(key(s)) ?? 0) + 1)
     const lq = [...nr.entries()]
       .filter(([, c]) => c >= 3)
@@ -661,9 +666,11 @@ export function addPoiFacts(ctx: FactContext, o: ApiOutcome<PoiCategoryResult[]>
     const def = POI_CATEGORIES.find((x) => x.code === c.code)
     if (!def?.widenTo && c.code !== 'AT4') continue
     const topic = POI_TOPIC[c.code] ?? '생활 시설'
-    const names = c.places.slice(0, 4).map((p) => `${p.name}(${distText(p.distance)})`)
+    // 사각 틀 모서리용으로 더 받은 반경 밖 장소는 카드에 쓰지 않음 (2026-12-19)
+    const inR = c.places.filter((p) => !(p.distance > radiusM))
+    const names = inR.slice(0, 4).map((p) => `${p.name}(${distText(p.distance)})`)
     let text = ''
-    if (c.places.length > 0)
+    if (inR.length > 0)
       text = `대지 중심에서 가까운 ${c.label}: ${names.join(', ')}${c.total > 4 ? ` 등 반경 ${radiusM}m 안에 ${fmt(c.total)}곳` : ''} (대지 중심에서 직선거리).`
     else if (c.nearestBeyond)
       text = `반경 ${radiusM}m 안에 ${josa(c.label, '이', '가')} 없고, 가장 가까운 곳은 ${c.nearestBeyond.name}(대지 중심에서 직선 ${distText(c.nearestBeyond.distance)})이다.`

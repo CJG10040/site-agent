@@ -1,7 +1,7 @@
 // 대지 경계·반경을 기준으로 공공데이터를 모아 오는 작업.
 // 결과는 프로젝트에 넣기 전 단계의 원자료이며, 출처 기록과 사실 카드는 model/applyCollection.ts가 만든다.
 
-import { areaToAreaDistanceM, centerOf, expandedBoxFilter, queryPolygonWkt, radiusCircle, intersects, type Areal } from '../lib/geo'
+import { areaToAreaDistanceM, centerOf, expandedBoxFilter, queryPolygonWkt, radiusSquare, intersects, SQUARE_AREA_RATIO, type Areal } from '../lib/geo'
 import type { ParcelRef } from '../model/types'
 import { registerForParcel, type RegisterParcel } from './buildingRegister'
 import type { DataCategory } from './categories'
@@ -225,11 +225,12 @@ export async function collectSiteData(input: CollectInput, onProgress: (p: Colle
   const layerTask = runPool(layers, 4, async (layer) => {
     set(layer.id, { state: 'running' })
     const geomFilter = layer.scope === 'center' ? pointWkt : layer.scope === 'site' ? siteWkt : ''
-    const scopeLabel = layer.scope === 'center' ? '대지 중심점' : layer.scope === 'site' ? '대지 경계' : `반경 ${radiusM}m`
+    const scopeLabel = layer.scope === 'center' ? '대지 중심점' : layer.scope === 'site' ? '대지 경계' : `반경 ${radiusM}m(감싼 정사각형)`
     const retrievedAt = new Date().toISOString()
     try {
       // 반경이 1km보다 넓으면 받는 개수 한도를 넓이만큼 늘림 (2026-11-18: 반경 직접 입력 최대 3km — 건물 등이 잘리지 않게)
-      const areaK = layer.scope === 'center' || layer.scope === 'site' ? 1 : Math.max(1, (radiusM / 1000) ** 2)
+      // 2026-12-19: 반경을 감싼 정사각형으로 받으므로 넓이가 원의 4/π배 — 한도도 그만큼 (1km 기준 한도는 원 넓이 기준이었음)
+      const areaK = layer.scope === 'center' || layer.scope === 'site' ? 1 : Math.max(1, (radiusM / 1000) ** 2 * SQUARE_AREA_RATIO)
       const maxFeatures = areaK > 1 ? Math.round((layer.maxFeatures ?? 3000) * areaK) : layer.maxFeatures
       // 반경 조회는 넓으면 칸으로 나눠 받음 (브이월드 10㎢ 한도) — 받는 동안 몇 건째인지 알림
       const fmtN = (n: number) => n.toLocaleString('ko-KR')
@@ -238,7 +239,7 @@ export async function collectSiteData(input: CollectInput, onProgress: (p: Colle
           ? await queryFeatures(config, { layerId: layer.id, geomFilter, geometry: layer.geometry, maxFeatures, onPage: (got, total) => set(layer.id, { state: 'running', message: `${fmtN(got)}/${fmtN(total)}건 받는 중` }) })
           : await queryFeaturesInArea(config, {
               layerId: layer.id,
-              area: radiusCircle(center, radiusM),
+              area: radiusSquare(center, radiusM),
               maxVertices: 70,
               geometry: layer.geometry,
               maxFeatures,
@@ -445,8 +446,9 @@ export async function collectSiteData(input: CollectInput, onProgress: (p: Colle
         (async () => {
           try {
             const r = await statsAreasAround(keys, center[0], center[1], radiusM, latest)
-            const circle = radiusCircle(center, radiusM)
-            out.statsAreas = r.features.filter((f) => f.geometry && intersects(f.geometry, circle))
+            // 반경을 감싼 정사각형에 걸친 집계구 (2026-12-19 — 사각 틀 도판 모서리까지)
+            const square = radiusSquare(center, radiusM)
+            out.statsAreas = r.features.filter((f) => f.geometry && intersects(f.geometry, square))
             set('sgis:statsarea', { state: out.statsAreas.length ? 'ok' : 'empty', count: out.statsAreas.length, message: `${latest}년 · 행정동 ${r.dongCodes.length}곳에 걸침` })
           } catch (e) {
             out.errors.push({ part: 'statsArea', message: errorText(e) })
@@ -528,10 +530,11 @@ export async function collectSiteData(input: CollectInput, onProgress: (p: Colle
       message: `반경 ${(r.fetchR / 1000).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}km 도로중심선 ${r.features.toLocaleString('ko-KR')}개${r.truncated ? `(전체 ${r.total.toLocaleString('ko-KR')}개 중)` : ''} → 길 ${r.edges.length.toLocaleString('ko-KR')}구간`,
     }),
   )
-  const storesTask = apiTask(want('stores'), 'sbiz:stores', () => storesAround(keys, lon, lat, radiusM), (r) => ({
+  // 2026-12-19: 반경을 감싼 정사각형 모서리까지 (원 반지름 × √2로 조회 — 원 밖은 도판에만, 카드 숫자는 원 안만)
+  const storesTask = apiTask(want('stores'), 'sbiz:stores', () => storesAround(keys, lon, lat, Math.ceil(radiusM * Math.SQRT2)), (r) => ({
     state: r.stores.length ? 'ok' : 'empty',
     count: r.stores.length,
-    message: [r.radiusM < radiusM ? `반경 ${r.radiusM}m까지만 조회` : '', r.truncated ? `전체 ${r.total}곳 중 ${r.stores.length}곳` : '']
+    message: [r.radiusM < Math.ceil(radiusM * Math.SQRT2) ? `반경 ${r.radiusM}m까지만 조회${r.radiusM < radiusM ? '' : ' (사각 틀 모서리 일부 빠짐)'}` : '', r.truncated ? `전체 ${r.total}곳 중 ${r.stores.length}곳` : '']
       .filter(Boolean)
       .join(' · ') || undefined,
   }))
