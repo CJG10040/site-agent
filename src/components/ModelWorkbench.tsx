@@ -166,7 +166,7 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
     try {
       // ⑪ 건축 가능 영역 (못 그려도 모형은 그대로)
       const envelope = law ? await envelopeForModel(data, law).catch(() => null) : null
-      const m = await buildModelFor(data, half, { dims: modelDims, envelope, signal: ac.signal, onStep: (s) => run === buildRun.current && setStage(s) })
+      const m = await buildModelFor(data, half, { dims: modelDims, envelope, signal: ac.signal, sizes: true, onStep: (s) => run === buildRun.current && setStage(s) })
       if (run !== buildRun.current) return
       setModel(m)
       setBuilt(next)
@@ -237,7 +237,7 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
     return () => ac.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewModel, showPreview, previewStopped])
-  const stats = useMemo(() => (shown ? modelStats(shown) : null), [shown])
+  const stats = useMemo(() => (shown ? modelStats(shown, rs.material ?? 'tex') : null), [shown, rs.material])
   // 파일 이름은 만든 모형 기준
   const bHalf = built?.half ?? half
   const bLevel = built?.level ?? rs.level

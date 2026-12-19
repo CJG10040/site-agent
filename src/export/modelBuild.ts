@@ -1,6 +1,8 @@
 // 모형 만들기 공통 (15-A 작업대 · 15-B 콘타): 지형 격자 고르기 + 대지 모형(일꾼) + 물체 수·예상 크기.
 
 import { railTieCount } from './railMesh'
+import { bytesOf, sizeCountsOf } from './modelSize'
+import type { MaterialStyle } from './renderMaterials'
 import type { DiagramData } from '../diagrams/data'
 import { wgs84ToUtmk } from '../lib/proj'
 import { terrainAround, type TerrainGrid } from '../lib/terrain'
@@ -43,7 +45,7 @@ export function defaultHalfIn(r: { min: number; max: number }): number {
 export async function buildModelFor(
   data: DiagramData,
   half: number,
-  opts: { dims?: Partial<Record<string, number>> | null; envelope?: SiteModel['envelope']; signal?: AbortSignal; onStep?: (label: string) => void } = {},
+  opts: { dims?: Partial<Record<string, number>> | null; envelope?: SiteModel['envelope']; signal?: AbortSignal; onStep?: (label: string) => void; sizes?: boolean } = {},
 ): Promise<SiteModel> {
   opts.onStep?.('지형 격자 준비')
   let grid: TerrainGrid | null
@@ -76,40 +78,20 @@ const areaOf = (ps: Poly[]) => ps.reduce((s, p) => s + Math.abs(ringArea(p.outer
 const lenOf = (pts: [number, number][]) => pts.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1]), 0)
 
 /**
- * 물체 수와 파일 크기 어림. 상수는 유스퀘어 주변 600m 시험(2026-11-12)으로 맞춤:
- * 2m 지형 면 9.1MB(디테일 없이), 디테일(얹은 면·차선·나무 등) +3.4MB → 12.5MB.
+ * 물체 수와 파일 크기 어림 (2026-12-18 다시 맞춤): to3dm.ts가 쓰는 메시 꼭짓점·선 점·물체를 세어 바이트로 (modelSize.ts).
+ * 예전엔 넓이·물체 수 × 상수(유스퀘어 600m 한 곳에 맞춤)라 1km 넘으면 실제의 절반쯤으로 작게 나왔음.
+ * @param material 렌더 재질 — '재질 없음' 말고는 메시마다 UV가 붙어 조금 커짐 (무늬 이미지·항공사진은 화면에 따로)
  */
-export function modelStats(m: SiteModel): ModelStats {
+export function modelStats(m: SiteModel, material: MaterialStyle = 'none'): ModelStats {
   const cell = m.terrain?.cell ?? 10
   const terrainCells = m.terrain ? m.terrain.cols * m.terrain.rows : 0
-  const drapeEdge = Math.min(6, Math.max(3, cell * 1.5))
   const draped = [m.roads, m.walks, m.crosswalks, m.marks, m.arrows, m.hdPaths, ...m.parks.map((a) => a.polys), ...m.rivers.map((a) => a.polys), ...m.banks.map((a) => a.polys), m.roadsOnDeck.map((o) => o.poly), m.walksOnDeck.map((o) => o.poly)]
   const drapedArea = draped.reduce((s, ps) => s + areaOf(ps), 0)
   const dashLen = m.lanes.filter((l) => l.dashed).reduce((s, l) => s + lenOf(l.pts) * (l.double ? 2 : 1), 0)
   const lanePieces = m.lanes.filter((l) => !l.dashed).reduce((s, l) => s + (l.double ? 2 : 1), 0) + Math.ceil(dashLen / 8)
-  const bldParts = m.buildings.reduce((s, b) => s + b.parts.length, 0)
-  const objects =
-    1 + (m.terrain ? 1 : 0) + m.contours.length + bldParts + m.mapContours.length + m.spots.length + m.walls.length * 2 + m.cutfill.length + m.minor.length +
-    draped.filter((ps) => ps.length).length + m.roadCenters.length + m.parcels.reduce((s, p) => s + p.polys.length, 0) +
-    m.parks.reduce((s, a) => s + a.polys.length, 0) + m.rivers.reduce((s, a) => s + a.polys.length, 0) + m.site.length +
-    m.decks.length * 2 + m.rails.length * (m.railTies ? 3 : 2) + m.platforms.length + m.platformRoofs.length + m.roadsOnDeck.length + m.walksOnDeck.length + m.banks.reduce((s, a) => s + a.polys.length, 0) +
-    (m.curbs.length ? 1 : 0) + new Set(m.lanes.map((l) => l.color)).size + m.fences.length + m.trees.length + m.stops.length * 3 + (m.lamps.length ? 1 : 0) +
-    new Set(m.safety.map((s) => s.kind)).size + (m.poles.length ? 1 : 0) + (m.signals.length ? 1 : 0) + (m.signs.length ? 4 : 0) + (m.barriers.length ? 1 : 0) + (m.bumps.length ? 2 : 0) + (m.yellowMarks.length ? 1 : 0) + (m.envelope?.slabs.length ?? 0)
-  // 크기: 지형 칸당 약 92B, 얹은 면 1㎡당 약 (2/드레이프 변²)개 삼각형 × 65B, 물체마다 약 420B (300·600·800m 실측에 맞춰 조금 넉넉히), 건물 꼭짓점·선 점은 물체 몫에 포함
-  // 차선·연석 띠(2m마다 꼭짓점 2~4개), 쉘터·가로등 상자(꼭짓점 8·면 6), 나무는 블록 놓기 + 이름·사용자 문자 4개로 그루당 약 890B(400m 945그루 실측)
-  const ribbonLen = m.lanes.reduce((s, l) => s + lenOf(l.pts) * (l.double ? 2 : 1), 0) + m.curbs.reduce((s, c) => s + lenOf(c) * 3, 0)
-  const bytes =
-    terrainCells * 92 + drapedArea * (2 / (drapeEdge * drapeEdge)) * 65 + objects * 420 + m.trees.length * 470 + (m.trees.length ? 20000 : 0) + ribbonLen * 45 + m.lamps.length * 900 + m.stops.length * 3000 +
-    // 다리·고가: 상판 넓이 1㎡당 약 6B + 난간·교각 (2026-11-16 어림)
-    m.decks.reduce((s, d) => s + d.L * d.W * 4 * 6 + d.L * 2 * 400 + d.piers.length * 600, 0) +
-    // 철도: 선로 2m마다 자갈 둑(꼭짓점 4·삼각형 6) + 레일(꼭짓점 8·삼각형 12) 약 1.2kB (2026-12-03 어림)
-    m.rails.reduce((s, r) => s + r.pts.length * 1200, 0) +
-    // 침목 (켰을 때): 하나에 삼각형 10개 약 650B
-    (m.railTies ? m.rails.reduce((s, r) => s + railTieCount(r, m.dims.railTieGap), 0) * 650 : 0) +
-    m.poles.length * 400 + m.signals.length * 300 + m.signs.length * 1800 + m.barriers.reduce((s, b) => s + lenOf(b.pts), 0) * 180 + m.bumps.length * 9000 + m.arrows.length * 280 +
-    // 15-D 지붕: 파라펫(꼭짓점마다 약 160B)·경사 지붕(벽 메시 + 지붕 면, 꼭짓점마다 약 260B)
-    m.buildings.reduce((s, b) => s + (b.roof ? b.parts.reduce((t, p) => t + p.outer.length, 0) * (b.roof.kind === 'flat' ? 160 : 260) : 0), 0)
-  const mb = bytes / 1e6
+  const counts = sizeCountsOf(m)
+  const objects = counts.objs + counts.extr + counts.trees
+  const mb = bytesOf(counts, material !== 'none') / 1e6
   const rows = [
     { label: '지형 면', n: terrainCells, unit: `칸 (${cell}m)` },
     { label: '건물', n: m.buildings.length, unit: '동' },
