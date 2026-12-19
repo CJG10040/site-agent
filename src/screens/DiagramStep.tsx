@@ -14,6 +14,7 @@ import { DEFAULT_SETTINGS, panelFileName, settingsOf } from '../diagrams/render'
 import { settingsKey, shownUrl, useDiagrams, visiblePanelIds } from '../diagrams/useDiagrams'
 import PanelEditor from '../components/PanelEditor'
 import { addDesc, editsOf, newEditId } from '../model/edits'
+import { ENV_EMPTY, envNeeds } from '../model/designs'
 import StylePanel from '../components/StylePanel'
 import PanelRules, { PanelRulesOne } from '../components/PanelRules'
 import { panelRulesKey, pngWidthForMM, rulesFor } from '../diagrams/panelRules'
@@ -199,6 +200,8 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
 
 
   const ready = ORDERED_PANELS.filter((p) => panels[p.id] && !panels[p.id].out.empty)
+  // 환경 계산을 기다리는 안이 있으면 빈 환경 도판에 '맨 위 계산하기'를 안내 (공간정보 수집 안내 대신)
+  const envWaiting = envNeeds(project).length > 0
   const written = ORDERED_PANELS.filter((p) => noteOf(project, p.id).conclusion.trim()).length
 
   const prompt = useMemo(
@@ -748,7 +751,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
                       {COMPARE_IDS.includes(def.id) && <CompareControls project={project} settings={settings} setSettings={setSettings} />}
                       {empty ? (
                         <p className="muted small">
-                          {empty}. {def.needs}
+                          {empty}. {empty === ENV_EMPTY && envWaiting ? "맨 위 주황 안내의 '계산하기'(또는 '다시 계산')를 누른 뒤 이 도판을 다시 생성하세요." : def.needs}
                         </p>
                       ) : (
                         <ul className="diagram-summary">

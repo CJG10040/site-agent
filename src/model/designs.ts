@@ -65,6 +65,9 @@ export function designMassing(d: DesignScheme): Massing | null {
 
 export const ENV_KEY = 'env:result'
 
+/** 환경 도판이 결과를 못 찾았을 때 그림에 쓰는 글 (⑥ 카드가 이 글을 보고 '맨 위 계산하기'를 안내함) */
+export const ENV_EMPTY = '환경 계산 결과가 없습니다'
+
 /** 보는 안의 환경 계산 결과가 담기는 자리 */
 export function envKeyOf(p: Pick<Project, 'designs' | 'scenario'>): string {
   const d = activeDesign(p)

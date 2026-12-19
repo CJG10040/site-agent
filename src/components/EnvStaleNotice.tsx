@@ -61,6 +61,7 @@ export default function EnvStaleNotice({ project, update }: Props) {
         <span>환경 계산 중 · {run.busy} (하나에 몇 초~1분, 다른 단계로 가도 이어서 함)</span>
       ) : (
         <>
+          {needs.length > 0 && <span className="env-stale-head">환경 도판(일조·하늘·가시권·바람·열쾌적)을 보려면 먼저 아래 단추로 계산하세요</span>}
           <span>
             {run.error && <>환경 계산을 하지 못했습니다: {run.error}. </>}
             {stale.length > 0 && (
@@ -76,7 +77,7 @@ export default function EnvStaleNotice({ project, update }: Props) {
             )}
           </span>
           {needs.length > 0 && (
-            <button type="button" className="btn small" onClick={() => void runAll(project, needs, update)}>
+            <button type="button" className="btn primary" onClick={() => void runAll(project, needs, update)}>
               {stale.length ? '다시 계산' : '계산하기'} ({needs.map((n) => n.name).join(' · ')})
             </button>
           )}

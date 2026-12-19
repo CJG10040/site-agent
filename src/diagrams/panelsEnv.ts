@@ -6,6 +6,7 @@ import { rasterize, unpackGrid, type GridSpec, type PackedGrid as PackedGridLike
 import type { XY } from '../lib/network'
 import { sunAt, SUN_DAYS } from '../lib/sun'
 import { FLOOR_M, windName, windRadius, type EnvResult } from '../sources/env'
+import { ENV_EMPTY } from '../model/designs'
 import type { LegendItem, PanelLayer, PanelOutput } from './compose'
 import { MAP_CX, MAP_CY, MAP_R } from './frame'
 import { HEIGHT_SHORT, type DiagramData } from './data'
@@ -147,7 +148,7 @@ function sunPanel(scope: 'site' | 'wide'): PanelDef {
     frameR: scope === 'site' ? fineHalfOf : undefined,
     render: (c): PanelOutput => {
       const e = envOf(c)
-      if (!e) return emptyOut('환경 계산 결과가 없습니다')
+      if (!e) return emptyOut(ENV_EMPTY)
       const day = SUN_DAYS.find((x) => x.key === c.st.sunDay) ?? SUN_DAYS[2]
       const set = scope === 'site' ? e.fine : e.coarse
       const g = unpackGrid(set[day.key])
@@ -230,7 +231,7 @@ const skyDomePanel: PanelDef = {
   needs: NEED,
   render: (c): PanelOutput => {
     const e = envOf(c)
-    if (!e) return emptyOut('환경 계산 결과가 없습니다')
+    if (!e) return emptyOut(ENV_EMPTY)
     const Rd = c.f.rIn - 46
     const pt = (az: number, alt: number): XY => {
       const r = (Rd * (90 - Math.max(0, alt))) / 90
@@ -320,7 +321,7 @@ const viewPanel: PanelDef = {
   needs: NEED,
   render: (c): PanelOutput => {
     const e = envOf(c)
-    if (!e) return emptyOut('환경 계산 결과가 없습니다')
+    if (!e) return emptyOut(ENV_EMPTY)
     const g = unpackGrid(e.coarse.view)
     const colors = c.pal.kind === 'mono' ? monoShades(c.pal, VIEW_HEIGHTS.length).reverse() : [...steps(c.pal, VIEW_HEIGHTS.length + 1)].reverse().slice(0, VIEW_HEIGHTS.length)
     const keyOf = (v: number) => VIEW_HEIGHTS.findIndex((h) => v <= h)
@@ -433,7 +434,7 @@ function windPanel(season: '여름' | '겨울'): PanelDef {
     frameR: (d) => windFrameR(d),
     render: (c): PanelOutput => {
       const e = envOf(c)
-      if (!e) return emptyOut('환경 계산 결과가 없습니다')
+      if (!e) return emptyOut(ENV_EMPTY)
       const w = e.winds.find((x) => x.season === season)
       if (!w) return emptyOut(`${season} 바람 자료가 없어 계산하지 못했습니다 ('기후·바람' 필요)`)
       if (!w.stable) return emptyOut('계산이 불안정해 결과를 내지 못했습니다')
@@ -508,7 +509,7 @@ const svfPanel: PanelDef = {
   needs: NEED,
   render: (c): PanelOutput => {
     const e = envOf(c)
-    if (!e) return emptyOut('환경 계산 결과가 없습니다')
+    if (!e) return emptyOut(ENV_EMPTY)
     const g = unpackGrid(e.coarse.svf)
     // 막힐수록(하늘이 적게 보일수록) 진하게
     const colors = c.pal.kind === 'mono' ? [...monoShades(c.pal, 5)].reverse() : [...steps(c.pal, 5)].reverse()
@@ -735,7 +736,7 @@ const heatPanel: PanelDef = {
   frameR: fineHalfOf,
   render: (c): PanelOutput => {
     const e = envOf(c)
-    if (!e) return emptyOut('환경 계산 결과가 없습니다')
+    if (!e) return emptyOut(ENV_EMPTY)
     const packed = e.fine.utci ?? e.coarse.utci
     if (!packed || !e.thermal) return emptyOut("여름 오후 기상 자료가 없어 계산하지 못했습니다 ('기후·바람'을 다시 수집)")
     const g = unpackGrid(packed)

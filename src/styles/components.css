@@ -688,6 +688,20 @@ details > summary {
 /* 환경 계산이 바뀐 건물보다 옛것일 때 (2026-12-19, EnvStaleNotice — ⑥·⑨·⑩) */
 .notice.env-stale {
   margin: 10px 0 0;
+  /* 2026-12-19 사용자: 안내를 못 보고 도판을 생성해 비어 보였음 → 눈에 띄게 (주황 바탕 + 굵은 머리 + 진한 단추) */
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-left-width: 4px;
+}
+
+.notice.env-stale .env-stale-head {
+  font-weight: 600;
+  color: var(--warn);
+  font-size: var(--fs-md);
+}
+
+.notice.env-stale .btn {
+  align-self: flex-start;
 }
 
 /* ⑦·⑧ 학생 카드: 기대는 카드가 바뀜 (2026-12-19, DepsChanged) */
