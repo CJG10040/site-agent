@@ -224,6 +224,30 @@ export function write3dm(doc: { toByteArray(): Uint8Array }): Uint8Array {
   throw new RhinoTooBigError()
 }
 
+/**
+ * 미터 단위 + 지구 위치(모형 원점 = 대지 중심, 진북 방향) — ⑩ 렌더링 모델과 필지 바닥 파일(starter3dm)이 같은 값.
+ * 올린 .3dm은 이 지구 기준점이 대지 중심과 같으면 옮기지 않고 그대로 놓음 (DesignSchemes autoPlace)
+ */
+export function setSiteOrigin(rhino: RhinoModule, doc: InstanceType<RhinoModule['File3dm']>, origin: SiteModel['origin']): void {
+  const st = doc.settings()
+  st.modelUnitSystem = rhino.UnitSystem.Meters
+  st.modelAbsoluteTolerance = 0.001
+  const ea = st.earthAnchorPoint
+  ea.earthBasepointLatitude = origin.lat
+  ea.earthBasepointLongitude = origin.lon
+  ea.earthBasepointElevation = origin.elev ?? 0
+  ea.earthBasepointElevationZero = rhino.BasepointZero.MeanSeaLevel
+  ea.modelBasePoint = [0, 0, 0]
+  const a = (origin.trueNorthDeg * Math.PI) / 180
+  ea.modelNorth = [Math.sin(a), Math.cos(a), 0]
+  ea.modelEast = [Math.cos(a), -Math.sin(a), 0]
+  ea.name = '대지 중심'
+  ea.description = `EPSG:5179 X ${origin.x5179.toFixed(2)} Y ${origin.y5179.toFixed(2)}`
+  st.earthAnchorPoint = ea
+  doc.applicationName = '대지해석 에이전트'
+  doc.applicationUrl = 'https://cjg10040.github.io/site-agent/'
+}
+
 export interface ExportMeta {
   title: string
   address: string
@@ -276,24 +300,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
   const aerial = mats ? (ro.aerial ?? null) : null
   const doc = new rhino.File3dm()
   try {
-    const st = doc.settings()
-    st.modelUnitSystem = rhino.UnitSystem.Meters
-    st.modelAbsoluteTolerance = 0.001
-    // 지구 위치: 모형 원점 = 대지 중심, 진북 방향 반영
-    const ea = st.earthAnchorPoint
-    ea.earthBasepointLatitude = m.origin.lat
-    ea.earthBasepointLongitude = m.origin.lon
-    ea.earthBasepointElevation = m.origin.elev ?? 0
-    ea.earthBasepointElevationZero = rhino.BasepointZero.MeanSeaLevel
-    ea.modelBasePoint = [0, 0, 0]
-    const a = (m.origin.trueNorthDeg * Math.PI) / 180
-    ea.modelNorth = [Math.sin(a), Math.cos(a), 0]
-    ea.modelEast = [Math.cos(a), -Math.sin(a), 0]
-    ea.name = '대지 중심'
-    ea.description = `EPSG:5179 X ${m.origin.x5179.toFixed(2)} Y ${m.origin.y5179.toFixed(2)}`
-    st.earthAnchorPoint = ea
-    doc.applicationName = '대지해석 에이전트'
-    doc.applicationUrl = 'https://cjg10040.github.io/site-agent/'
+    setSiteOrigin(rhino, doc, m.origin)
 
     // ── 렌더 재질 (2026-11-16): 쓰는 것만 만들어 재질 표에 넣음. PBR + 옛 재질 값 함께
     const matIdx = new Map<MatId, number>()

@@ -350,6 +350,8 @@ export interface AddEdit {
   name: string
   reason: string
   source: 'map' | 'rhino'
+  /** 필지 바닥 파일(2026-12-19)의 주변 필지 레이어에서 온 건물: 그 필지 번호 — 같은 필지를 다시 올리면 바꿈 */
+  pnu?: string
   createdAt: string
 }
 

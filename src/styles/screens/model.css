@@ -637,3 +637,63 @@
 .scheme-place {
   flex: 1 0 100%;
 }
+
+/* 필지 바닥 파일 받기 (2026-12-19): 지적도에서 필지 고르기 */
+.parcel-starter {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.parcel-map {
+  cursor: grab;
+}
+
+.parcel-map .parcel {
+  fill: transparent;
+  stroke: var(--line-2);
+  stroke-width: 0.8;
+  vector-effect: non-scaling-stroke;
+  cursor: pointer;
+}
+
+.parcel-map .parcel:hover {
+  fill: var(--raised);
+  stroke: var(--text-2);
+}
+
+.parcel-map .parcel.on-site {
+  cursor: default;
+}
+
+.parcel-map .parcel.picked {
+  fill: #e6781433;
+  stroke: #e67814;
+  stroke-width: 1.6;
+}
+
+.parcel-map .parcel-site {
+  pointer-events: none;
+}
+
+.parcel-map .placement-bld {
+  pointer-events: none;
+}
+
+.parcel-label {
+  fill: var(--text-2);
+  text-anchor: middle;
+  dominant-baseline: middle;
+  pointer-events: none;
+  font-family: var(--font-mono);
+}
+
+.parcel-label.picked {
+  fill: #b85a0a;
+  font-weight: 600;
+}
+
+.parcel-picks {
+  margin: 0;
+  padding-left: 18px;
+}
