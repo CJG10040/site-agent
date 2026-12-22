@@ -14,7 +14,7 @@ import { siteModelTo3dm } from '../src/export/to3dm'
 import type { TerrainGrid } from '../src/lib/terrain'
 import { fineTerrain } from '../src/lib/terrainFine'
 import { fakeJunction, J } from './fixtures/fakeJunction'
-import { CENTER } from './fixtures/fakeTerrain'
+import { CENTER, ll } from './fixtures/fakeTerrain'
 
 vi.mock('../src/export/textures', async (orig) => ({ ...(await orig<typeof import('../src/export/textures')>()), textureJpeg: async () => new Uint8Array(2000) }))
 
@@ -221,5 +221,21 @@ describe('켜고 끄기', () => {
     expect(upgradeItems({ level: 'normal', items: ['terrain'] }).items).toEqual(['terrain'])
     // 새로 저장한 것은 건드리지 않음 (기둥만 꺼 둔 것)
     expect(upgradeItems({ level: 'normal', items: ['bridges'], itemsV: 2 }).items).toEqual(['bridges'])
+  })
+})
+
+describe('물건의 층', () => {
+  test('네거리 회전 유도선은 고가에 얹히지 않고, 고가 차선은 상판 위에', async () => {
+    const line = (...pts: XY[]) => ({ type: 'LineString' as const, coordinates: pts.map(([x, y]) => ll(x, y)) })
+    const lane = (geom: ReturnType<typeof line>) => ({ geom, color: 'white' as const, dashed: false, double: false, kind: '' })
+    const hd: NonNullable<DiagramData['hd']> = { marks: [], crosswalks: [], glyphs: [], borders: [], paths: [], lights: [], signs: [], posts: [], barriers: [], bumps: [], ground: [], deck: [], lanes: [lane(line([J.over - 3, -60], [J.over - 3, 200])), lane(line([J.over - 4, 8], [J.over + 4, 24]))] }
+    const x = await buildSiteModel({ ...modelDataOf(d), hd }, HALF, { grid })
+    const at = (l: SiteModel['lanes'][number]) => (l.lv === undefined ? 'ground' : m.samp.decks[l.lv].kind)
+    const deckLane = x.lanes.filter((l) => l.pts.every((p) => Math.abs(p[0] - (J.over - 3)) < 0.2))
+    const turn = x.lanes.filter((l) => !deckLane.includes(l))
+    expect(deckLane.length).toBeGreaterThan(0)
+    expect(deckLane.every((l) => at(l) === 'overpass')).toBe(true)
+    expect(turn.length).toBeGreaterThan(0)
+    expect(turn.every((l) => at(l) === 'ground')).toBe(true)
   })
 })

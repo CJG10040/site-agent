@@ -40,7 +40,7 @@ export interface RoadGroundResult {
   grid: TerrainGrid
   /** 도로로 다룬 칸 (건물 자리 판이 건드리지 않게) */
   road: Uint8Array
-  /** 길·둔치 면이 덮는 칸 (지형 면을 살짝 낮춰 흙이 비치지 않게) */
+  /** 길(1)·둔치(2) 면이 덮는 칸 (지형 면을 살짝 낮춰 흙이 비치지 않게) */
   cover: Uint8Array
   win: { c0: number; r0: number; W: number; H: number }
   stats: { roadCells: number; cityCells: number }
@@ -367,7 +367,7 @@ export function roadGround(g: TerrainGrid, inp: RoadGroundInput): RoadGroundResu
   const cover = new Uint8Array(N)
   for (let i = 0; i < N; i++) {
     road[i] = mR[i] || mT[i] ? 1 : 0
-    cover[i] = mR[i] || mT[i] || (mB[i] && !mW[i]) ? 1 : 0
+    cover[i] = mR[i] || mT[i] ? 1 : mB[i] && !mW[i] ? 2 : 0
   }
   return { grid: out, road, cover, win, stats: { roadCells, cityCells } }
 

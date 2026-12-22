@@ -279,7 +279,10 @@ export function roadSystem(inp: RoadSystemInput): RoadSystem {
   for (let r = 1; r + 1 < wh; r++)
     for (let c = 1; c + 1 < ww; c++) {
       const i = r * ww + c
-      if (g1.cover[i] && g1.cover[i - 1] && g1.cover[i + 1] && g1.cover[i - ww] && g1.cover[i + ww]) mesh.z[(wr + r) * S.nx + wc + c] -= 0.2
+      const inside = g1.cover[i] && g1.cover[i - 1] && g1.cover[i + 1] && g1.cover[i - ww] && g1.cover[i + ww]
+      // 둔치는 비탈이라 면과 지형 삼각형이 더 어긋남 → 조금 더
+      const cut = (g1.cover[i] === 2 ? 0.2 : 0) + (inside ? 0.2 : 0)
+      if (cut) mesh.z[(wr + r) * S.nx + wc + c] -= cut
     }
   const meshShut = all.some((d) => d?.kind === 'under') ? { ...mesh, z: mesh.z.slice() } : null
   all.forEach((d, k) => {
@@ -359,7 +362,7 @@ export function roadSystem(inp: RoadSystemInput): RoadSystem {
   const decks = list.filter((o) => o.d.kind !== 'under')
   const floors = list.filter((o) => o.d.kind === 'under')
   const order = [...decks, ...floors]
-  const reach = (lines: { pts: XY[]; hw: number }[], x: number, y: number, dir: XY | null, ok: (l: number, i: number) => boolean) => {
+  const reach = (lines: { pts: XY[]; hw: number }[], x: number, y: number, dir: XY | null, ok: (l: number, i: number) => boolean, align = 0.85) => {
     let best = Infinity
     lines.forEach((l, li) => {
       for (let i = 0; i + 1 < l.pts.length; i++) {
@@ -372,7 +375,7 @@ export function roadSystem(inp: RoadSystemInput): RoadSystem {
         const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2))
         const d = Math.hypot(x - ax - t * dx, y - ay - t * dy) / (l.hw + 0.5)
         if (d >= best) continue
-        if (dir && Math.abs(dx * dir[0] + dy * dir[1]) / Math.sqrt(L2) < 0.85) continue
+        if (dir && Math.abs(dx * dir[0] + dy * dir[1]) / Math.sqrt(L2) < align) continue
         best = d
       }
     })
@@ -392,7 +395,9 @@ export function roadSystem(inp: RoadSystemInput): RoadSystem {
       const { d, k } = order[o]
       if (x < d.bbox[0] || x > d.bbox[2] || y < d.bbox[1] || y > d.bbox[3] || !deckHas[k](x, y)) continue
       if (toLow && d.kind !== 'under' && lowDist(o, x, y) < 20) continue
-      const up = reach(net.carry[k], x, y, dir, () => true)
+      // 밑으로 길이 지나는 네거리에선 상판 길과 거의 나란한 선만 상판 위로 (좌·우회전 유도선이 상판에 얹히지 않게)
+      const up = reach(net.carry[k], x, y, dir, () => true, dir && d.kind !== 'under' && lowDist(o, x, y) < 12 ? 0.98 : 0.85)
+      if (up === Infinity && dir && d.kind !== 'under' && lowDist(o, x, y) < 12) continue
       const low = reach(lowNear[o], x, y, dir, (l, i) => lowNear[o][l].lv[i] < 0 && lowNear[o][l].lv[i + 1] < 0)
       if (d.kind === 'bridge') {
         if (low < 1 && low < up) continue

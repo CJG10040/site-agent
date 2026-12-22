@@ -1768,7 +1768,8 @@ export async function buildSiteModel(
     roadCenters,
     parks: sys ? parks.map((a) => ({ ...a, polys: minus(a.polys, sys.openings) })) : parks,
     rivers,
-    banks,
+    // 새 방식: 도로 면이 지나는 자리는 둔치에서 뺌 (도로 위로 초록 조각이 비치지 않게)
+    banks: sys ? banks.map((b) => ({ ...b, polys: minus(b.polys, roadsGround) })).filter((b) => b.polys.length) : banks,
     decks,
     roadsOnDeck,
     walksOnDeck,
