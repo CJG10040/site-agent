@@ -24,11 +24,20 @@ interface Props {
   project: Project
   update: (fn: (draft: Project) => void) => void
   config: VWorldConfig
+  /** 판에 숨어 있어도 하는 일·결과·해야 할 일을 화면에 알림 (2026-12-22 화면 정리) */
+  onStatus?: (s: NgiiStatus) => void
+}
+
+export interface NgiiStatus {
+  busy: string | null
+  msg: { kind: 'ok' | 'error'; text: string } | null
+  /** 다시 올려야 하는 까닭 (반경이 넓어짐) */
+  todo: string | null
 }
 
 const fmt = (n: number) => Math.round(n).toLocaleString('ko-KR')
 
-export default function NgiiUpload({ project, update, config }: Props) {
+export default function NgiiUpload({ project, update, config, onStatus }: Props) {
   const [busy, setBusy] = useState<string | null>(null)
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [drag, setDrag] = useState(false)
@@ -59,11 +68,16 @@ export default function NgiiUpload({ project, update, config }: Props) {
     void loadFolder(fromFolder)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [local.state, fromFolder.length])
+  const uploadedR = Math.min(...(project.collected[ngiiLayer('sheets')]?.features ?? []).map((f) => Number(f.properties.radiusM) || 0))
+  const todo = hasNgii(project) && uploadedR < R ? `수치지도를 올린 뒤 조사 반경이 넓어졌습니다(${uploadedR}m → ${R}m). 같은 ZIP을 다시 올리면 넓은 범위로 읽습니다.` : null
+  useEffect(() => {
+    onStatus?.({ busy, msg, todo })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, msg, todo])
   if (!boundary) return null
   const needed = sheetsAround(center[0], center[1], R)
   const sheetProps = (project.collected[ngiiLayer('sheets')]?.features ?? []).map((f) => f.properties)
   const have = new Map(sheetProps.map((p) => [String(p.code), p]))
-  const uploadedR = Math.min(...sheetProps.map((p) => Number(p.radiusM) || 0))
   const counts = NGII_KEYS.map((k) => [k, project.collected[ngiiLayer(k)]?.features.length ?? 0] as const).filter(([, n]) => n > 0)
   const codes5 = [...have.entries()].filter(([, p]) => Number(p.scale ?? 5000) !== 1000).map(([c]) => c).sort()
   const codes1 = [...have.entries()].filter(([, p]) => Number(p.scale) === 1000).map(([c]) => c).sort()
@@ -223,16 +237,19 @@ export default function NgiiUpload({ project, update, config }: Props) {
 
   return (
     <section className="block ngii-box">
-      <h3>수치지도·정밀도로지도 올리기 (선택 · 더 정밀하게)</h3>
-      <p className="help">
-        국토정보플랫폼(map.ngii.go.kr)에서 1:5,000 <strong>수치지도 2.0</strong>을 아래 도엽 번호로 받아 <strong>ZIP 그대로</strong> 올리세요. 올리면 그 도엽 안은 건물(측량 도형·층수), 도로경계·인도, 옹벽·석축, 등고선·표고점(대지 주변 2m 지형)으로
-        도판·환경 계산·3D·DXF를 다시 그립니다. 파일은 이 브라우저에만 저장됩니다.
-      </p>
-      <p className="help">
-        더 자세히: <strong>1:1,000 수치지도 2.0</strong>은 <strong>.ngi와 .nda를 함께</strong>(또는 둘을 담은 ZIP) 올리면 도로중심선 폭·횡단보도·정류장·가로수·담장·가로등까지 들어갑니다. 1:5,000과 해가 다르면
-        아래 <strong>항목별로 쓸 자료</strong>에서 항목마다 어느 쪽을 쓸지 고릅니다(기본은 새 자료).{' '}
-        <strong>정밀도로지도</strong> ZIP은 차선·노면표시·연석·보도 면을 렌더링 모델(.3dm)에 넣습니다. 여러 파일을 한꺼번에 끌어다 놓아도 종류를 알아서 가립니다.
-      </p>
+      <p className="help">올리면 건물·도로·지형을 더 정밀한 자료로 바꿔 도판·환경 계산·3D·DXF를 다시 그립니다. 안 올려도 됩니다. 파일은 이 브라우저에만 저장됩니다.</p>
+      <details className="ngii-how">
+        <summary>무엇을 받아 올리나요</summary>
+        <p className="help">
+          국토정보플랫폼(map.ngii.go.kr)에서 1:5,000 <strong>수치지도 2.0</strong>을 아래 도엽 번호로 받아 <strong>ZIP 그대로</strong> 올리세요. 올리면 그 도엽 안은 건물(측량 도형·층수), 도로경계·인도, 옹벽·석축, 등고선·표고점(대지 주변 2m 지형)으로
+          도판·환경 계산·3D·DXF를 다시 그립니다.
+        </p>
+        <p className="help">
+          더 자세히: <strong>1:1,000 수치지도 2.0</strong>은 <strong>.ngi와 .nda를 함께</strong>(또는 둘을 담은 ZIP) 올리면 도로중심선 폭·횡단보도·정류장·가로수·담장·가로등까지 들어갑니다. 1:5,000과 해가 다르면
+          아래 <strong>항목별로 쓸 자료</strong>에서 항목마다 어느 쪽을 쓸지 고릅니다(기본은 새 자료).{' '}
+          <strong>정밀도로지도</strong> ZIP은 차선·노면표시·연석·보도 면을 렌더링 모델(.3dm)에 넣습니다. 여러 파일을 한꺼번에 끌어다 놓아도 종류를 알아서 가립니다.
+        </p>
+      </details>
       <div className="local-folder">
         {local.state === 'unsupported' ? (
           <p className="small muted">내 PC 자료 폴더 연결은 크롬·엣지에서만 됩니다 — 아래에 파일을 올려 주세요.</p>
@@ -341,7 +358,7 @@ export default function NgiiUpload({ project, update, config }: Props) {
             {codes5.length && codes1.length ? ' / ' : ''}
             {codes1.length ? `1:1,000 ${codes1.length}도엽 (${codes1[0]}~${codes1[codes1.length - 1]})` : ''} · {counts.map(([k, n]) => `${NGII_LABEL[k]} ${fmt(n)}`).join(' · ')}
           </p>
-          {uploadedR < R && <p className="notice">수치지도를 올린 뒤 조사 반경이 넓어졌습니다({uploadedR}m → {R}m). 같은 ZIP을 다시 올리면 넓은 범위로 읽습니다.</p>}
+          {todo && <p className="notice">{todo}</p>}
           {needed.some((c) => !have.has(c)) && <p className="small muted">안 올린 도엽 범위는 브이월드 건물·10m 지형을 그대로 씁니다.</p>}
           <button type="button" className="link-btn small" disabled={!!busy} onClick={() => void clear()}>
             수치지도 지우기

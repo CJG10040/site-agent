@@ -19,6 +19,7 @@ import { downloadBlob, nowIso } from '../model/project'
 import type { Project, SynthItem, SynthKind, SynthState, SynthSym, SynthTone } from '../model/types'
 import type { VWorldConfig } from '../sources/vworld'
 import RefPicker from './RefPicker'
+import { SideGroup } from './StepPage'
 import SynthCandidatesPanel, { SymIcon } from './SynthCandidatesPanel'
 import SynthStatement from './SynthStatement'
 
@@ -289,151 +290,152 @@ export default function SynthEditor({ project, update, config }: Props) {
 
   return (
     <div className="synth">
-      <div className="synth-scales" role="tablist" aria-label="스케일">
-        {(['wide', 'site'] as SynthScale[]).map((sc) => (
-          <button
-            key={sc}
-            type="button"
-            role="tab"
-            aria-selected={scale === sc}
-            className={`synth-scale-tab${scale === sc ? ' on' : ''}`}
-            onClick={() => {
-              setScale(sc)
-              setSelectedId(null)
-              setDraft([])
-              setPreview([])
-            }}
-          >
-            <strong>{sc === 'wide' ? '큰 스케일 · 도판 56' : '작은 스케일 · 도판 57'}</strong>
-            <span className="muted small">
-              {sc === 'wide' ? '주변 전체 흐름' : '대지 주변 (입구·접도·경계)'} · 반경 {synthRadius(data, state, sc).toLocaleString('ko-KR')}m · 기호 {counts[sc]}
-            </span>
-          </button>
-        ))}
-      </div>
-      <div className="synth-palette" role="radiogroup" aria-label="기호">
-        <div className="synth-pal-group">
-          <button type="button" role="radio" aria-checked={tool === 'select'} className={`synth-sym-btn select${tool === 'select' ? ' on' : ''}`} onClick={() => pickTool('select')}>
-            고르기·옮기기
-          </button>
-        </div>
-        {SYM_GROUPS.map((g) => (
-          <div key={g} className="synth-pal-group">
-            <span className="synth-pal-label">{g}</span>
-            {SYM_ORDER.filter((s) => SYMS[s].group === g && !SYMS[s].cand).map((s) => (
-              <button
-                key={s}
-                type="button"
-                role="radio"
-                aria-checked={tool === s}
-                title={SYMS[s].help}
-                aria-label={SYMS[s].label}
-                className={`synth-sym-btn${tool === s ? ' on' : ''}`}
-                onClick={() => {
-                  pickTool(s)
-                  if (s !== 'card') setSelectedId(null)
-                }}
-              >
-                <SymIcon sym={s} />
-                {SYMS[s].label}
-              </button>
-            ))}
-          </div>
-        ))}
-      </div>
-      <div className="synth-toolbar">
-        <div className="synth-tones" role="radiogroup" aria-label="색 (조건 먹색 / 설계 방향)">
-          {(['neutral', ...DIRECTION_TONES] as SynthTone[]).map((t) => {
-            // 고르기 도구일 때만 고른 기호의 색을 바꾸고, 그리는 도구에서는 다음에 그릴 색
-            const editing = selected && tool === 'select'
-            const on = editing ? selected.tone === t : tone === t
-            return (
-              <button
-                key={t}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                className={`tone-chip${on ? ' on' : ''}${t === 'neutral' ? ' cond' : ''}`}
-                style={{ ['--tone' as string]: TONES[t].color }}
-                onClick={() => {
-                  setTone(t)
-                  if (t !== 'neutral') lastDir.current = t
-                  if (editing) patchItem(selected.id, { tone: t })
-                }}
-              >
-                {t === 'neutral' ? '조건 (먹색)' : TONES[t].label}
-              </button>
-            )
-          })}
-        </div>
-        {drawWeighted && (
-          <div className="segmented small" role="radiogroup" aria-label="굵기">
-            {([3, 2, 1] as Weight[]).map((w) => (
-              <button key={w} type="button" role="radio" aria-checked={weight === w} className={weight === w ? 'on' : ''} onClick={() => setWeight(w)}>
-                {WEIGHT_LABEL[w]}
-              </button>
-            ))}
-          </div>
-        )}
-        {(tool === 'arrow' || tool === 'line') && (
-          <select value={dash} onChange={(e) => setDash(e.target.value as Dash)} aria-label="선 모양">
-            {(Object.keys(DASH_LABEL) as Dash[]).map((k) => (
-              <option key={k} value={k}>
-                {DASH_LABEL[k]}
-              </option>
-            ))}
-          </select>
-        )}
-        <label className="check-row small synth-sketch" title="기호 선만 살짝 흔들어 손으로 그린 느낌으로 (바탕 지도와 글씨는 반듯하게). 다시 그려도·내보내도 같은 모양입니다.">
-          <input type="checkbox" checked={sketch} onChange={(e) => patchState({ sketch: e.target.checked || undefined })} />
-          손그림 느낌 (기호 선만)
-        </label>
-      </div>
-      <p className="help">
-        {leaderFor ? '지시선 끝을 지도에서 누르세요 (Esc로 취소).' : placingCard ? `${placingCard} 카드를 놓을 곳을 지도에서 누르세요.` : toolHelp}
-        {draft.length > 0 && geo === 'vector' && ' — 이제 방향 쪽을 누르세요 · Esc 취소'}
-        {draft.length > 0 && multi && ` — 점 ${draft.length}개 · Enter 또는 두 번 눌러 마치기 · Esc 취소`}
-      </p>
-
       <div className="synth-body">
-        <div className="synth-stage">
-          {base ? <img src={base.url} alt="종합 다이어그램 바탕" draggable={false} /> : <p className="muted">바탕을 그리는 중…</p>}
-          {base && (
-            <svg
-              ref={svgRef}
-              className={`synth-overlay tool-${tool}`}
-              viewBox={`0 0 ${base.W} ${base.H}`}
-              fontFamily={FONT}
-              onPointerDown={onDown}
-              onPointerMove={onMove}
-              onPointerUp={onUp}
-              onDoubleClick={() => multi && finishDraft()}
-            >
-              <g dangerouslySetInnerHTML={{ __html: synthItemsSvg(items, frame, synth.cards, selectedId, true, synthInk, undefined, { sketch, findings }) }} />
-              {preview.length > 0 && <g className="synth-preview" opacity="0.55" pointerEvents="none" dangerouslySetInnerHTML={{ __html: synthItemsSvg(preview, frame, synth.cards, null, false, synthInk, undefined, { sketch }) }} />}
-              {draftPx.length > 0 && (
-                <polyline
-                  points={[...draftPx, ...(geo === 'area' && draftPx.length > 2 ? [draftPx[0]] : [])].map(([x, y]) => `${x},${y}`).join(' ')}
-                  fill={geo === 'area' ? TONES[tone].color : 'none'}
-                  fillOpacity={0.12}
-                  stroke={TONES[tone].color}
-                  strokeWidth={4}
-                  strokeDasharray="6 5"
-                />
-              )}
-              {draftPx.map(([x, y], i) => (
-                <circle key={i} cx={x} cy={y} r={5} fill="#ffffff" stroke={TONES[tone].color} strokeWidth={2} />
+        <div className="synth-palette" role="radiogroup" aria-label="기호">
+          <div className="synth-pal-group">
+            <button type="button" role="radio" aria-checked={tool === 'select'} className={`synth-sym-btn select${tool === 'select' ? ' on' : ''}`} onClick={() => pickTool('select')}>
+              고르기·옮기기
+            </button>
+          </div>
+          {SYM_GROUPS.map((g) => (
+            <div key={g} className="synth-pal-group">
+              <span className="synth-pal-label">{g}</span>
+              {SYM_ORDER.filter((s) => SYMS[s].group === g && !SYMS[s].cand).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  role="radio"
+                  aria-checked={tool === s}
+                  title={SYMS[s].help}
+                  aria-label={SYMS[s].label}
+                  className={`synth-sym-btn${tool === s ? ' on' : ''}`}
+                  onClick={() => {
+                    pickTool(s)
+                    if (s !== 'card') setSelectedId(null)
+                  }}
+                >
+                  <SymIcon sym={s} />
+                  {SYMS[s].label}
+                </button>
               ))}
-              {selected &&
-                tool === 'select' &&
-                selected.pts.map((ll, i) => {
-                  const [x, y] = px(ll)
-                  return <circle key={i} data-vertex={i} cx={x} cy={y} r={8} fill="#ffffff" stroke="#1d1d1b" strokeWidth={2} className="synth-handle" />
-                })}
-            </svg>
-          )}
+            </div>
+          ))}
         </div>
-
+        <div className="synth-main">
+          <div className="synth-scales" role="tablist" aria-label="스케일">
+            {(['wide', 'site'] as SynthScale[]).map((sc) => (
+              <button
+                key={sc}
+                type="button"
+                role="tab"
+                aria-selected={scale === sc}
+                title={sc === 'wide' ? '주변 전체 흐름을 그리는 도판' : '입구·접도·경계처럼 대지 가까이를 그리는 도판'}
+                className={`synth-scale-tab${scale === sc ? ' on' : ''}`}
+                onClick={() => {
+                  setScale(sc)
+                  setSelectedId(null)
+                  setDraft([])
+                  setPreview([])
+                }}
+              >
+                <strong>{sc === 'wide' ? '큰 스케일 · 도판 56' : '작은 스케일 · 도판 57'}</strong>
+                <span className="muted small">
+                  {sc === 'wide' ? '주변 전체 흐름' : '대지 주변'} · 반경 {synthRadius(data, state, sc).toLocaleString('ko-KR')}m · 기호 {counts[sc]}
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className="synth-toolbar">
+            <div className="synth-tones" role="radiogroup" aria-label="색 (조건 먹색 / 설계 방향)">
+              {(['neutral', ...DIRECTION_TONES] as SynthTone[]).map((t) => {
+                // 고르기 도구일 때만 고른 기호의 색을 바꾸고, 그리는 도구에서는 다음에 그릴 색
+                const editing = selected && tool === 'select'
+                const on = editing ? selected.tone === t : tone === t
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    className={`tone-chip${on ? ' on' : ''}${t === 'neutral' ? ' cond' : ''}`}
+                    style={{ ['--tone' as string]: TONES[t].color }}
+                    onClick={() => {
+                      setTone(t)
+                      if (t !== 'neutral') lastDir.current = t
+                      if (editing) patchItem(selected.id, { tone: t })
+                    }}
+                  >
+                    {t === 'neutral' ? '조건 (먹색)' : TONES[t].label}
+                  </button>
+                )
+              })}
+            </div>
+            {drawWeighted && (
+              <div className="segmented small" role="radiogroup" aria-label="굵기">
+                {([3, 2, 1] as Weight[]).map((w) => (
+                  <button key={w} type="button" role="radio" aria-checked={weight === w} className={weight === w ? 'on' : ''} onClick={() => setWeight(w)}>
+                    {WEIGHT_LABEL[w]}
+                  </button>
+                ))}
+              </div>
+            )}
+            {(tool === 'arrow' || tool === 'line') && (
+              <select value={dash} onChange={(e) => setDash(e.target.value as Dash)} aria-label="선 모양">
+                {(Object.keys(DASH_LABEL) as Dash[]).map((k) => (
+                  <option key={k} value={k}>
+                    {DASH_LABEL[k]}
+                  </option>
+                ))}
+              </select>
+            )}
+            <label className="check-row small synth-sketch" title="기호 선만 살짝 흔들어 손으로 그린 느낌으로 (바탕 지도와 글씨는 반듯하게). 다시 그려도·내보내도 같은 모양입니다.">
+              <input type="checkbox" checked={sketch} onChange={(e) => patchState({ sketch: e.target.checked || undefined })} />
+              손그림 느낌 (기호 선만)
+            </label>
+          </div>
+          <p className="help">
+            {leaderFor ? '지시선 끝을 지도에서 누르세요 (Esc로 취소).' : placingCard ? `${placingCard} 카드를 놓을 곳을 지도에서 누르세요.` : toolHelp}
+            {draft.length > 0 && geo === 'vector' && ' — 이제 방향 쪽을 누르세요 · Esc 취소'}
+            {draft.length > 0 && multi && ` — 점 ${draft.length}개 · Enter 또는 두 번 눌러 마치기 · Esc 취소`}
+          </p>
+          <div className="synth-stage">
+            {base ? <img src={base.url} alt="종합 다이어그램 바탕" draggable={false} /> : <p className="muted">바탕을 그리는 중…</p>}
+            {base && (
+              <svg
+                ref={svgRef}
+                className={`synth-overlay tool-${tool}`}
+                viewBox={`0 0 ${base.W} ${base.H}`}
+                fontFamily={FONT}
+                onPointerDown={onDown}
+                onPointerMove={onMove}
+                onPointerUp={onUp}
+                onDoubleClick={() => multi && finishDraft()}
+              >
+                <g dangerouslySetInnerHTML={{ __html: synthItemsSvg(items, frame, synth.cards, selectedId, true, synthInk, undefined, { sketch, findings }) }} />
+                {preview.length > 0 && <g className="synth-preview" opacity="0.55" pointerEvents="none" dangerouslySetInnerHTML={{ __html: synthItemsSvg(preview, frame, synth.cards, null, false, synthInk, undefined, { sketch }) }} />}
+                {draftPx.length > 0 && (
+                  <polyline
+                    points={[...draftPx, ...(geo === 'area' && draftPx.length > 2 ? [draftPx[0]] : [])].map(([x, y]) => `${x},${y}`).join(' ')}
+                    fill={geo === 'area' ? TONES[tone].color : 'none'}
+                    fillOpacity={0.12}
+                    stroke={TONES[tone].color}
+                    strokeWidth={4}
+                    strokeDasharray="6 5"
+                  />
+                )}
+                {draftPx.map(([x, y], i) => (
+                  <circle key={i} cx={x} cy={y} r={5} fill="#ffffff" stroke={TONES[tone].color} strokeWidth={2} />
+                ))}
+                {selected &&
+                  tool === 'select' &&
+                  selected.pts.map((ll, i) => {
+                    const [x, y] = px(ll)
+                    return <circle key={i} data-vertex={i} cx={x} cy={y} r={8} fill="#ffffff" stroke="#1d1d1b" strokeWidth={2} className="synth-handle" />
+                  })}
+              </svg>
+            )}
+          </div>
+        </div>
         <aside className="synth-side">
           <SynthCandidatesPanel
             key={scale}
@@ -657,45 +659,53 @@ export default function SynthEditor({ project, update, config }: Props) {
             </ul>
           </section>
 
-          <section className="block">
-            <h3>바탕·범위</h3>
-            <label className="field">
-              <span className="label">바탕</span>
-              <select value={state.base} onChange={(e) => save(state.items, { base: e.target.value })}>
-                <option value="plain">회색 건물·도로 (기본)</option>
-                {baseOptions.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title} (연하게)
-                  </option>
-                ))}
-              </select>
-            </label>
-            {scale === 'wide' ? (
-              <label className="field">
-                <span className="label">도판 반경 (큰 스케일)</span>
-                <select value={state.radius ?? 0} onChange={(e) => save(state.items, { radius: Number(e.target.value) || null })}>
-                  <option value={0}>수집 반경 ({data.R}m)</option>
-                  {RADII.filter((r) => r < data.R).map((r) => (
-                    <option key={r} value={r}>
-                      {r}m (대지 가까이)
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              <label className="field">
-                <span className="label">도판 반경 (작은 스케일)</span>
-                <select value={state.siteRadius ?? 0} onChange={(e) => save(state.items, { siteRadius: Number(e.target.value) || null })}>
-                  <option value={0}>대지 크기에 맞춰 ({autoSiteRadius(data)}m)</option>
-                  {SITE_RADII.filter((r) => r < data.R).map((r) => (
-                    <option key={r} value={r}>
-                      {r}m
-                    </option>
-                  ))}
-                </select>
-              </label>
+          <SideGroup
+            id="interpret:base"
+            title="바탕·범위"
+            changed={[state.base !== SYNTH_DEFAULT.base && '바탕', (scale === 'wide' ? state.radius : state.siteRadius) && '반경'].filter((x): x is string => !!x)}
+            note={`회색 건물·도로 · ${R.toLocaleString('ko-KR')}m`}
+          >
+            {() => (
+              <div className="synth-base-fields">
+                <label className="field">
+                  <span className="label">바탕</span>
+                  <select value={state.base} onChange={(e) => save(state.items, { base: e.target.value })}>
+                    <option value="plain">회색 건물·도로 (기본)</option>
+                    {baseOptions.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title} (연하게)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {scale === 'wide' ? (
+                  <label className="field">
+                    <span className="label">도판 반경 (큰 스케일)</span>
+                    <select value={state.radius ?? 0} onChange={(e) => save(state.items, { radius: Number(e.target.value) || null })}>
+                      <option value={0}>수집 반경 ({data.R}m)</option>
+                      {RADII.filter((r) => r < data.R).map((r) => (
+                        <option key={r} value={r}>
+                          {r}m (대지 가까이)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <label className="field">
+                    <span className="label">도판 반경 (작은 스케일)</span>
+                    <select value={state.siteRadius ?? 0} onChange={(e) => save(state.items, { siteRadius: Number(e.target.value) || null })}>
+                      <option value={0}>대지 크기에 맞춰 ({autoSiteRadius(data)}m)</option>
+                      {SITE_RADII.filter((r) => r < data.R).map((r) => (
+                        <option key={r} value={r}>
+                          {r}m
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
             )}
-          </section>
+          </SideGroup>
 
           <section className="block">
             <h3>내보내기</h3>

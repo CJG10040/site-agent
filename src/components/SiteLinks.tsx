@@ -59,12 +59,11 @@ export function siteLinks(site: Site): LinkDef[] {
   return links
 }
 
-export default function SiteLinks({ site, title = '직접 확인할 자료' }: { site: Site; title?: string }) {
+export default function SiteLinks({ site }: { site: Site }) {
   const links = useMemo(() => siteLinks(site), [site])
   if (links.length === 0) return null
   return (
     <section className="block site-links">
-      <h3>{title}</h3>
       <p className="help">API로 받을 수 없는 자료입니다. 새 창에서 열립니다.</p>
       <ul>
         {links.map((l) => (

@@ -11,7 +11,8 @@ import { siteZones } from '../diagrams/panelsLaw'
 import { buildReview, planAssumed, reviewSummary, type Basis, type PlanKey, type ReviewRow } from '../law/checklist'
 import { LAW_SOURCE, loadOrdinances, regionIdOf, regionOf, siteAddress, type OrdinanceTable } from '../law/ordinances'
 import { USE_CLASSES, USE_SOURCE, useLabel } from '../law/uses'
-import EnvelopePanel, { useEnvelope } from '../components/EnvelopePanel'
+import EnvelopePanel, { envelopeChanged, EnvelopeInputs, useEnvelope } from '../components/EnvelopePanel'
+import StepPage, { OpenSide, type SideView } from '../components/StepPage'
 import { boundaryArea, parcelAreaOf, planInputOf, siteOverlays } from '../law/envelopeData'
 import { hasUnits, planOf, type Plan } from '../law/plan'
 import { nowIso } from '../model/project'
@@ -241,84 +242,62 @@ export default function LawStep({ project, update, onGoData, onGoDiagrams }: Pro
   const ordinanceAge = table ? Math.floor((Date.now() - new Date(table.checkedAt).getTime()) / 86400000) : null
   const integrated = region && /통합특별시/.test(region.province)
 
-  return (
-    <div className="form-page wide law-page">
-      <header className="form-head">
-        <p className="eyebrow">11 법규 검토</p>
-        <h2>법규 검토서</h2>
-        <p className="muted">
-          주용도와 대략 규모를 넣으면 앱이 항목마다 <strong>기준 · 이 계획 값 · 판정</strong>을 냅니다. 넣지 않은 값은 앱이 가정하고 <strong>가정</strong>으로 밝히니, 가정을 보고
-          맞으면 표시만 하세요. 정말 알 수 없는 것만 <strong>직접 확인</strong>으로 어디서 무엇을 볼지 적었습니다. 참고용이며 법적 판정이 아닙니다.
-        </p>
-      </header>
-
-      {!project.collectedAt && (
-        <p className="notice">
-          아직 공간정보를 수집하지 않아 용도지역을 모릅니다.{' '}
-          <button type="button" className="link-btn" onClick={onGoData}>
-            공간정보 수집
-          </button>
-        </p>
-      )}
-
-      <section className="law-site">
-        <div>
-          <h3>대지와 조례</h3>
-          <dl>
-            <div>
-              <dt>주소</dt>
-              <dd>{siteAddress(project).split(' / ')[0] || '주소 없음'}</dd>
-            </div>
-            <div>
-              <dt>용도지역</dt>
-              <dd>{zones.length ? zones.map((z) => `${z.rule?.label ?? z.name}${zones.length > 1 ? ` ${Math.round(z.share * 100)}%` : ''}`).join(', ') : '자료 없음'}</dd>
-            </div>
-            <div>
-              <dt>대지 면적</dt>
-              <dd>{siteArea ? `${fmt(siteArea)}㎡` : '모름'}</dd>
-            </div>
-            <div>
-              <dt>지구·구역</dt>
-              <dd>{overlays.length ? overlays.join(', ') : '찾은 것 없음'}</dd>
-            </div>
-            <div>
-              <dt>적용 조례</dt>
-              <dd>
-                {table === undefined ? (
-                  '조례 표 읽는 중…'
-                ) : !table ? (
-                  <span className="law-warn">조례 표가 아직 없습니다 (사이트 배포 때 받아 옴) — 국가 법 상한만 보여 줍니다</span>
-                ) : region ? (
+  const envMarks = envelopeChanged(law.envelope)
+  const views: SideView[] = [
+    ...(data
+      ? [
+          {
+            id: 'envelope',
+            label: '가능 영역 값',
+            title: '건축 가능 영역 — 띄울 거리·높이',
+            badge: envMarks.length || null,
+            changed: true,
+            tip: envMarks.length ? `넣은 값: ${envMarks.join(', ')}` : '띄울 거리·최고 높이·계단 (비우면 조례 값)',
+            body: () => <EnvelopeInputs project={project} update={update} overlays={overlays} run={env} />,
+          },
+        ]
+      : []),
+    {
+      id: 'ordinance',
+      label: '조례·출처',
+      title: '적용 조례와 출처',
+      tip: '적용한 조례 원문, 읽지 못한 것, 기준 날짜',
+      body: () => (
+        <div className="law-source-view">
+          <p>
+            {table === undefined ? (
+              '조례 표 읽는 중…'
+            ) : !table ? (
+              <span className="law-warn">조례 표가 아직 없습니다 (사이트 배포 때 받아 옴) — 국가 법 상한만 보여 줍니다</span>
+            ) : region ? (
+              <>
+                {region.org}
+                {region.urban && (
                   <>
-                    {region.org}
-                    {region.urban && (
-                      <>
-                        {' · '}
-                        <a href={region.urban.url} target="_blank" rel="noreferrer">
-                          {region.urban.name}
-                        </a>
-                        <span className="muted small"> (시행 {ymd(region.urban.effective)})</span>
-                      </>
-                    )}
-                    {region.building && (
-                      <>
-                        {' · '}
-                        <a href={region.building.url} target="_blank" rel="noreferrer">
-                          {region.building.name}
-                        </a>
-                        <span className="muted small"> (시행 {ymd(region.building.effective)})</span>
-                      </>
-                    )}
-                    {region.stale && <span className="law-warn small"> 이번에 다시 받지 못해 지난 표를 씀</span>}
+                    {' · '}
+                    <a href={region.urban.url} target="_blank" rel="noreferrer">
+                      {region.urban.name}
+                    </a>
+                    <span className="muted small"> (시행 {ymd(region.urban.effective)})</span>
                   </>
-                ) : (
-                  <span className="law-warn">
-                    {regionId ? '이 지역의 조례가 표에 없습니다' : '대지 주소로 지역을 찾지 못함 (조례 표는 광주·전남·전북)'} — 국가 법 상한만 보여 줍니다
-                  </span>
                 )}
-              </dd>
-            </div>
-          </dl>
+                {region.building && (
+                  <>
+                    {' · '}
+                    <a href={region.building.url} target="_blank" rel="noreferrer">
+                      {region.building.name}
+                    </a>
+                    <span className="muted small"> (시행 {ymd(region.building.effective)})</span>
+                  </>
+                )}
+                {region.stale && <span className="law-warn small"> 이번에 다시 받지 못해 지난 표를 씀</span>}
+              </>
+            ) : (
+              <span className="law-warn">
+                {regionId ? '이 지역의 조례가 표에 없습니다' : '대지 주소로 지역을 찾지 못함 (조례 표는 광주·전남·전북)'} — 국가 법 상한만 보여 줍니다
+              </span>
+            )}
+          </p>
           {region?.issues.length ? (
             <details className="law-issues small">
               <summary>조례 표에서 읽지 못한 것 {region.issues.length}</summary>
@@ -347,122 +326,197 @@ export default function LawStep({ project, update, onGoData, onGoDiagrams }: Pro
             {table && ` · 조례 표 받은 날 ${table.checkedAt.slice(0, 10)}${ordinanceAge !== null && ordinanceAge > 14 ? ` (${ordinanceAge}일 전)` : ''}`}
           </p>
         </div>
+      ),
+    },
+  ]
 
-        <div className="law-plan" id="law-plan">
-          <h3>계획</h3>
-          <label className="field">
-            <span className="label">주용도</span>
-            <select value={law.use?.no ?? ''} onChange={(e) => patchLaw((l) => ({ ...l, use: e.target.value ? { no: e.target.value } : undefined }))}>
-              <option value="">고르세요</option>
-              {USE_CLASSES.map((u) => (
-                <option key={u.no} value={u.no}>
-                  {u.no}. {u.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {useClass?.subs && (
-            <label className="field">
-              <span className="label">세부 용도</span>
-              <select id="law-in-sub" value={law.use?.sub ?? ''} onChange={(e) => patchLaw((l) => ({ ...l, use: { no: l.use!.no, sub: e.target.value || undefined } }))}>
-                <option value="">{useClass.name} (세부 모름)</option>
-                {useClass.subs.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <div className="law-plan-nums">
-            <label className="num-field">
-              <span className="label">연면적</span>
-              <input id="law-in-gfa" type="number" min={0} step={100} value={law.gfa ?? ''} placeholder={plan.gfa?.assumed ? `가정 ${fmt(plan.gfa.v)}` : ''} onChange={(e) => patchLaw((l) => ({ ...l, gfa: num(e.target.value) }))} />
-              <span className="muted small">㎡</span>
-            </label>
-            <label className="num-field">
-              <span className="label">지상 층수</span>
-              <input id="law-in-floors" type="number" min={1} max={200} value={law.floors ?? ''} placeholder={plan.floors?.assumed ? `가정 ${plan.floors.v}` : ''} onChange={(e) => patchLaw((l) => ({ ...l, floors: num(e.target.value) }))} />
-              <span className="muted small">층</span>
-            </label>
-            <label className="num-field">
-              <span className="label">지하 층수</span>
-              <input id="law-in-basement" type="number" min={0} max={20} value={law.basement ?? ''} placeholder={plan.basement.assumed ? '가정 0' : ''} onChange={(e) => patchLaw((l) => ({ ...l, basement: num(e.target.value) }))} />
-              <span className="muted small">층</span>
-            </label>
-            {hasUnits(law.use) && (
-              <label className="num-field">
-                <span className="label">세대수</span>
-                <input id="law-in-units" type="number" min={1} step={10} value={law.units ?? ''} placeholder={plan.units?.assumed ? `가정 ${fmt(plan.units.v)}` : ''} onChange={(e) => patchLaw((l) => ({ ...l, units: num(e.target.value) }))} />
-                <span className="muted small">세대</span>
-              </label>
-            )}
-          </div>
-          <p className="muted small">
-            비운 칸은 앱이 가정한 값(흐린 글)으로 판정합니다. 용도 목록:{' '}
-            <a href={USE_SOURCE.url} target="_blank" rel="noreferrer">
-              {USE_SOURCE.label}
-            </a>{' '}
-            · 지금: {useLabel(law.use)}
+  return (
+    <StepPage
+      num="11 법규 검토"
+      title="법규 검토서"
+      className="law-step"
+      help={
+        <>
+          <p>
+            주용도와 대략 규모를 넣으면 앱이 항목마다 <strong>기준 · 이 계획 값 · 판정</strong>을 냅니다.
           </p>
-        </div>
-      </section>
+          <p>
+            넣지 않은 값은 앱이 가정하고 <strong>가정</strong>으로 밝히니, 가정을 보고 맞으면 표시만 하세요. 정말 알 수 없는 것만 <strong>직접 확인</strong>으로 어디서 무엇을 볼지 적었습니다.
+          </p>
+          <p>
+            참고용 검토서입니다 — 법적 판정이 아니며, 허가 전에는 해당 지자체 담당 부서·전문가에게 확인하세요. 판정은 넣은 값과 '가정'에 따라 달라집니다. {LAW_SOURCE}
+          </p>
+        </>
+      }
+      notices={
+        !project.collectedAt && (
+          <p className="notice">
+            <span>
+              아직 공간정보를 수집하지 않아 용도지역을 모릅니다.{' '}
+              <button type="button" className="link-btn" onClick={onGoData}>
+                공간정보 수집
+              </button>
+            </span>
+          </p>
+        )
+      }
+      bar={
+        <>
+          <span className="law-summary" role="status">
+            {rows.length}줄 · <strong>앱 판정 {sum.decided}</strong> <span className="muted">(가정 들어간 줄 {sum.assumed})</span> · 직접 확인 <strong>{sum.check}</strong> · 내가 다시 확인 {sum.mine}/{rows.length}
+            {sum.changed > 0 && <span className="law-warn"> · 법 바뀜 {sum.changed}줄</span>}
+          </span>
+          <button type="button" className="link-btn small" onClick={onGoDiagrams}>
+            도판 {panelNumber('law')}·{panelNumber('envelope')} 보기
+          </button>
+        </>
+      }
+      views={views}
+    >
+      <div className="law-wrap">
+        <div className="law-body">
+          <div className="law-top">
+            <section className="law-plan" id="law-plan" aria-label="계획">
+              <h3>계획</h3>
+              <div className="law-plan-fields">
+                <label className="field">
+                  <span className="label">주용도</span>
+                  <select value={law.use?.no ?? ''} onChange={(e) => patchLaw((l) => ({ ...l, use: e.target.value ? { no: e.target.value } : undefined }))}>
+                    <option value="">고르세요</option>
+                    {USE_CLASSES.map((u) => (
+                      <option key={u.no} value={u.no}>
+                        {u.no}. {u.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {useClass?.subs && (
+                  <label className="field">
+                    <span className="label">세부 용도</span>
+                    <select id="law-in-sub" value={law.use?.sub ?? ''} onChange={(e) => patchLaw((l) => ({ ...l, use: { no: l.use!.no, sub: e.target.value || undefined } }))}>
+                      <option value="">{useClass.name} (세부 모름)</option>
+                      {useClass.subs.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label className="num-field">
+                  <span className="label">연면적</span>
+                  <input id="law-in-gfa" type="number" min={0} step={100} value={law.gfa ?? ''} placeholder={plan.gfa?.assumed ? `가정 ${fmt(plan.gfa.v)}` : ''} onChange={(e) => patchLaw((l) => ({ ...l, gfa: num(e.target.value) }))} />
+                  <span className="muted small">㎡</span>
+                </label>
+                <label className="num-field">
+                  <span className="label">지상 층수</span>
+                  <input id="law-in-floors" type="number" min={1} max={200} value={law.floors ?? ''} placeholder={plan.floors?.assumed ? `가정 ${plan.floors.v}` : ''} onChange={(e) => patchLaw((l) => ({ ...l, floors: num(e.target.value) }))} />
+                  <span className="muted small">층</span>
+                </label>
+                <label className="num-field">
+                  <span className="label">지하 층수</span>
+                  <input id="law-in-basement" type="number" min={0} max={20} value={law.basement ?? ''} placeholder={plan.basement.assumed ? '가정 0' : ''} onChange={(e) => patchLaw((l) => ({ ...l, basement: num(e.target.value) }))} />
+                  <span className="muted small">층</span>
+                </label>
+                {hasUnits(law.use) && (
+                  <label className="num-field">
+                    <span className="label">세대수</span>
+                    <input id="law-in-units" type="number" min={1} step={10} value={law.units ?? ''} placeholder={plan.units?.assumed ? `가정 ${fmt(plan.units.v)}` : ''} onChange={(e) => patchLaw((l) => ({ ...l, units: num(e.target.value) }))} />
+                    <span className="muted small">세대</span>
+                  </label>
+                )}
+              </div>
+              <p className="muted small">
+                비운 칸은 앱이 가정한 값(흐린 글)으로 판정합니다. 용도 목록:{' '}
+                <a href={USE_SOURCE.url} target="_blank" rel="noreferrer">
+                  {USE_SOURCE.label}
+                </a>{' '}
+                · 지금: {useLabel(law.use)}
+              </p>
+            </section>
 
-      <div className="law-summary" role="status">
-        <span>
-          {rows.length}줄 · <strong>앱 판정 {sum.decided}</strong> (가정 들어간 줄 {sum.assumed}) · 직접 확인 {sum.check} · 내가 다시 확인 {sum.mine}/{rows.length}
-          {sum.changed > 0 && <span className="law-warn"> · 법 바뀜 {sum.changed}줄</span>}
-        </span>
-        <span className="spacer" />
-        <button type="button" className="link-btn small" onClick={onGoDiagrams}>
-          도판 {panelNumber('law')}·{panelNumber('envelope')} 법규 개요·가능 영역 보기
-        </button>
-      </div>
+            {planAssumptions.length > 0 && (
+              <section className="law-assumed-plan" aria-label="가정한 계획 값">
+                <h3>가정한 계획 값</h3>
+                <ul>
+                  {planAssumptions.map((k) => (
+                    <li key={k}>
+                      <strong>
+                        {PLAN_LABEL[k].name} {PLAN_LABEL[k].text(plan)}
+                      </strong>{' '}
+                      <span className="muted">— {planAssumed(plan, k)}</span>{' '}
+                      <button type="button" className="link-btn small" onClick={() => focusField(PLAN_LABEL[k].id)}>
+                        넣기
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
-      {planAssumptions.length > 0 && (
-        <section className="law-assumed-plan" aria-label="가정한 계획 값">
-          <h3>가정한 계획 값</h3>
-          <p className="muted small">넣지 않은 값은 아래처럼 가정해 판정했습니다. 다르면 위 '계획' 칸에 넣으세요 — 모든 줄이 바로 다시 판정됩니다.</p>
-          <ul>
-            {planAssumptions.map((k) => (
-              <li key={k}>
-                <strong>
-                  {PLAN_LABEL[k].name} {PLAN_LABEL[k].text(plan)}
-                </strong>{' '}
-                <span className="muted">— {planAssumed(plan, k)}</span>{' '}
-                <button type="button" className="link-btn small" onClick={() => focusField(PLAN_LABEL[k].id)}>
-                  넣기
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <section className="law-review" aria-label="법규 검토서">
-        <div className="law-review-head" aria-hidden="true">
-          <span>항목</span>
-          <span>기준</span>
-          <span>이 계획</span>
-          <span>판정</span>
-        </div>
-        {groups.map((g) => (
-          <div key={g} className="law-review-group">
-            <h3>{g}</h3>
-            {rows
-              .filter((r) => r.group === g)
-              .map((r) => (
-                <ReviewLine key={r.id} r={r} plan={plan} mine={!!mine[r.id]} memo={law.checks?.[r.id]?.memo ?? ''} onMine={(v) => setMine(r.id, v)} onMemo={(v) => setMemo(r.id, v)} table={table ?? null} />
-              ))}
+            <section className="law-site">
+              <h3>대지</h3>
+              <dl>
+                <div>
+                  <dt>주소</dt>
+                  <dd>{siteAddress(project).split(' / ')[0] || '주소 없음'}</dd>
+                </div>
+                <div>
+                  <dt>용도지역</dt>
+                  <dd>{zones.length ? zones.map((z) => `${z.rule?.label ?? z.name}${zones.length > 1 ? ` ${Math.round(z.share * 100)}%` : ''}`).join(', ') : '자료 없음'}</dd>
+                </div>
+                <div>
+                  <dt>대지 면적</dt>
+                  <dd>{siteArea ? `${fmt(siteArea)}㎡` : '모름'}</dd>
+                </div>
+                <div>
+                  <dt>지구·구역</dt>
+                  <dd>{overlays.length ? overlays.join(', ') : '찾은 것 없음'}</dd>
+                </div>
+                <div>
+                  <dt>적용 조례</dt>
+                  <dd>
+                    {table === undefined ? (
+                      '조례 표 읽는 중…'
+                    ) : !table ? (
+                      <span className="law-warn">조례 표가 아직 없어 국가 법 상한만 보여 줍니다</span>
+                    ) : region ? (
+                      <>
+                        {region.org}
+                        {region.stale && <span className="law-warn small"> (지난 표)</span>}
+                      </>
+                    ) : (
+                      <span className="law-warn">{regionId ? '이 지역의 조례가 표에 없어' : '대지 주소로 지역을 찾지 못해'} 국가 법 상한만 보여 줍니다</span>
+                    )}{' '}
+                    <OpenSide id="ordinance">자세히</OpenSide>
+                  </dd>
+                </div>
+              </dl>
+            </section>
           </div>
-        ))}
-      </section>
 
-      {data && <EnvelopePanel project={project} update={update} data={data} zones={zones} siteArea={siteArea} overlays={overlays} region={region} run={env} />}
+          <section className="law-review" aria-label="법규 검토서">
+            <div className="law-review-head" aria-hidden="true">
+              <span>항목</span>
+              <span>기준</span>
+              <span>이 계획</span>
+              <span>판정</span>
+            </div>
+            {groups.map((g) => (
+              <div key={g} className="law-review-group">
+                <h3>{g}</h3>
+                {rows
+                  .filter((r) => r.group === g)
+                  .map((r) => (
+                    <ReviewLine key={r.id} r={r} plan={plan} mine={!!mine[r.id]} memo={law.checks?.[r.id]?.memo ?? ''} onMine={(v) => setMine(r.id, v)} onMemo={(v) => setMemo(r.id, v)} table={table ?? null} />
+                  ))}
+              </div>
+            ))}
+          </section>
+        </div>
 
-      <p className="muted small law-foot">
-        참고용 검토서입니다 — 법적 판정이 아니며, 허가 전에는 해당 지자체 담당 부서·전문가에게 확인하세요. 판정은 넣은 값과 '가정'에 따라 달라집니다. {LAW_SOURCE}
-      </p>
-    </div>
+        {data && <EnvelopePanel project={project} update={update} data={data} zones={zones} siteArea={siteArea} overlays={overlays} region={region} run={env} />}
+      </div>
+    </StepPage>
   )
 }

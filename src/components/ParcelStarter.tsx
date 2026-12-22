@@ -154,7 +154,7 @@ export default function ParcelStarter({ data, modelDims, title, baseName }: Prop
   return (
     <div className="parcel-starter">
       <p className="small">
-        <strong>1. 필지 바닥 파일 받기</strong> — 빈 파일 대신, 고른 필지의 바닥이 제 위치·높이에 놓인 .3dm을 받아 그 위에 모델링하세요. 내 대지는 늘 들어가고, 최근에 바뀌었는데 자료에 없는 주변 건물이 있으면 그 필지를 눌러 함께 고르세요.
+        고른 필지의 바닥이 제 위치·높이에 놓인 .3dm을 받아 그 위에 모델링하세요. 내 대지는 늘 들어가고, 최근에 바뀌었는데 자료에 없는 주변 건물이 있으면 그 필지를 눌러 함께 고르세요.
       </p>
       <div className="placement">
         <svg

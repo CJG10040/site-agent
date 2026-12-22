@@ -464,6 +464,8 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
     // 저장해 둔 그림을 다 꺼낸 뒤에 (꺼내기 전에 그리면 저장해 둔 것을 또 그림)
     if (!data || restoringNow) return
     const wantDraw = jobs.filter((j) => !cache.has(j.key) && ((req && (req.all || req.ids.includes(j.def.id))) || autoIds.includes(j.def.id)))
+    // 도판을 짚어 부르면 부른 차례대로 (⑥: 보고 있는 묶음부터, 2026-12-22)
+    if (req && !req.all) wantDraw.sort((a, b) => req.ids.indexOf(a.def.id) - req.ids.indexOf(b.def.id))
     if (!wantDraw.length) {
       if (req) setReq(null)
       setBusy(false)

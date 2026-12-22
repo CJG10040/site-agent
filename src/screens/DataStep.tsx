@@ -5,6 +5,7 @@ import { DensityLegend, FloorLegend, OverlayLegend, SunLegend } from '../compone
 import { buildOverlays, type OverlayId } from '../components/overlays'
 import { analyzeTerrain, contourLonLatLines } from '../lib/terrainSite'
 import SiteLinks from '../components/SiteLinks'
+import StepPage, { OpenSide, SideGroup, type SideView } from '../components/StepPage'
 import { areaM2, centerOf, radiusCircle, siteBoundary } from '../lib/geo'
 import { sunPathFeatures } from '../lib/sun'
 import { applyCollection } from '../model/applyCollection'
@@ -13,8 +14,9 @@ import { nextTask, prepareCollection } from '../model/prepareCollection'
 import { diagramDataOf } from '../diagrams/dataCache'
 import { hasNgii, refreshNgiiFacts } from '../model/applyNgii'
 import { saveVersion } from '../model/db'
-import NgiiUpload from '../components/NgiiUpload'
-import SourcePicker from '../components/SourcePicker'
+import NgiiUpload, { type NgiiStatus } from '../components/NgiiUpload'
+import SourcePicker, { canPickSource } from '../components/SourcePicker'
+import { regrantFolder, useLocalData } from '../lib/localData'
 import { siteKey } from '../model/project'
 import type { Project } from '../model/types'
 import { ALL_CATEGORIES, DATA_CATEGORIES, type DataCategory, type KeyNeed } from '../sources/categories'
@@ -82,6 +84,9 @@ export default function DataStep(props: Props) {
   const [showContours, setShowContours] = useState(false)
   const [contours, setContours] = useState<{ key: string; features: GeoFeature[]; note: string } | null>(null)
   const [contourBusy, setContourBusy] = useState(false)
+  /** 판에 숨은 '정밀 자료'가 하는 일 (자료 폴더에서 스스로 넣기 등) */
+  const [ngii, setNgii] = useState<NgiiStatus>({ busy: null, msg: null, todo: null })
+  const folder = useLocalData()
 
   const boundary = useMemo(() => siteBoundary(site), [site])
   const center = useMemo(() => (boundary ? centerOf(boundary) : null), [boundary])
@@ -252,41 +257,27 @@ export default function DataStep(props: Props) {
   const grouped = GROUP_ORDER.map((g) => ({ group: g, rows: rows.filter((r) => r.group === g) })).filter((g) => g.rows.length)
   const autoCards = project.cards.filter((c) => c.origin === 'data' && (c.type === 'FACT' || c.type === 'UNKNOWN') && c.status !== 'rejected').length
 
-  return (
-    <div className="split">
-      <aside className="split-panel">
-        <header className="panel-head">
-          <p className="eyebrow">04 공간정보</p>
-          <h2>대지와 주변의 공공데이터 모으기</h2>
-        </header>
+  const count = (st: CollectProgress['state']) => rows.filter((r) => r.state === st).length
+  // 고른 자료가 처음과 다르면(항목별로 쓸 자료·바뀐 곳 넣기) 단추에 표시
+  // collected는 다시 수집·올리기 때만 새 객체
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const canPick = useMemo(() => canPickSource(project), [project.collected])
+  const picked = canPick ? Object.keys(project.sourcePick ?? {}).length + (project.sourceAuto === false ? 1 : 0) : 0
+  const sheetN = project.collected['ngii:sheets']?.features.length ?? 0
 
-        {!boundary ? (
-          <div className="notice">
-            <p>먼저 대지를 정해야 합니다.</p>
-            <button type="button" className="btn small" onClick={onGoSite}>
-              대지 정하러 가기
-            </button>
-          </div>
-        ) : (
-          <>
-            <p className="stat-line">
-              대지 약 <strong>{fmt(areaM2(boundary))}㎡</strong> · 조사 반경 <strong>{site.radiusM}m</strong>
-              <button type="button" className="link-btn" onClick={onGoSite}>
-                바꾸기
-              </button>
-            </p>
-            {questionEmpty && (
-              <p className="notice">
-                아직 첫 질문을 적지 않았습니다. 질문을 먼저 적어 두면 자료에 끌려가지 않고 자료를 고를 수 있습니다.{' '}
-                <button type="button" className="link-btn" onClick={onGoQuestion}>
-                  첫 질문 적기
-                </button>
-              </p>
-            )}
-
-            <section className="block">
+  const views: SideView[] = !boundary
+    ? []
+    : [
+        {
+          id: 'pick',
+          label: '수집할 자료',
+          badge: `${selection.length}/${ALL_CATEGORIES.length}`,
+          changed: selection.length < ALL_CATEGORIES.length,
+          tip: '어떤 자료를 모을지 고르기 (처음엔 모두)',
+          body: () => (
+            <>
               <div className="block-head">
-                <h3>수집할 자료</h3>
+                <p className="small muted">고른 자료만 모읍니다.</p>
                 <span className="spacer" />
                 <button type="button" className="link-btn" onClick={() => setAll(true)}>
                   전체 선택
@@ -318,92 +309,85 @@ export default function DataStep(props: Props) {
                   )
                 })}
               </ul>
-              {skippedForKey.length > 0 && (
-                <p className="help">
-                  키가 없는 자료는 건너뜁니다.{' '}
-                  <button type="button" className="link-btn" onClick={onOpenSettings}>
-                    설정에서 키 입력
-                  </button>
-                </p>
+            </>
+          ),
+        },
+        {
+          id: 'fine',
+          label: '정밀 자료',
+          title: '정밀 자료 (수치지도·정밀도로지도)',
+          badge: picked ? `바꿈 ${picked}` : sheetN ? `도엽 ${sheetN}` : null,
+          changed: picked > 0,
+          tip: '국토정보플랫폼에서 받은 수치지도·정밀도로지도 올리기, 항목별로 쓸 자료 고르기',
+          // 자료 폴더를 이어 두었으면 대지에 걸친 도엽을 스스로 넣으므로 처음부터 붙여 둠
+          eager: true,
+          body: () => (
+            <>
+              <NgiiUpload project={project} update={update} config={config} onStatus={setNgii} />
+              {canPick && (
+                <SideGroup id="data:source" title="항목별로 쓸 자료" changed={picked ? [`${picked}가지`] : []} note="겹치는 도엽에서 항목마다 고르기">
+                  {() => <SourcePicker project={project} update={update} config={config} />}
+                </SideGroup>
               )}
-            </section>
+            </>
+          ),
+        },
+        { id: 'links', label: '바로가기', title: '직접 확인할 자료', tip: '로드뷰·토지이음·과거 항공사진 열기', body: () => <SiteLinks site={site} /> },
+      ]
 
-            {site.radiusM >= 1000 && (
-              <p className="help">
-                반경 {site.radiusM >= 1000 ? `${Math.round(site.radiusM / 10) / 100}km` : `${site.radiusM}m`}는 건물이 {site.radiusM > 1000 ? '수만' : '수천'} 동일 수 있어 {site.radiusM > 1500 ? `${Math.ceil((site.radiusM / 1000) ** 2)}분 넘게` : '1분 정도'} 걸릴 수 있습니다.
-              </p>
-            )}
-            <button type="button" className="btn primary block" onClick={() => void run()} disabled={running || runnable.length === 0}>
-              {running ? '수집 중…' : project.collectedAt ? '다시 수집' : '공간정보 수집'}
+  return (
+    <StepPage
+      num="04 공간정보"
+      title="주변 공공데이터 모으기"
+      className="data-step"
+      help={
+        <>
+          <p>대지와 조사 반경 안의 공공데이터를 한 번에 모읍니다. 모은 자료로 사실 카드·도판·3D 모형을 만듭니다.</p>
+          <p>
+            <strong>수집할 자료</strong>에서 모을 것을 고르고, 국토정보플랫폼에서 받은 수치지도가 있으면 <strong>정밀 자료</strong>에 올립니다. 지도 왼쪽 위 <strong>레이어</strong>에서 모은 자료를 켜고 끕니다.
+          </p>
+          <p>'해당 없음'은 오류가 아니라 대지·반경 안에 그 자료가 없다는 뜻입니다. 기준 연도가 자료마다 다르니 사실 카드의 출처를 확인하세요.</p>
+        </>
+      }
+      notices={
+        !boundary ? (
+          <div className="notice">
+            <p>먼저 대지를 정해야 합니다.</p>
+            <button type="button" className="btn small" onClick={onGoSite}>
+              대지 정하러 가기
             </button>
-            {project.collectedAt && !running && (
-              <p className="help">
-                마지막 수집 {new Date(project.collectedAt).toLocaleString('ko-KR')}
-                {radiusChanged && ` · 반경이 ${project.collectedRadiusM}m에서 바뀌었습니다. 다시 수집하세요.`}
-              </p>
-            )}
+          </div>
+        ) : (
+          <>
+            <p className="stat-line">
+              대지 약 <strong>{fmt(areaM2(boundary))}㎡</strong> · 조사 반경 <strong>{site.radiusM}m</strong>
+              <button type="button" className="link-btn" onClick={onGoSite}>
+                바꾸기
+              </button>
+            </p>
             {siteChanged && !running && (
               <p className="notice error">수집한 뒤 대지 경계가 바뀌었습니다. 지금 보이는 자료와 사실 카드는 이전 대지 기준입니다. 다시 수집하세요.</p>
             )}
-            {running && (
-              <div className="export-progress collect-progress" role="status" aria-live="polite">
-                <div className="export-bar" role="progressbar" aria-valuemin={0} aria-valuemax={rows.length} aria-valuenow={doneN}>
-                  <span style={{ width: `${Math.max(2, Math.round(frac * 100))}%` }} />
-                </div>
-                <p className="small">
-                  <strong>
-                    {doneN}/{rows.length}개 끝남 · {Math.round(frac * 100)}%
-                  </strong>
-                  <span className="muted"> · {elapsed}초 지남</span>
-                </p>
-                <p className="small muted">{phaseLabel}</p>
-                <p className="small muted">막대 위 빛이 움직이고 지난 시간이 늘면 진행 중입니다. 건물처럼 큰 자료는 몇 건째 받는지 아래 목록에 보입니다.</p>
-              </div>
+            {questionEmpty && (
+              <p className="notice">
+                아직 첫 질문을 적지 않았습니다. 질문을 먼저 적어 두면 자료에 끌려가지 않고 자료를 고를 수 있습니다.{' '}
+                <button type="button" className="link-btn" onClick={onGoQuestion}>
+                  첫 질문 적기
+                </button>
+              </p>
             )}
-            {error && <p className="notice error">{error}</p>}
           </>
-        )}
-
-        {rows.length > 0 && (
-          <section className="block">
-            <h3>수집 결과</h3>
-            {grouped.map((g) => (
-              <div key={g.group} className="collect-group">
-                <p className="collect-group-title">{g.group}</p>
-                <ul className="collect-list">
-                  {g.rows.map((r) => (
-                    <li key={r.id} className={`state-${r.state}`}>
-                      <span className="dot" aria-hidden="true" />
-                      <span className="collect-label">{r.label}</span>
-                      <span className="collect-state">{r.state === 'ok' && r.count !== undefined ? `${fmt(r.count)}건` : STATE_LABEL[r.state]}</span>
-                      {r.message && <span className="collect-msg">{r.message}</span>}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-            <p className="help">'해당 없음'은 오류가 아니라 대지·반경 안에 그 자료가 없다는 뜻입니다. 기준 연도가 자료마다 다르니 사실 카드의 출처를 확인하세요.</p>
-          </section>
-        )}
-
-        {boundary && <NgiiUpload project={project} update={update} config={config} />}
-
-        {boundary && <SourcePicker project={project} update={update} config={config} />}
-
-        {boundary && <SiteLinks site={site} />}
-
-        {project.collectedAt && !running && (
-          <div className="panel-foot">
-            <p className="muted small">사실 카드 {autoCards}개가 만들어졌습니다. 보면서 틀린 것은 제외·수정하세요.</p>
-            <span className="spacer" />
-            <button type="button" className="btn primary" onClick={onNext}>
-              사실 카드 확인
-            </button>
-          </div>
-        )}
-      </aside>
-
-      <section className="split-map">
+        )
+      }
+      bar={
+        boundary && (
+          <button type="button" className="btn primary" onClick={() => void run()} disabled={running || runnable.length === 0}>
+            {running ? '수집 중…' : project.collectedAt ? '다시 수집' : '공간정보 수집'}
+          </button>
+        )
+      }
+      views={views}
+      map={
         <MapView
           vworldKey={config.key}
           vworldDomain={effectiveDomain(config)}
@@ -482,7 +466,102 @@ export default function DataStep(props: Props) {
             </div>
           )}
         </MapView>
-      </section>
-    </div>
+      }
+    >
+      {boundary && (
+        <div className="collect-now">
+          {running && (
+            <div className="export-progress collect-progress" role="status" aria-live="polite">
+              <div className="export-bar" role="progressbar" aria-valuemin={0} aria-valuemax={rows.length} aria-valuenow={doneN}>
+                <span style={{ width: `${Math.max(2, Math.round(frac * 100))}%` }} />
+              </div>
+              <p className="small">
+                <strong>
+                  {doneN}/{rows.length}개 끝남 · {Math.round(frac * 100)}%
+                </strong>
+                <span className="muted"> · {elapsed}초 지남</span>
+              </p>
+              <p className="small muted">{phaseLabel}</p>
+              <p className="small muted">막대 위 빛이 움직이고 지난 시간이 늘면 진행 중입니다. 건물처럼 큰 자료는 몇 건째 받는지 아래 목록에 보입니다.</p>
+            </div>
+          )}
+          {error && <p className="notice error">{error}</p>}
+          {project.collectedAt && !running && (
+            <p className="help">
+              마지막 수집 {new Date(project.collectedAt).toLocaleString('ko-KR')}
+              {radiusChanged && ` · 반경이 ${project.collectedRadiusM}m에서 바뀌었습니다. 다시 수집하세요.`}
+            </p>
+          )}
+          {skippedForKey.length > 0 && (
+            <p className="help">
+              키가 없는 자료 {skippedForKey.length}가지는 건너뜁니다.{' '}
+              <button type="button" className="link-btn" onClick={onOpenSettings}>
+                설정에서 키 입력
+              </button>
+            </p>
+          )}
+          {selection.length === 0 && (
+            <p className="notice">
+              <span>
+                모을 자료를 하나도 고르지 않았습니다. <OpenSide id="pick">수집할 자료 고르기</OpenSide>
+              </span>
+            </p>
+          )}
+          {site.radiusM >= 1000 && !running && (
+            <p className="help">
+              반경 {`${Math.round(site.radiusM / 10) / 100}km`}는 건물이 {site.radiusM > 1000 ? '수만' : '수천'} 동일 수 있어 {site.radiusM > 1500 ? `${Math.ceil((site.radiusM / 1000) ** 2)}분 넘게` : '1분 정도'} 걸릴 수 있습니다.
+            </p>
+          )}
+          {folder.state === 'prompt' && (
+            <div className="notice">
+              <p>내 PC 자료 폴더의 허락이 풀렸습니다. 다시 허락하면 대지에 걸친 수치지도를 넣습니다.</p>
+              <button type="button" className="btn small" onClick={() => void regrantFolder()}>
+                자료 폴더 다시 허락
+              </button>
+            </div>
+          )}
+          {ngii.busy && <p className="loading">정밀 자료: {ngii.busy}…</p>}
+          {ngii.msg && !ngii.busy && <p className={`notice small ${ngii.msg.kind === 'error' ? 'error' : 'ok'}`}>{ngii.msg.text}</p>}
+          {ngii.todo && <p className="notice">{ngii.todo}</p>}
+        </div>
+      )}
+
+      {rows.length > 0 && (
+        <section className="block">
+          <h3>
+            수집 결과{' '}
+            <span className="muted">
+              완료 {count('ok')} · 해당 없음 {count('empty')}
+            </span>
+            {count('error') > 0 && <span className="collect-err"> · 오류 {count('error')}</span>}
+          </h3>
+          {grouped.map((g) => (
+            <div key={g.group} className="collect-group">
+              <p className="collect-group-title">{g.group}</p>
+              <ul className="collect-list">
+                {g.rows.map((r) => (
+                  <li key={r.id} className={`state-${r.state}`}>
+                    <span className="dot" aria-hidden="true" />
+                    <span className="collect-label">{r.label}</span>
+                    <span className="collect-state">{r.state === 'ok' && r.count !== undefined ? `${fmt(r.count)}건` : STATE_LABEL[r.state]}</span>
+                    {r.message && <span className="collect-msg">{r.message}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {project.collectedAt && !running && (
+        <div className="panel-foot">
+          <p className="muted small">사실 카드 {autoCards}개를 만들었습니다</p>
+          <span className="spacer" />
+          <button type="button" className="btn primary" onClick={onNext}>
+            다음: 사실 카드
+          </button>
+        </div>
+      )}
+    </StepPage>
   )
 }
