@@ -18,9 +18,16 @@
     display: none !important;
   }
 
+  .side-panel,
+  .step-sticky {
+    display: none !important;
+  }
+
   .app,
   .workspace,
-  .workspace-main {
+  .workspace-main,
+  .step-page,
+  .step-main {
     display: block;
     height: auto;
     overflow: visible;
