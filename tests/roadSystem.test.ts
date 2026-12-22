@@ -190,6 +190,16 @@ describe('켜고 끄기', () => {
     expect(f.roads.length).toBeGreaterThan(m.roads.length)
   })
 
+  test('다리를 끄면 철교 위 선로 토막도 빠짐 (강 위에 떠 있지 않게)', () => {
+    const r = m.rails.find((q) => q.pts.length > 20)!
+    const onDeck = r.pts.map((_, i) => i >= 8 && i < 12)
+    const f = filterModel({ ...m, rails: [{ ...r, onDeck }] }, ALL.filter((i) => i !== 'bridges'))
+    expect(f.rails.map((q) => q.pts)).toEqual([r.pts.slice(0, 8), r.pts.slice(12)])
+    for (const q of f.rails) for (const v of [q.z, q.bw, q.onDeck]) expect(v).toHaveLength(q.pts.length)
+    // 철교가 없는 선로는 그대로
+    expect(filterModel(m, ALL.filter((i) => i !== 'bridges')).rails).toEqual(m.rails.flatMap((q) => (q.onDeck.some(Boolean) ? [] : [q])))
+  })
+
   test('예전 방식도 그대로 만들어짐 (콘타 모형·되돌아가기용)', async () => {
     const o = await buildSiteModel(modelDataOf(d), HALF, { grid, method: 'old' })
     expect(o.method).toBe('old')

@@ -242,6 +242,30 @@ export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
   }
 }
 
+/** 선로에서 철교 위 토막을 뺀 나머지 (점마다 적은 값도 같은 자리로 잘라서) */
+function offDeck(r: SiteModel['rails'][number]): SiteModel['rails'] {
+  if (!r.onDeck.some(Boolean)) return [r]
+  const out: SiteModel['rails'] = []
+  const cut = <T>(v: T[] | undefined, a: number, b: number) => v?.slice(a, b)
+  for (let a = 0; a < r.pts.length; a++) {
+    if (r.onDeck[a]) continue
+    let b = a
+    while (b < r.pts.length && !r.onDeck[b]) b++
+    if (b - a > 1)
+      out.push({
+        ...r,
+        pts: r.pts.slice(a, b),
+        z: r.z.slice(a, b),
+        bw: r.bw.slice(a, b),
+        onDeck: r.onDeck.slice(a, b),
+        ...(r.zg ? { zg: cut(r.zg, a, b) } : {}),
+        ...(r.nbL ? { nbL: cut(r.nbL, a, b), nbR: cut(r.nbR, a, b), nbZL: cut(r.nbZL, a, b), nbZR: cut(r.nbZR, a, b) } : {}),
+      })
+    a = b
+  }
+  return out
+}
+
 /** 다리·고가를 끈 모형: 상판에 놓인 것을 모두 뺌 (땅의 길은 그대로 이어짐) */
 function dropDecks(m: SiteModel): SiteModel {
   const gone = new Set(m.samp.decks.flatMap((d, i) => (d.kind === 'under' ? [] : [i])))
@@ -251,6 +275,7 @@ function dropDecks(m: SiteModel): SiteModel {
     struct: m.struct.filter((s) => s.item === 'underpass'),
     roadsOnDeck: m.roadsOnDeck.filter((o) => o.deck.kind === 'under'),
     walksOnDeck: m.walksOnDeck.filter((o) => o.deck.kind === 'under'),
+    rails: m.rails.flatMap(offDeck),
     stops: m.stops.filter(stay),
     lamps: m.lamps.filter(stay),
     crosswalks: m.crosswalks.filter(stay),
