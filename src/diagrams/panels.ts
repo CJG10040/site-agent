@@ -8,7 +8,7 @@ import type { Geometry, LineString, MultiLineString, Position } from 'geojson'
 import { circleFilter, geometryToAreaDistanceM, lineToAreaDistanceM, overlapsSite, pointToAreaDistanceM, radiusCircle, type Areal } from '../lib/geo'
 import { wgs84ToUtmk } from '../lib/proj'
 import { sunAt, sunAtDate, sunPathFeatures, SUN_DAYS } from '../lib/sun'
-import { contourInterval, contourLines, rangeText, SLOPE_BINS, type TerrainAnalysis } from '../lib/terrainSite'
+import { contourInterval, contourLines, siteRangeText, SLOPE_BINS, surveyNote, type TerrainAnalysis } from '../lib/terrainSite'
 import { jimokName } from '../model/codes'
 import type { DiagramSettings } from '../model/types'
 import { ALL_LAYERS } from '../sources/vworldLayers'
@@ -1601,10 +1601,10 @@ function roadFitNote(g: TerrainAnalysis['grid']): string {
 
 function terrainCaption(t: TerrainAnalysis, extra = '', d?: DiagramData): string {
   if (t.grid.source === 'map')
-    return `국토지리정보원 수치지도${t.grid.version ? `(${t.grid.version}년)` : ''} 등고선·표고점으로 만든 대지 주변 2m 지형에 옹벽·석축 높이를 단차로 넣음(낮은 쪽은 선 방향 규칙), 그 밖은 10m 격자 · 도판은 5m 칸 · 높이는 대지 중심 = 0m 상대값${extra}${d ? contourDropNote(d) + spotDropNote(d) : ''}${smoothNote(t.grid)}${altNote(t.grid)}${roadFitNote(t.grid)} · 등고선 사이 1m 안팎은 정확하지 않음 · 참고용`
+    return `국토지리정보원 수치지도${t.grid.version ? `(${t.grid.version}년)` : ''} 등고선·표고점으로 만든 대지 주변 2m 지형에 옹벽·석축 높이를 단차로 넣음(낮은 쪽은 선 방향 규칙), 그 밖은 10m 격자 · 도판은 5m 칸 · 높이는 대지 중심 = 0m 상대값${extra}${d ? contourDropNote(d) + spotDropNote(d) : ''}${smoothNote(t.grid)}${altNote(t.grid)}${roadFitNote(t.grid)}${surveyNote(t)} · 등고선 사이 1m 안팎은 정확하지 않음 · 참고용`
   return t.grid.source === 'ngii'
-    ? `국토지리정보원 연속수치지형도 등고선·표고점으로 만든 10m 격자(${t.grid.version ?? ''}) · 높이는 대지 중심 = 0m 상대값${extra} · 옹벽·계단처럼 10m보다 작은 지형은 나타나지 않음 · 참고용`
-    : `${terrainSourceNote(t.grid.source)} · 높이는 대지 중심 = 0m 상대값${extra}`
+    ? `국토지리정보원 연속수치지형도 등고선·표고점으로 만든 10m 격자(${t.grid.version ?? ''}) · 높이는 대지 중심 = 0m 상대값${extra}${surveyNote(t)} · 옹벽·계단처럼 10m보다 작은 지형은 나타나지 않음 · 참고용`
+    : `${terrainSourceNote(t.grid.source)} · 높이는 대지 중심 = 0m 상대값${extra}${surveyNote(t)}`
 }
 
 const signed = (v: number) => `${v > 0 ? '+' : ''}${fmt(v, 0)}`
@@ -1712,7 +1712,7 @@ export const TERRAIN_PANELS: PanelDef[] = [
           `대지 중심을 0m로 하면 반경 안 높이는 ${signed(lo)} ~ ${signed(hi)}m (기복 약 ${fmt(relief, 0)}m)`,
           t.high && hb ? `가장 높은 곳: ${dir8(hb.bearing)}쪽 ${dist(hb.d)}, ${signed(t.high.rel)}m / 가장 낮은 곳: ${lb ? `${dir8(lb.bearing)}쪽 ${dist(lb.d)}, ${signed(t.low!.rel)}m` : '—'}` : '',
           relief >= 3 ? `등고선 간격 ${iv}m (굵은 선은 ${iv * 5}m마다)` : '기복이 3m 미만인 평지라 등고선을 그리지 않음 (레벨 계획 부담이 적다는 근거)',
-          `대지 안 높낮이 차 ${rangeText(t.site.range, !!t.fine)}`,
+          `대지 안 높낮이 차 ${siteRangeText(t)}`,
           walls.length ? `옹벽·석축·제방 ${fmt(walls.length)}곳 (높이 ${(() => { const hs = walls.map((w) => w.h ?? 0).filter((h) => h > 0); return hs.length ? `${fmt(Math.min(...hs), 1)}~${fmt(Math.max(...hs), 1)}m` : '미상' })()})` : '',
         ].filter(Boolean),
         caption: terrainCaption(t, c.st.terrainShade ? ` · 음영은 북서쪽 위에서 빛을 비춘 모습(높이 ${hillshadeExaggeration(t.grid.cell)}배 과장, 읽기를 돕는 표현)` : '', c.d),

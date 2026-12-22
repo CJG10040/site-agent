@@ -3,6 +3,7 @@
 // 화면은 previewMesh.ts의 sceneFromSpec으로 그 배열을 그대로 three.js 물체로 놓기만 한다 (예전 buildPreview와 같은 장면).
 // 좌표: x 동쪽, y 북쪽, z 위 (m) — 카메라 up을 z로.
 
+import { ownGroundZ } from './samplers'
 import * as THREE from 'three'
 import { dashesOf, densify, offsetLine, triangulate, type Poly, type SiteModel, type XY } from './siteModel'
 import { gableGeometry, parapetGeometry } from './roofs'
@@ -440,7 +441,10 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     for (const w of m.walls) drapedSegs(w.pts, 0.1, wl)
     addLines(wl, COLORS.wall, '옹벽·석축')
     const site: number[] = []
+    const was = Z
+    Z = ownGroundZ(m.samp.ground, m.zAt)
     for (const p of m.site) drapedSegs(p.outer, 0.3, site, true)
+    Z = was
     addLines(site, COLORS.site, '대지 경계')
   }
 

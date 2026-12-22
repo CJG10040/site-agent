@@ -17,7 +17,8 @@ const MIN = 0.5
 /** 벽 윗면이 위쪽 땅보다 올라온 높이 */
 const LIP = 0.1
 
-export function wallFaces(walls: { pts: XY[]; kind: string; h: number | null; top: boolean }[], zAt: (x: number, y: number) => number, cell: number, onRoad: (x: number, y: number) => boolean): { faces: WallFace[]; caps: WallCap[] } {
+/** fixed: 직접 잰 자리의 높이 — 벽 윗면이 덮는 자리면 윗면을 그 높이에 맞춤 */
+export function wallFaces(walls: { pts: XY[]; kind: string; h: number | null; top: boolean }[], zAt: (x: number, y: number) => number, cell: number, onRoad: (x: number, y: number) => boolean, fixed: { x: number; y: number; z: number }[] = []): { faces: WallFace[]; caps: WallCap[] } {
   const out: WallFace[] = []
   const caps: WallCap[] = []
   const bars: { pts: XY[]; low: number }[] = []
@@ -37,6 +38,7 @@ export function wallFaces(walls: { pts: XY[]; kind: string; h: number | null; to
     const low = lean > 0 ? -1 : 1
     const hi = smooth(zs.map((q) => (low > 0 ? q[1] : q[0])))
     const lo = smooth(zs.map((q) => (low > 0 ? q[0] : q[1])))
+    pinTop(p, nor, low, cell * 0.7 + 0.3, hi, fixed)
     // 같은 자리에 두 번 그린 선은 한 번만
     if (bars.some((b) => p.filter((q) => b.pts.some((k) => Math.hypot(k[0] - q[0], k[1] - q[1]) < 1.2)).length > p.length * 0.7)) continue
     bars.push({ pts: p, low })
@@ -71,6 +73,34 @@ export function wallFaces(walls: { pts: XY[]; kind: string; h: number | null; to
     if (tris.length) out.push({ kind: w.kind, h: w.h, tris })
   }
   return { faces: out, caps }
+}
+
+/** 벽 윗면(띠 폭 d)이 덮는 잰 자리에서 윗면 높이를 잰 값으로, 선을 따라 PIN m에 걸쳐 원래 높이로 돌아감 */
+const PIN = 20
+function pinTop(p: XY[], nor: XY[], low: number, d: number, hi: number[], fixed: { x: number; y: number; z: number }[]): void {
+  const run = [0]
+  for (let i = 1; i < p.length; i++) run.push(run[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]))
+  const pins = fixed.flatMap((q) => {
+    let best: { i: number; t: number; s: number; far: number; z: number } | null = null
+    for (let i = 0; i + 1 < p.length; i++) {
+      const [sx, sy] = [p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]]
+      const L = Math.hypot(sx, sy) || 1
+      const t = Math.max(0, Math.min(1, ((q.x - p[i][0]) * sx + (q.y - p[i][1]) * sy) / (L * L)))
+      const [dx, dy] = [q.x - p[i][0] - sx * t, q.y - p[i][1] - sy * t]
+      const far = Math.hypot(dx, dy)
+      // 벽 앞(낮은 쪽)에 있는 점은 윗면이 덮지 않음
+      if (far > d || (dx * nor[i][0] + dy * nor[i][1]) * low > 0.1) continue
+      if (!best || far < best.far) best = { i, t, s: run[i] + L * t, far, z: q.z }
+    }
+    return best ? [best] : []
+  })
+  if (!pins.length) return
+  // 점과 점 사이에 낀 자리도 맞게 몇 번 되풀이
+  for (let k = 0; k < 40; k++)
+    for (const q of pins) {
+      const off = q.z - (hi[q.i] * (1 - q.t) + hi[q.i + 1] * q.t)
+      for (let i = 0; i < p.length; i++) hi[i] += off * Math.max(0, 1 - Math.abs(run[i] - q.s) / PIN)
+    }
 }
 
 /** 선을 따라 앞뒤 3점과 평균 (두 번) */

@@ -6,7 +6,7 @@
 import type { TextStep } from './typeScale'
 import { wgs84ToUtmk } from '../lib/proj'
 import { terrainSourceLabel } from '../lib/terrain'
-import { relAt } from '../lib/terrainSite'
+import { relAt, surveyNote } from '../lib/terrainSite'
 import { arealRings } from '../lib/xy'
 import type { XY } from '../lib/network'
 import type { PanelOutput } from './compose'
@@ -19,6 +19,8 @@ import type { PanelCtx, PanelDef } from './panels'
 const fmt = (n: number, digits = 0) => n.toLocaleString('ko-KR', { maximumFractionDigits: digits })
 const DIR8 = ['북', '북동', '동', '남동', '남', '남서', '서', '북서']
 const dir8 = (b: number) => DIR8[Math.round((((b % 360) + 360) % 360) / 45) % 8]
+/** 잰 높이가 있는 대지: 경계에서 이만큼(m) 안·밖을 읽음 */
+const EDGE = 0.02
 /** 단면 가까이(이 거리 안) 건물은 입면으로 */
 const BEYOND_M = 40
 
@@ -100,6 +102,12 @@ function sectionPanel(which: 'A' | 'B'): PanelDef {
       const step = Math.max(1, Math.min(4, L / 150))
       const prof: { s: number; z: number }[] = []
       for (let s = -L; s <= L + 0.01; s += step) prof.push({ s, z: ground(s * u[0], s * u[1]) })
+      // 잰 높이가 있으면 대지 경계 바로 안·밖의 높이를 점으로 더함 — 단이 있는 경계는 수직으로 그려짐 (2026-12-23 실측 높이)
+      const measured = !!c.t?.fine?.survey
+      if (measured) {
+        for (const s of siteSpans.flat()) for (const e of [s - EDGE, s + EDGE]) if (Math.abs(e) < L) prof.push({ s: e, z: ground(e * u[0], e * u[1]) })
+        prof.sort((a, b) => a.s - b.s)
+      }
       // 건물: 잘린 것 + 가까운 것
       const cuts: Cut[] = []
       const beyond: Cut[] = []
@@ -170,10 +178,11 @@ function sectionPanel(which: 'A' | 'B'): PanelDef {
       let siteSvg = ''
       for (const [a0, b0] of visSite) {
         const pts: string[] = []
-        for (let s = a0; s < b0; s += step) pts.push(`${px(s).toFixed(1)} ${py(gz(s)).toFixed(1)}`)
-        pts.push(`${px(b0).toFixed(1)} ${py(gz(b0)).toFixed(1)}`)
+        const inset = measured ? EDGE : 0
+        for (let s = a0 + inset; s < b0 - inset; s += step) pts.push(`${px(s).toFixed(1)} ${py(gz(s)).toFixed(1)}`)
+        pts.push(`${px(b0).toFixed(1)} ${py(gz(b0 - inset)).toFixed(1)}`)
         siteSvg += `<path d="M${pts.join('L')}" fill="none" stroke="${c.pal.accent}" stroke-width="6" stroke-linecap="butt"/>`
-        for (const s of [a0, b0]) siteSvg += `<line x1="${px(s).toFixed(1)}" y1="${(TOP - 10).toFixed(1)}" x2="${px(s).toFixed(1)}" y2="${py(gz(s)).toFixed(1)}" stroke="${c.pal.accent}" stroke-width="1" stroke-dasharray="4 4"/>`
+        for (const s of [a0, b0]) siteSvg += `<line x1="${px(s).toFixed(1)}" y1="${(TOP - 10).toFixed(1)}" x2="${px(s).toFixed(1)}" y2="${py(gz(s === a0 ? s + inset : s - inset)).toFixed(1)}" stroke="${c.pal.accent}" stroke-width="1" stroke-dasharray="4 4"/>`
       }
       if (visSite.length) {
         const mid = (visSite[0][0] + visSite[visSite.length - 1][1]) / 2
@@ -194,10 +203,22 @@ function sectionPanel(which: 'A' | 'B'): PanelDef {
         notes += `<text x="${px(mid).toFixed(1)}" y="${(py(gz(mid)) + 24).toFixed(1)}" font-size="${c.ty.v('note', 13)}" font-weight="600" text-anchor="middle" fill="${c.pal.accent}">대지 지반 ${sgn(gz(mid))}m</text>`
         if ((b0 - a0) * sx >= 180)
           for (const s of [a0, b0]) {
-            if (Math.abs(gz(s) - gz(mid)) < 0.5) continue
-            notes += `<text x="${(px(s) + (s === a0 ? 4 : -4)).toFixed(1)}" y="${(py(gz(s)) + 24).toFixed(1)}" font-size="${c.ty.v('note', 12)}" text-anchor="${s === a0 ? 'start' : 'end'}" fill="${c.pal.accent}">${sgn(gz(s))}m</text>`
+            const z = gz(measured ? (s === a0 ? s + EDGE : s - EDGE) : s)
+            if (Math.abs(z - gz(mid)) < (measured ? 0.1 : 0.5)) continue
+            notes += `<text x="${(px(s) + (s === a0 ? 4 : -4)).toFixed(1)}" y="${(py(z) + 24).toFixed(1)}" font-size="${c.ty.v('note', 12)}" text-anchor="${s === a0 ? 'start' : 'end'}" fill="${c.pal.accent}">${sgn(z)}m</text>`
           }
       }
+      // 잰 높이로 생긴 경계의 단: 높이를 경계 바로 바깥에
+      const drops = !measured
+        ? []
+        : visSite.flatMap(([a0, b0]) =>
+            [
+              { s: a0, side: -1 },
+              { s: b0, side: 1 },
+            ].map((q) => ({ ...q, zi: gz(q.s - q.side * EDGE), zo: gz(q.s + q.side * EDGE) })),
+          ).filter((q) => Math.abs(q.zi - q.zo) >= 0.1)
+      for (const q of drops)
+        notes += `<text x="${(px(q.s) + q.side * 6).toFixed(1)}" y="${(py(Math.max(q.zi, q.zo)) - 8).toFixed(1)}" font-size="${c.ty.v('note', 12)}" font-weight="600" text-anchor="${q.side < 0 ? 'end' : 'start'}" fill="${c.pal.accent}" ${halo(c)}>단 ${fmt(Math.abs(q.zi - q.zo), 2)}m</text>`
       // 양 끝 지반
       notes += `<text x="${(X0 + 4).toFixed(1)}" y="${(py(prof[0].z) + 20).toFixed(1)}" font-size="${c.ty.v('note', 12)}" fill="${c.pal.subtle}">${sgn(prof[0].z)}m</text>`
       notes += `<text x="${(X1 - 4).toFixed(1)}" y="${(py(prof[prof.length - 1].z) + 20).toFixed(1)}" font-size="${c.ty.v('note', 12)}" text-anchor="end" fill="${c.pal.subtle}">${sgn(prof[prof.length - 1].z)}m</text>`
@@ -335,7 +356,7 @@ function sectionPanel(which: 'A' | 'B'): PanelDef {
         ],
         legendTitle: `${which}–${which}′ 단면 · ${dir8(leftAz)} → ${dir8(rightAz)}${rot ? ` (${rot}° 돌림)` : ''} · ${wide ? '수집 반경 전체' : '대지와 주변'} ${fmt(2 * L)}m · 높이 ${vexShown >= 0.95 && vexShown <= 1.05 ? '실제 비율' : `×${fmt(vexShown, 1)}`}`,
         summary,
-        caption: `지형: ${c.t ? terrainSourceLabel(c.t.grid.source, c.t.grid.version) : '자료 없음(평지로 그림)'} · 건물: ${d.ngii ? '수치지도·GIS건물통합정보' : 'GIS건물통합정보'} ${HEIGHT_SHORT}${unknown ? `(층수 모름 ${unknown}동은 ${UNKNOWN_H}m, 점선)` : ''} · 높이는 대지 중심 지반 = 0m · 거리 치수는 대지 경계에서 단면에 잘린 첫 건물까지 · ${c.date} 수집 · 방향·범위·높이 과장은 도판 설정에서`,
+        caption: `지형: ${c.t ? terrainSourceLabel(c.t.grid.source, c.t.grid.version) + surveyNote(c.t) : '자료 없음(평지로 그림)'} · 건물: ${d.ngii ? '수치지도·GIS건물통합정보' : 'GIS건물통합정보'} ${HEIGHT_SHORT}${unknown ? `(층수 모름 ${unknown}동은 ${UNKNOWN_H}m, 점선)` : ''} · 높이는 대지 중심 지반 = 0m · 거리 치수는 대지 경계에서 단면에 잘린 첫 건물까지 · ${c.date} 수집 · 방향·범위·높이 과장은 도판 설정에서`,
         hideBase: true,
         noFrame: true,
       }

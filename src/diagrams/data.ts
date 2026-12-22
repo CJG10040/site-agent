@@ -7,7 +7,8 @@ import type { Geometry, LineString, MultiLineString } from 'geojson'
 import { centerOf, isAreal, isLinear, siteBoundary, type Areal } from '../lib/geo'
 import { jimokOf } from '../model/codes'
 import { observationsOf } from '../model/observations'
-import type { HideEdit, HideLayer, Project, TreeEdits, TreeSettings } from '../model/types'
+import { surveyActive } from '../model/survey'
+import type { HideEdit, HideLayer, Project, SurveyState, TreeEdits, TreeSettings } from '../model/types'
 import type { EnvResult } from '../sources/env'
 import type { SpeedSnapshot } from '../sources/its'
 import type { NetworkResult } from '../sources/network'
@@ -438,6 +439,8 @@ function ngiiUse(kind: string, use: string): string {
 }
 
 export interface DiagramData {
+  /** 직접 잰 높이 (있을 때만) — lib/siteFine.ts가 지형에 맞춤 */
+  survey?: SurveyState
   center: [number, number]
   R: number
   boundary: Areal
@@ -1170,6 +1173,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
     hidden: { applied: 0, missing: [] },
     siteExisting: [],
     scenario: null,
+    ...(surveyActive(project.survey) ? { survey: project.survey } : {}),
   }
   // 학생이 뺀 자료 (다시 수집해도 위치·이름으로 다시 찾아 뺌)
   out.hidden = applyHides(out, project.edits?.hides ?? [])

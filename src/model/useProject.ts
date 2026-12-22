@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { dropRemovedPast, getProject, putProject } from './db'
 import { refreshBuildingFacts } from './buildingFacts'
+import { surveySig } from './survey'
+import { refreshTerrainFact } from './terrainFacts'
 import { buildingEditSig } from './edits'
 import { nowIso } from './project'
 import type { Project } from './types'
@@ -96,6 +98,8 @@ export function applyUpdate(current: Project, fn: (draft: Project) => void): Pro
   // 학생이 건물을 더하거나 뺐으면 ⑤ 주변 건물 카드도 다시 셈 (2026-12-19 — 어느 화면에서 고쳐도)
   const before = current as Project
   if (next.edits !== before.edits && buildingEditSig(next) !== buildingEditSig(before)) refreshBuildingFacts(next)
+  // 잰 높이를 넣거나 고쳤으면(또는 잰 높이가 있는데 경계가 바뀌었으면) ⑤ 대지 높낮이 카드도 (2026-12-23)
+  if ((next.survey !== before.survey && surveySig(next.survey) !== surveySig(before.survey)) || (next.site !== before.site && surveySig(next.survey))) refreshTerrainFact(next)
   next.updatedAt = nowIso()
   return next
 }

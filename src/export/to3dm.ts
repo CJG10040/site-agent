@@ -20,7 +20,7 @@ import { railTieTris, railTris, slabTris } from './railMesh'
 import { RAIL_KIND_LABEL } from '../lib/rail'
 import { HEIGHT_GRADE_LABEL, type HeightGrade } from '../lib/heightRule'
 import type { ModelDims } from './modelDims'
-import { aerialUv } from './samplers'
+import { aerialUv, ownGroundZ } from './samplers'
 
 type Rgb = [number, number, number]
 
@@ -796,7 +796,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     // ── 수치지도: 원본 등고선·표고점·옹벽·절성토·지붕 구조물
     for (const c of m.mapContours) addPolyline(c.pts.map(([x, y]) => [x, y, c.z]), 'mapContour', `해발 ${c.level}m`, { 해발: String(c.level), 구분: c.major ? '계곡선' : '주곡선' })
     for (const s of m.spots) {
-      const at = attrs('spot', `해발 ${s.level}m`, { 해발: String(s.level) })
+      const at = s.own ? attrs('spot', `실측 해발 ${s.level.toFixed(2)}m`, { 해발: s.level.toFixed(2), 자료: '직접 잼' }) : attrs('spot', `해발 ${s.level}m`, { 해발: String(s.level) })
       objs.addPoint([s.x, s.y, s.z], at)
       free(at)
     }
@@ -899,12 +899,14 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       addTris(pm, slabTris(p.poly, p.bottom, p.top))
       addMeshObj(pm, 'platformRoof', `${p.name || '승강장'} 승강장 지붕`, { 역: p.name, '밑면 높이(m, 어림)': p.bottom.toFixed(2) })
     }
+    Z = ownGroundZ(m.samp.ground, m.zAt)
     for (const p of m.site) {
       // 평평한 대지는 높이 0의 닫힌 평면 선 (라이노에서 바로 돌출·띄우기)
       const line = (r: XY[]) => (m.siteGround?.flat ? [...r, r[0]].map(([x, y]) => [x, y, 0]) : draped(r, true, 0.15))
       addPolyline(line(p.outer), 'site', '대지 경계')
       for (const h of p.holes) addPolyline(line(h), 'site', '대지 경계 (구멍)')
     }
+    Z = m.zAt
 
     // ── 1:1,000 수치지도·정밀도로지도 디테일 (15-F)
     if (m.crosswalks.length || m.marks.length || m.hdPaths.length || m.lanes.length || m.trees.length || m.fences.length || m.stops.length || m.lamps.length || m.curbs.length) await step('디테일 (차선·횡단보도·연석 등)', 0.56)

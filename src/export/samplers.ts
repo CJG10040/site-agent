@@ -13,6 +13,8 @@ export interface GroundData {
   z0: number
   /** 평평하게 고른 대지 (siteGround.ts) — 경계 1cm 안쪽부터 높이 0. 없으면 지형 그대로 */
   flat?: Poly[]
+  /** 경계에 단이 있는 대지 (2026-12-23 실측 높이): 경계 1cm 안쪽부터 안쪽 면, 그 밖은 바깥 면 (해발 격자, g와 같은 칸) */
+  step?: { inner: Float32Array; outer: Float32Array; polys: Poly[] }
   /** 옹벽 윗면 (wallFaces.ts): 벽 뒤 한 칸은 지형 칸의 비탈 대신 벽 위 땅 높이 — 도로·인도 가장자리가 벽 앞에서 꺼지지 않게 */
   caps?: WallCap[]
 }
@@ -63,6 +65,24 @@ function capZ(caps: WallCap[]): (x: number, y: number) => number | null {
   }
 }
 
+/** 내 대지 쪽 땅 높이: 경계에 단이 있으면 경계선 위에서도 안쪽 높이 (대지 경계선·대지 바닥을 그릴 때). 단이 없으면 zAt 그대로 */
+export function ownGroundZ(d: GroundData | null, zAt: (x: number, y: number) => number): (x: number, y: number) => number {
+  return d?.step && !d.flat?.length ? groundZ({ g: { ...d.g, z: d.step.inner }, X0: d.X0, Y0: d.Y0, z0: d.z0 }) : zAt
+}
+
+/** 대지 안인지 (경계 1cm 안쪽부터) */
+function insideLots(polys: Poly[]): (x: number, y: number) => boolean {
+  const lots = polys.map((p) => ({ p, b: [Math.min(...p.outer.map((q) => q[0])), Math.min(...p.outer.map((q) => q[1])), Math.max(...p.outer.map((q) => q[0])), Math.max(...p.outer.map((q) => q[1]))] }))
+  const onEdge = (x: number, y: number, r: [number, number][]) =>
+    r.some((a, i) => {
+      const c = r[(i + 1) % r.length]
+      const [sx, sy] = [c[0] - a[0], c[1] - a[1]]
+      const t = Math.max(0, Math.min(1, ((x - a[0]) * sx + (y - a[1]) * sy) / (sx * sx + sy * sy || 1)))
+      return (a[0] + sx * t - x) ** 2 + (a[1] + sy * t - y) ** 2 < 1e-4
+    })
+  return (x, y) => lots.some(({ p, b }) => x > b[0] && x < b[2] && y > b[1] && y < b[3] && inPoly([x, y], p) && !onEdge(x, y, p.outer) && !p.holes.some((h) => onEdge(x, y, h)))
+}
+
 /** 물 높이 격자 (해발): 땅 다듬기(groundShape)에서 고른 물 면 */
 export interface WaterData {
   level: Float32Array
@@ -81,18 +101,8 @@ export function groundZ(d: GroundData | null): (x: number, y: number) => number 
   if (!d) return () => 0
   if (d.flat?.length) {
     const base = groundZ({ ...d, flat: undefined })
-    const lots = d.flat.map((p) => ({ p, b: [Math.min(...p.outer.map((q) => q[0])), Math.min(...p.outer.map((q) => q[1])), Math.max(...p.outer.map((q) => q[0])), Math.max(...p.outer.map((q) => q[1]))] }))
-    const onEdge = (x: number, y: number, r: [number, number][]) =>
-      r.some((a, i) => {
-        const c = r[(i + 1) % r.length]
-        const [sx, sy] = [c[0] - a[0], c[1] - a[1]]
-        const t = Math.max(0, Math.min(1, ((x - a[0]) * sx + (y - a[1]) * sy) / (sx * sx + sy * sy || 1)))
-        return (a[0] + sx * t - x) ** 2 + (a[1] + sy * t - y) ** 2 < 1e-4
-      })
-    return (x, y) => {
-      for (const { p, b } of lots) if (x > b[0] && x < b[2] && y > b[1] && y < b[3] && inPoly([x, y], p) && !onEdge(x, y, p.outer) && !p.holes.some((h) => onEdge(x, y, h))) return 0
-      return base(x, y)
-    }
+    const inLot = insideLots(d.flat)
+    return (x, y) => (inLot(x, y) ? 0 : base(x, y))
   }
   if (d.caps?.length) {
     const base = groundZ({ ...d, caps: undefined })
@@ -102,6 +112,12 @@ export function groundZ(d: GroundData | null): (x: number, y: number) => number 
       const c = cap(x, y)
       return c !== null && c > z ? c : z
     }
+  }
+  if (d.step) {
+    const { inner, outer, polys } = d.step
+    const [zi, zo] = [inner, outer].map((z) => groundZ({ g: { ...d.g, z }, X0: d.X0, Y0: d.Y0, z0: d.z0 }))
+    const inLot = insideLots(polys)
+    return (x, y) => (inLot(x, y) ? zi(x, y) : zo(x, y))
   }
   const { g, X0, Y0, z0 } = d
   const at = (c: number, r: number) => (c < 0 || r < 0 || c >= g.nx || r >= g.ny ? NaN : g.z[r * g.nx + c])

@@ -66,7 +66,7 @@ export default function EnvStaleNotice({ project, update }: Props) {
             {run.error && <>환경 계산을 하지 못했습니다: {run.error}. </>}
             {stale.length > 0 && (
               <>
-                환경 계산(일조·하늘·가시권·바람·열쾌적)이 더하거나 뺀 건물보다 옛것입니다 — <strong>{stale.map((n) => n.name).join(' · ')}</strong>의 환경 도판
+                환경 계산(일조·하늘·가시권·바람·열쾌적)이 더하거나 뺀 건물{project.survey ? '·잰 높이' : ''}보다 옛것입니다 — <strong>{stale.map((n) => n.name).join(' · ')}</strong>의 환경 도판
                 {stale.some((n) => !n.id) ? '·환경 사실 카드' : ''}는 아직 예전 값입니다.{' '}
               </>
             )}

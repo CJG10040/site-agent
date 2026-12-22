@@ -164,6 +164,22 @@ describe('벽체', () => {
     expect(wallFaces([w(0), w(0.5)], step, 2, () => false).faces.length).toBe(1)
     expect(wallFaces([w(0, '제방'), w(0, '옹벽', false), w(30)], step, 2, () => false).faces).toEqual([])
   })
+
+  test('직접 잰 자리(2026-12-23): 벽 윗면이 잰 값을 덮지 않고, 20m 밖과 벽 앞 점은 그대로', () => {
+    // 벽을 따라 땅이 물결쳐 고르게 다듬은 윗면과 실제 땅이 다름
+    const wavy = (x: number, y: number) => (y > 0 ? 3 + 0.4 * Math.sin(x) : 0)
+    const w = [{ pts: [[-40, 0], [40, 0]] as XY[], kind: '옹벽', h: 3, top: true }]
+    const top = (caps: { a: [number, number]; b: [number, number]; za: number; zb: number }[], x: number) => {
+      const c = caps.find((q) => q.a[0] <= x && x <= q.b[0])!
+      return c.za + ((c.zb - c.za) * (x - c.a[0])) / (c.b[0] - c.a[0])
+    }
+    const was = wallFaces(w, wavy, 2, () => false).caps
+    const now = wallFaces(w, wavy, 2, () => false, [{ x: 0.7, y: 0.8, z: 2.5 }, { x: 7.3, y: 0, z: 3.4 }]).caps
+    expect(top(now, 0.7)).toBeCloseTo(2.5, 3)
+    expect(top(now, 7.3)).toBeCloseTo(3.4, 3)
+    expect(top(now, -30)).toBeCloseTo(top(was, -30), 6)
+    expect(wallFaces(w, wavy, 2, () => false, [{ x: 0.7, y: -1, z: 0.4 }, { x: 0, y: 9, z: 9 }]).caps).toEqual(was)
+  })
 })
 
 describe('예전 항목 설정', () => {

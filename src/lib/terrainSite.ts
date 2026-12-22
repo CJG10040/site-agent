@@ -4,6 +4,7 @@ import { contours } from 'd3-contour'
 import type { Position } from 'geojson'
 import type { Areal } from './geo'
 import { utmkToWgs84 } from './proj'
+import { stepRead } from './surveyFit'
 import { sampleAt, terrainAround, type TerrainGrid } from './terrain'
 import { attachGrids, type AnalyzeJob, type SentAnalysis } from './terrainAnalyze'
 import type { AnalyzeReply } from './terrainSite.worker'
@@ -16,6 +17,18 @@ const DIR8 = ['북', '북동', '동', '남동', '남', '남서', '서', '북서'
 export function rangeText(m: number, fine = false): string {
   if (fine) return m < 0.5 ? '0.5m 미만 (수치지도 2m 지형 기준)' : `약 ${m.toLocaleString('ko-KR', { maximumFractionDigits: 1 })}m (수치지도 2m 지형 기준)`
   return m < 1 ? '1m 미만 (10m 격자 기준)' : `약 ${m.toLocaleString('ko-KR', { maximumFractionDigits: 1 })}m`
+}
+
+/** 대지 안 높낮이 차 — 잰 높이를 맞춘 지형이면 그렇다고 밝힘 (2026-12-23 실측 높이) */
+export function siteRangeText(t: Pick<TerrainAnalysis, 'site' | 'fine'>): string {
+  if (t.fine?.survey) return `약 ${t.site.range.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}m (실측 반영)`
+  return rangeText(t.site.range, !!t.fine)
+}
+
+/** 도판 설명에 붙는 한마디: 잰 높이를 맞춘 지형 */
+export function surveyNote(t: Pick<TerrainAnalysis, 'fine'>): string {
+  const s = t.fine?.survey
+  return s ? ` · 직접 잰 ${s.inp.pts.length}곳에 맞춤(이웃한 모서리 사이는 직선, 안 잰 곳은 지도 그대로)` : ''
 }
 
 export function dir8(bearing: number): string {
@@ -49,7 +62,7 @@ export interface TerrainAnalysis {
 /** 상대 높이(대지 중심 = 0): 세밀 지형이 있으면 그것을, 없거나 범위 밖이면 분석 격자 */
 export function relAt(t: TerrainAnalysis, x: number, y: number): number {
   if (t.fine) {
-    const v = sampleAt(t.fine, t.fine.z, x, y)
+    const v = sampleAt(t.fine, stepRead(t.fine.survey?.step, t.fine.z, x, y), x, y)
     if (Number.isFinite(v)) return v - t.z0
   }
   return sampleAt(t.grid, t.rel, x, y)
