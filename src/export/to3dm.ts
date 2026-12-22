@@ -13,7 +13,7 @@ import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxe
 import type { AerialTex } from './aerialTexture'
 import { LAYER_MAT, MATERIAL_STYLES, materialSet, RENDER_HELP, TEX_FILE, texPath, texturesOf, type MaterialStyle, type MatId } from './renderMaterials'
 import { textureJpeg } from './textures'
-import { belowAtFn, crossesUnder, deckZ, markUnder, underRoadZ } from './bridges'
+import { belowAtFn, deckZ, lineZ, markZ, underRoadZ } from './bridges'
 import { deckTris } from './bridgeMesh'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import { RAIL_KIND_LABEL } from '../lib/rail'
@@ -872,11 +872,17 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     // 횡단보도: 줄무늬 (줄무늬를 못 만든 것은 면 그대로)
     drapedMesh(m.zebra.length ? m.zebra : m.crosswalks, 'crosswalk', '횡단보도 줄무늬', R + 0.03, Math.min(DRAPE_EDGE, 3))
     // 도로 위 표시·차선은 다리·고가 위면 상판 높이로, 고가를 가로지르는 밑 길의 것은 땅에
-    const under = (p: Poly) => markUnder(m.samp.decks, p)
-    for (const low of [false, true]) {
-      Z = low ? below : m.roadAt
-      drapedMesh(m.marks.filter((p) => under(p) === low), 'mark', '노면표시', R + 0.04, Math.min(DRAPE_EDGE, 3))
-      drapedMesh(m.arrows.filter((p) => under(p) === low), 'mark', '노면표시 화살표·마름모', R + 0.04, 3)
+    for (const [polys, name, edge] of [
+      [m.marks, '노면표시', Math.min(DRAPE_EDGE, 3)],
+      [m.arrows, '노면표시 화살표·마름모', 3],
+    ] as [Poly[], string, number][]) {
+      if (!polys.length) continue
+      const mb = newMesh()
+      for (const p of polys) {
+        Z = markZ(m.samp.decks, p, m.roadAt, below)
+        addDraped(mb, [p], R + 0.04, edge)
+      }
+      addMeshObj(mb, 'mark', name)
     }
     Z = below
     // 교통섬·안전지대·어린이보호구역
@@ -930,7 +936,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       if (!ls.length) continue
       const mb = newMesh()
       for (const l of ls) {
-        Z = crossesUnder(m.samp.decks, l.pts) ? below : m.roadAt
+        Z = lineZ(m.samp.decks, l.pts, m.roadAt, below)
         for (const line of l.double ? [offsetLine(l.pts, m.dims.laneDouble / 2), offsetLine(l.pts, -m.dims.laneDouble / 2)] : [l.pts])
           for (const seg of l.dashed ? dashesOf(line, m.dims.dashOn, m.dims.dashOff) : [line]) addRibbon(mb, seg, m.dims.laneW, R + 0.03)
       }

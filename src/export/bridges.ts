@@ -13,13 +13,13 @@
 //  - 정밀도로지도 위 층 노면 높이(2026-12-03 — 한 칸에 고가 위·아래 차선이 겹칠 때 위 층)가 있으면: 교량은 그 높이를 먼저,
 //    고가는 상판 안에 3점 넘게 있으면 경사 규칙 대신 그 실측 높이 + 가지 끝(땅 높이)을 거리로 섞은 면.
 
-import { DEFAULT_DIMS, type ModelDims } from './modelDims'
+//  - 고가끼리 위아래로 엇갈리는 곳 (2026-12-22 사용자: 동운고가 북쪽 고리가 위, 본선이 아래 — 다른 고가에서도): 겹쳐 그려진 두 조각이
+//    서로를 가로지르면(deckLevels) 층을 나눠 따로 상판을 만듦. 땅에 먼저 닿는 길이 아래, 다른 길은 그 위로 통과 높이(고가 밑 높이)만큼 뜸.
 
-type XY = [number, number]
-interface Poly {
-  outer: XY[]
-  holes: XY[][]
-}
+import { DEFAULT_DIMS, type ModelDims } from './modelDims'
+import { crossingPairs, inPoly, layersOf, type Poly, type XY } from './deckLevels'
+
+export { inPoly }
 
 export interface DeckSrc {
   polys: Poly[]
@@ -62,6 +62,8 @@ export interface Deck {
   skirt?: Poly[]
   /** 다른 고가에 딸린 조각 (옆 램프·접속 경사로 — '다리·고가 몇 곳'에 세지 않음) */
   part?: boolean
+  /** 다른 고가 길 위로 엇갈려 지나는 곳 수 (위에 있는 상판에만) */
+  over?: number
 }
 
 function hull(pts: XY[]): XY[] {
@@ -137,15 +139,6 @@ function bboxOf(polys: Poly[]): [number, number, number, number] {
   return [a, b, c, d]
 }
 
-function inRing([x, y]: XY, r: XY[]): boolean {
-  let inside = false
-  for (let i = 0, j = r.length - 1; i < r.length; j = i++)
-    if (r[i][1] > y !== r[j][1] > y && x < ((r[j][0] - r[i][0]) * (y - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) inside = !inside
-  return inside
-}
-
-export const inPoly = (p: XY, poly: Poly) => inRing(p, poly.outer) && !poly.holes.some((h) => inRing(p, h))
-
 /** 다리 종류마다 상판 두께·난간 높이·교각 간격 */
 /** 상판 치수 (어림 치수 modelDims — 기본: 고가 1.4m·난간 1.0m·교각 30m, 보도교 0.5·1.1·20, 철교 1.5·난간 없음·25, 도로교 1.2·1.0·25) */
 export type DeckDims = Pick<ModelDims, 'thickRoad' | 'thickWalk' | 'thickRail' | 'thickOver' | 'railRoad' | 'railWalk' | 'spanRoad' | 'spanWalk' | 'spanOver' | 'overH' | 'overGrade' | 'clearance'>
@@ -172,6 +165,10 @@ export interface DeckOpts {
   dims?: DeckDims
   /** 겹치거나 붙은 면을 하나로 (고가 조각 이음매의 옆면·안쪽 난간을 없앰) */
   merge?: (polys: Poly[]) => Poly[]
+  /** 살짝 어긋난 조각 경계를 맞춤 (층을 나눠 따로 합칠 때, 층 사이 이음매가 벌어지지 않게) */
+  weld?: (polys: Poly[]) => Poly[]
+  /** 도로중심선 (모형 좌표) — 고가끼리 엇갈리는 곳 알아보기 */
+  lines?: XY[][]
   /** 옹벽 (모형 좌표, 상단 선·높이) — 고가 접속 경사로 알아보기 */
   walls?: { pts: XY[]; h: number | null; top: boolean }[]
 }
@@ -180,42 +177,65 @@ export interface DeckOpts {
 function approachOf(rd: RampData, polys: Poly[], k: number): TipEdge | null {
   const E = rd.Es[k]
   const corner = rd.tips[k]
-  let sx = 0
-  let sy = 0
-  let n = 0
-  const near: XY[] = []
-  for (let r = 0; r < rd.H; r++)
-    for (let c = 0; c < rd.W; c++) {
-      const v = E[r * rd.W + c]
-      if (v < 0) continue
-      const d = (v / 2) * rd.cell
-      const p: XY = [rd.x0 + (c + 0.5) * rd.cell, rd.y0 + (r + 0.5) * rd.cell]
-      if (d >= 12 && d <= 24) {
-        sx += p[0]
-        sy += p[1]
-        n++
-      }
-      if (d < 8) near.push(p)
+  /** 길을 따라 lo~hi m 떨어진 칸들의 가운데에서 이 점으로 */
+  const from = (lo: number, hi: number): ((tip: XY) => XY | null) | null => {
+    let sx = 0
+    let sy = 0
+    let n = 0
+    for (let i = 0; i < E.length; i++) {
+      const d = (E[i] / 2) * rd.cell
+      if (E[i] < 0 || d < lo || d > hi) continue
+      const p = rd.at(i)
+      sx += p[0]
+      sy += p[1]
+      n++
     }
-  if (!n || near.length < 2) return null
-  const to = (tip: XY): XY | null => {
-    const [dx, dy] = [tip[0] - sx / n, tip[1] - sy / n]
-    const L = Math.hypot(dx, dy)
-    return L < 1 ? null : [dx / L, dy / L]
+    if (!n) return null
+    return (tip) => {
+      const [dx, dy] = [tip[0] - sx / n, tip[1] - sy / n]
+      const L = Math.hypot(dx, dy)
+      return L < 1 ? null : [dx / L, dy / L]
+    }
   }
-  const dir = to(corner)
-  if (!dir) return null
-  // 끝 칸은 끝 변의 모서리일 때가 많아, 변의 가운데로 방향을 다시 잼
-  const edge = tipEdge(polys, corner, dir)
-  const dir2 = edge && to(edge.tip)
-  if (edge && dir2) return { ...edge, dir: dir2 }
+  /** 끝 칸은 끝 변의 모서리일 때가 많아, 변의 가운데로 방향을 다시 잼 */
+  const edgeFrom = (to: (tip: XY) => XY | null, dir: XY): TipEdge | null => {
+    const edge = tipEdge(polys, corner, dir)
+    const dir2 = edge && to(edge.tip)
+    return edge && dir2 ? { ...edge, dir: dir2 } : null
+  }
+  const to = from(12, 24)
+  const dir = to?.(corner)
+  if (!to || !dir) return null
+  const first = edgeFrom(to, dir)
+  // 끝 변은 길 방향과 거의 직각이어야 함. 끝이 넓으면(20m 넘게) 가까운 칸들이 한쪽으로 쏠려 방향이 틀어지므로 더 먼 칸으로 다시 봄
+  const square = (e: TipEdge | null) => {
+    if (!e?.corners) return false
+    const [a, b] = e.corners
+    return Math.abs((b[0] - a[0]) * e.dir[0] + (b[1] - a[1]) * e.dir[1]) < 0.5 * e.width
+  }
+  if (!square(first))
+    for (const [lo, hi] of [
+      [24, 40],
+      [40, 60],
+    ]) {
+      const far = from(lo, hi)
+      const d = far?.(corner)
+      const e = far && d ? edgeFrom(far, d) : null
+      if (square(e)) return e
+    }
+  if (first) return first
   let lo = Infinity
   let hi = -Infinity
-  for (const [x, y] of near) {
+  let n = 0
+  for (let i = 0; i < E.length; i++) {
+    if (E[i] < 0 || (E[i] / 2) * rd.cell >= 8) continue
+    const [x, y] = rd.at(i)
     const t = -(x - corner[0]) * dir[1] + (y - corner[1]) * dir[0]
     lo = Math.min(lo, t)
     hi = Math.max(hi, t)
+    n++
   }
+  if (n < 2) return null
   return { tip: corner, dir, width: Math.max(4, hi - lo + rd.cell) }
 }
 
@@ -299,22 +319,39 @@ function nearRing([x, y]: XY, r: XY[], d: number): boolean {
  * 가장 가까운 끝까지의 거리(길을 따라) × 경사로 높이를 정한다. 조각 이음매·나란한 상하행 조각에 흔들리지 않게.
  * 끝 = 한쪽 끝에서 가장 먼 칸 A + A에서 잰 거리가 둘레 25m 안에서 가장 큰 칸(가지 끝)들.
  */
-/** 고가 바닥 격자와 가지 끝마다 길을 따라 잰 칸 거리 (칸 거리 2 = 칸 하나, 못 가는 칸 -1) */
+/** 고가 바닥 격자와 가지 끝마다 길을 따라 잰 칸 거리 (칸 거리 2 = 칸 하나, 못 가는 칸 -1). 엇갈리는 길이 있으면 층마다 같은 격자를 이어 붙임 */
 export interface RampData {
   x0: number
   y0: number
   cell: number
   W: number
   H: number
+  /** 층 수 (엇갈리는 곳이 없으면 1) — 칸 번호 = 층 × W × H + 줄 × W + 칸 */
+  K: number
   tips: XY[]
   Es: Int32Array[]
   mask: Uint8Array
+  /** 칸 가운데 */
+  at: (i: number) => XY
+  /** 둘레 여덟 칸 (다른 층의 이어지는 칸 포함) */
+  near: (i: number) => number[]
+  /** 다른 층의 이어지는 칸 */
+  links: Map<number, number[]>
   /** 칸들에서 바닥 안으로 잰 거리 (칸 거리 2 = 칸 하나) */
   geo: (srcs: number[]) => Int32Array
+  /** 위아래로 엇갈리는 두 길의 겹친 칸 (같은 자리, 층만 다름) */
+  crosses: { a: number[]; b: number[] }[]
+}
+
+/** 층을 나눈 고가: 층마다 합친 면, 자료의 조각과 그 층, 엇갈리는 조각 짝 */
+interface Stack {
+  layers: Poly[][]
+  pieces: { p: Poly; layer: number }[]
+  pairs: [number, number][]
 }
 
 /** 이 끝에서 길이 두 방향으로 이어지는지 */
-function passesThrough(tip: XY, E: Int32Array, x0: number, y0: number, cell: number, W: number, H: number): boolean {
+function passesThrough(tip: XY, E: Int32Array, cell: number, at: RampData['at'], near: RampData['near']): boolean {
   const inBand = (i: number) => E[i] >= (14 / cell) * 2 && E[i] <= (20 / cell) * 2
   const seen = new Set<number>()
   const dirs: XY[] = []
@@ -326,9 +363,10 @@ function passesThrough(tip: XY, E: Int32Array, x0: number, y0: number, cell: num
     let sy = 0
     for (let k = 0; k < group.length; k++) {
       const g = group[k]
-      sx += x0 + ((g % W) + 0.5) * cell - tip[0]
-      sy += y0 + (Math.floor(g / W) + 0.5) * cell - tip[1]
-      for (const j of around(g, W, H))
+      const [x, y] = at(g)
+      sx += x - tip[0]
+      sy += y - tip[1]
+      for (const j of near(g))
         if (inBand(j) && !seen.has(j)) {
           seen.add(j)
           group.push(j)
@@ -339,23 +377,73 @@ function passesThrough(tip: XY, E: Int32Array, x0: number, y0: number, cell: num
   return dirs.some((a, i) => dirs.slice(i + 1).some((b) => a[0] * b[0] + a[1] * b[1] < 0))
 }
 
-function rampField(polys: Poly[], cell = 2): RampData | null {
-  const [x0, y0, x1, y1] = bboxOf(polys)
+function rampField(st: Stack, cell = 2): RampData | null {
+  const { layers } = st
+  const [x0, y0, x1, y1] = bboxOf(layers.flat())
   const W = Math.ceil((x1 - x0) / cell) + 1
   const H = Math.ceil((y1 - y0) / cell) + 1
   if (W * H > 600000 || W < 2 || H < 2) return null
-  const N = W * H
+  const K = layers.length
+  const M = W * H
+  const N = M * K
+  const at = (i: number): XY => [x0 + (((i % M) % W) + 0.5) * cell, y0 + (Math.floor((i % M) / W) + 0.5) * cell]
   const mask = new Uint8Array(N)
-  let any = -1
-  for (let r = 0; r < H; r++)
-    for (let c = 0; c < W; c++) {
-      const p: XY = [x0 + (c + 0.5) * cell, y0 + (r + 0.5) * cell]
-      if (polys.some((q) => inPoly(p, q))) {
-        mask[r * W + c] = 1
-        any = r * W + c
+  for (let i = 0; i < N; i++) {
+    const p = at(i)
+    if (layers[Math.floor(i / M)].some((q) => inPoly(p, q))) mask[i] = 1
+  }
+  // 층 사이: 엇갈리는 두 길끼리와 엇갈리는 자리 둘레 10m는 잇지 않고, 그 밖에 맞닿은 조각(갈림목·합류)은 이음
+  const links = new Map<number, number[]>()
+  const crosses: RampData['crosses'] = []
+  if (K > 1) {
+    const owner = new Int16Array(N).fill(-1)
+    st.pieces.forEach(({ p, layer }, k) => {
+      for (let i = layer * M; i < (layer + 1) * M; i++) if (owner[i] < 0 && mask[i] && inPoly(at(i), p)) owner[i] = k
+    })
+    const apart = new Set(st.pairs.flatMap(([a, b]) => [`${a},${b}`, `${b},${a}`]))
+    const busy = new Uint8Array(N)
+    for (const [a, b] of st.pairs) {
+      const [la, lb] = [st.pieces[a].layer, st.pieces[b].layer]
+      const c: RampData['crosses'][number] = { a: [], b: [] }
+      for (let i = 0; i < M; i++)
+        if (owner[la * M + i] === a && owner[lb * M + i] === b) {
+          c.a.push(la * M + i)
+          c.b.push(lb * M + i)
+        }
+      if (!c.a.length) continue
+      crosses.push(c)
+      let ring = [...c.a, ...c.b]
+      for (const i of ring) busy[i] = 1
+      for (let t = 0; t < Math.round(10 / cell); t++) {
+        const next: number[] = []
+        for (const i of ring)
+          for (const j of around(i, W, H))
+            if (!busy[j]) {
+              busy[j] = 1
+              next.push(j)
+            }
+        ring = next
       }
     }
-  if (any < 0) return null
+    const add = (i: number, j: number) => {
+      const l = links.get(i) ?? []
+      if (!l.includes(j)) links.set(i, [...l, j])
+    }
+    for (let i = 0; i < N; i++) {
+      if (!mask[i] || busy[i] || owner[i] < 0) continue
+      const l = Math.floor(i / M)
+      for (const j of around(i, W, H)) {
+        if (mask[j]) continue
+        for (let l2 = 0; l2 < K; l2++) {
+          const q = l2 * M + (j % M)
+          if (l2 === l || !mask[q] || busy[q] || owner[q] < 0 || apart.has(`${owner[i]},${owner[q]}`)) continue
+          add(i, q)
+          add(q, i)
+        }
+      }
+    }
+  }
+  const near = (i: number) => (links.has(i) ? [...around(i, W, H), ...links.get(i)!] : around(i, W, H))
   // 칸 사이 거리: 가로·세로 2, 대각선 3 (≈ 1 : 1.5) — 통 큐로 길을 따라 잰 거리
   const geo = (srcs: number[]): Int32Array => {
     const D = new Int32Array(N).fill(-1)
@@ -370,21 +458,13 @@ function rampField(polys: Poly[], cell = 2): RampData | null {
       for (let k = 0; k < b.length; k++) {
         const i = b[k]
         if (D[i] !== d) continue
-        const r = Math.floor(i / W)
-        const c = i - r * W
-        for (let dr = -1; dr <= 1; dr++)
-          for (let dc = -1; dc <= 1; dc++) {
-            if (!dr && !dc) continue
-            const rr = r + dr
-            const cc = c + dc
-            if (rr < 0 || cc < 0 || rr >= H || cc >= W) continue
-            const j = rr * W + cc
-            if (!mask[j]) continue
-            const nd = d + (dr && dc ? 3 : 2)
-            if (D[j] >= 0 && D[j] <= nd) continue
-            D[j] = nd
-            ;(buckets[nd] ??= []).push(j)
-          }
+        for (const j of near(i)) {
+          if (!mask[j]) continue
+          const nd = d + ((i % M) % W !== (j % M) % W && Math.floor((i % M) / W) !== Math.floor((j % M) / W) ? 3 : 2)
+          if (D[j] >= 0 && D[j] <= nd) continue
+          D[j] = nd
+          ;(buckets[nd] ??= []).push(j)
+        }
       }
     }
     return D
@@ -394,37 +474,45 @@ function rampField(polys: Poly[], cell = 2): RampData | null {
     for (let i = 0; i < N; i++) if (D[i] >= 0 && (best < 0 || D[i] > D[best])) best = i
     return best
   }
-  const A = far(geo([any]))
-  const DA = geo([A])
-  // 가지 끝: 둘레 25m 안에서 DA가 가장 큰 칸 (A에서 15m 넘게)
+  // 가지 끝: 떨어진 덩이마다, 한쪽 끝에서 가장 먼 칸 A와 둘레 25m 안에서 A까지의 거리 DA가 가장 큰 칸 (A에서 15m 넘게)
   const R = Math.round(25 / cell)
-  const tips = [A]
-  for (let r = 0; r < H; r++)
-    for (let c = 0; c < W; c++) {
-      const i = r * W + c
-      if (!mask[i] || DA[i] < (15 / cell) * 2) continue
+  const tips: number[] = []
+  const met = new Uint8Array(N)
+  for (let any = N - 1; any >= 0; any--) {
+    if (!mask[any] || met[any]) continue
+    const A = far(geo([any]))
+    const DA = geo([A])
+    let size = 0
+    for (let i = 0; i < N; i++)
+      if (DA[i] >= 0) {
+        met[i] = 1
+        size++
+      }
+    if (size < 10 && tips.length) continue
+    tips.push(A)
+    for (let i = 0; i < N; i++) {
+      if (DA[i] < (15 / cell) * 2) continue
+      const r = Math.floor((i % M) / W)
+      const c = (i % M) % W
       let top = true
       for (let rr = Math.max(0, r - R); rr <= Math.min(H - 1, r + R) && top; rr++)
-        for (let cc = Math.max(0, c - R); cc <= Math.min(W - 1, c + R); cc++) {
-          const j = rr * W + cc
-          if (mask[j] && (DA[j] > DA[i] || (DA[j] === DA[i] && j < i))) {
-            top = false
-            break
-          }
-        }
+        for (let cc = Math.max(0, c - R); cc <= Math.min(W - 1, c + R) && top; cc++)
+          for (let j = rr * W + cc; j < N; j += M)
+            if (DA[j] > DA[i] || (DA[j] === DA[i] && j < i)) {
+              top = false
+              break
+            }
       if (top) tips.push(i)
     }
+  }
+  if (!tips.length) return null
   // 끝마다 따로 잰 길 거리 (끝 높이가 다를 수 있어서 — 다리에 붙은 끝 등)
   const Es = tips.map((t) => geo([t]))
-  const tipXY: XY[] = tips.map((t) => {
-    const r = Math.floor(t / W)
-    const c = t - r * W
-    return [x0 + (c + 0.5) * cell, y0 + (r + 0.5) * cell]
-  })
+  const tipXY = tips.map(at)
   // 고리 모양 램프의 한가운데처럼 양쪽으로 길이 이어지는 자리는 끝이 아님 (2026-12-22 동운고가 북쪽 고리 — 두 갈래에서 잰 거리가
   // 만나는 곳이라 '가장 먼 곳'이 되어, 길이 땅까지 내려갔다 다시 올라갔음): 14~20m 떨어진 칸 무리가 서로 90° 넘게 벌어져 둘 이상이면 뺌
-  const real = tipXY.map((t, k) => !passesThrough(t, Es[k], x0, y0, cell, W, H))
-  return { x0, y0, cell, W, H, tips: tipXY.filter((_, k) => real[k]), Es: Es.filter((_, k) => real[k]), mask, geo }
+  const real = tipXY.map((t, k) => !passesThrough(t, Es[k], cell, at, near))
+  return { x0, y0, cell, W, H, K, tips: tipXY.filter((_, k) => real[k]), Es: Es.filter((_, k) => real[k]), mask, at, near, links, geo, crosses }
 }
 
 /**
@@ -491,13 +579,15 @@ export function deckZFn(s: DeckZSpec, zAt: (x: number, y: number) => number): (x
   }
 }
 
-/** 둘레 여덟 칸 */
-function around(i: number, W: number, H: number): number[] {
+/** 둘레 여덟 칸 (같은 층 안에서) */
+function around(n: number, W: number, H: number): number[] {
+  const i = n % (W * H)
+  const base = n - i
   const c = i % W
   const r = Math.floor(i / W)
   const out: number[] = []
   for (let dr = -1; dr <= 1; dr++)
-    for (let dc = -1; dc <= 1; dc++) if ((dr || dc) && r + dr >= 0 && r + dr < H && c + dc >= 0 && c + dc < W) out.push((r + dr) * W + c + dc)
+    for (let dc = -1; dc <= 1; dc++) if ((dr || dc) && r + dr >= 0 && r + dr < H && c + dc >= 0 && c + dc < W) out.push(base + (r + dr) * W + c + dc)
   return out
 }
 
@@ -532,32 +622,36 @@ function smoothDeck(
   rd: RampData,
   polys: Poly[],
   zAt: (x: number, y: number) => number,
-  ends: { k: number; z: number }[],
+  ends: { k: number; z: number; abs?: number }[],
   hMax: number,
   g: number,
   raw: ((x: number, y: number) => number) | null,
-): Extract<DeckZSpec, { t: 'grid' }> {
-  const { x0, y0, cell, W, H } = rd
-  const N = W * H
+  gap: number,
+): { grids: Extract<DeckZSpec, { t: 'grid' }>[]; above: number[] } {
+  const { x0, y0, cell, W, H, K } = rd
+  const M = W * H
+  const N = M * K
   // 램프가 갈라지기 시작하는 좁은 틈(4m 안)은 이어진 바닥으로 봄 — 갈림목에서 두 길의 높이가 함께 시작해 서서히 벌어지게
   const mask = closeGaps(rd.mask, W, H)
-  const cx = (i: number) => x0 + ((i % W) + 0.5) * cell
-  const cy = (i: number) => y0 + (Math.floor(i / W) + 0.5) * cell
+  const cx = (i: number) => rd.at(i)[0]
+  const cy = (i: number) => rd.at(i)[1]
   const list: number[] = []
   for (let i = 0; i < N; i++) if (mask[i]) list.push(i)
   const cells = Int32Array.from(list)
   const nb = new Int32Array(cells.length * 4)
   cells.forEach((i, k) => {
     const c = i % W
-    const ok = (j: number, yes: boolean) => (yes && mask[j] ? j : i)
+    // 같은 층에 이웃이 없으면 다른 층의 이어지는 칸
+    const ok = (j: number, yes: boolean) => (!yes ? i : mask[j] ? j : (rd.links.get(i)?.find((q) => q % M === j % M) ?? i))
     nb[4 * k] = ok(i - 1, c > 0)
     nb[4 * k + 1] = ok(i + 1, c < W - 1)
-    nb[4 * k + 2] = ok(i - W, i >= W)
-    nb[4 * k + 3] = ok(i + W, i + W < N)
+    nb[4 * k + 2] = ok(i - W, i % M >= W)
+    nb[4 * k + 3] = ok(i + W, (i % M) + W < M)
   })
   const z = new Float64Array(N)
   const keep = new Uint8Array(N)
   const h = new Float64Array(N).fill(raw ? 0 : hMax)
+  const cap = new Float64Array(N).fill(Infinity)
   for (const e of ends) {
     // 끝 변 전체(가지 폭)를 끝으로 — 끝 칸 하나에서 재면 끝 변의 모서리가 떠 보임
     const tip = rd.tips[e.k]
@@ -574,10 +668,13 @@ function smoothDeck(
     for (const i of list) {
       if (D[i] < 0) continue
       const dist = (D[i] / 2) * cell
-      if (!raw) h[i] = Math.min(h[i], e.z + g * dist)
+      // 다리에 붙은 끝은 다리 윗면에서부터 경사로 오름 (밑의 강바닥은 낮게 파여 있어, 땅에서 잰 높이를 쓰면 다리를 벗어나며 갑자기 솟았음)
+      if (e.abs !== undefined) cap[i] = Math.min(cap[i], e.abs + g * dist)
+      else if (!raw) h[i] = Math.min(h[i], e.z + g * dist)
       if (dist > cell) continue
       keep[i] = 1
-      if (raw) h[i] = e.z
+      if (e.abs !== undefined) h[i] = e.abs + g * dist - zAt(cx(i), cy(i))
+      else if (raw) h[i] = e.z
     }
   }
   for (const i of list) {
@@ -597,26 +694,41 @@ function smoothDeck(
     diffuse(z, cells, nb, null, 400)
     for (const [i, v] of real) z[i] = v
   }
-  for (const i of list) z[i] += h[i]
-  diffuse(z, cells, nb, keep, raw ? 15 : 60)
+  for (const i of list) z[i] = keep[i] ? z[i] + h[i] : Math.max(z[i], Math.min(z[i] + h[i], cap[i]))
+  const over = rd.crosses.map((c) => upperOf(rd, c))
+  const apart = () => over.forEach((o) => liftOver(rd, o, z, list, keep, gap, (i) => zAt(cx(i), cy(i))))
+  apart()
+  diffuse(z, cells, nb, keep, raw && K < 2 ? 15 : 60)
+  if (over.length) {
+    apart()
+    diffuse(z, cells, nb, keep, 30)
+  }
   // 고르게 하느라 땅 밑으로 들어간 곳은 땅 바로 위로 (땅이 상판을 뚫고 나오지 않게)
   for (const i of list) if (!keep[i]) z[i] = Math.max(z[i], zAt(cx(i), cy(i)) + 0.05)
   // 바닥 밖 세 칸까지 가까운 값으로 채움 (가장자리에서 칸 사이를 섞을 때)
   const out = new Float32Array(N)
+  // 층 사이 이음매에서 두 상판의 높이가 어긋나지 않게, 이어지는 칸은 옆 층의 값으로
+  const seam = new Map<number, number>()
+  for (const [i, js] of rd.links) for (const j of js) seam.set(Math.floor(i / M) * M + (j % M), z[j])
   let filled = mask.slice()
   for (const i of list) out[i] = z[i]
   for (let t = 0; t < 3; t++) {
     const more = filled.slice()
     for (let i = 0; i < N; i++) {
       if (filled[i]) continue
+      if (seam.has(i)) {
+        out[i] = seam.get(i)!
+        more[i] = 1
+        continue
+      }
       const c = i % W
       let sum = 0
       let n = 0
       for (const [j, ok] of [
         [i - 1, c > 0],
         [i + 1, c < W - 1],
-        [i - W, i >= W],
-        [i + W, i + W < N],
+        [i - W, i % M >= W],
+        [i + W, (i % M) + W < M],
       ] as [number, boolean][])
         if (ok && filled[j]) {
           sum += out[j]
@@ -629,7 +741,52 @@ function smoothDeck(
     }
     filled = more
   }
-  return { t: 'grid', x0, y0, cell, W, H, z: out }
+  /** 층마다 다른 길 위로 지나는 곳 수 */
+  const above = Array.from({ length: K }, (_, l) => over.filter((o) => Math.floor(o.up[0] / M) === l).length)
+  return { grids: Array.from({ length: K }, (_, l) => ({ t: 'grid', x0, y0, cell, W, H, z: out.slice(l * M, (l + 1) * M) })), above }
+}
+
+/** 엇갈리는 두 길 중 위로 지나는 쪽: 땅에 닿는 끝에서 더 먼 길 (땅에 먼저 닿는 길은 낮을 수밖에 없음), 비슷하면 좁은 조각이 있는 뒤 층 */
+function upperOf(rd: RampData, c: RampData['crosses'][number]): { up: number[]; lo: number[] } {
+  const toEnd = (cells: number[]) => Math.min(Infinity, ...rd.Es.flatMap((E) => cells.map((i) => (E[i] < 0 ? Infinity : E[i]))))
+  const [da, db] = [toEnd(c.a), toEnd(c.b)]
+  const far = Math.max(da, db)
+  const aUp = da === db || (Number.isFinite(far) && Math.abs(da - db) < 0.1 * far) ? c.a[0] > c.b[0] : da > db
+  return aUp ? { up: c.a, lo: c.b } : { up: c.b, lo: c.a }
+}
+
+/**
+ * 위 길을 아래 길보다 gap(통과 높이 + 상판 두께) 높게: 엇갈리는 자리에서 양쪽으로 8%로 내려오게 들어 올림.
+ * 끝이 가까워 위 길이 9%로도 못 오르는 만큼은 아래 길을 낮춤 (땅 위 1m까지).
+ */
+function liftOver(rd: RampData, o: { up: number[]; lo: number[] }, z: Float64Array, list: number[], keep: Uint8Array, gap: number, ground: (i: number) => number): void {
+  const M = rd.W * rd.H
+  const g = 0.08
+  const at = (srcs: number[]) => {
+    const D = rd.geo(srcs)
+    return (i: number) => (D[i] < 0 ? Infinity : (D[i] / 2) * rd.cell)
+  }
+  const top = () => Math.max(...o.lo.map((i) => z[i]))
+  // 땅에 닿는 끝(높이가 정해진 칸)에서 오를 수 있는 높이
+  const dUp = at(o.up)
+  let can = Infinity
+  for (const i of list) if (keep[i]) can = Math.min(can, z[i] + 0.09 * dUp(i))
+  if (top() + gap > can) {
+    const dLo = at(o.lo)
+    for (const i of list) if (!keep[i]) z[i] = Math.min(z[i], Math.max(can - gap + g * dLo(i), ground(i) + 1))
+  }
+  // 겹친 자리 둘레 4m까지는 같은 높이로 (다듬을 때 꼭대기가 깎이지 않게)
+  const need = top() + gap
+  const same = new Set(o.up.map((i) => Math.floor(i / M)))
+  // 가까운 끝에는 8%보다 가파르게라도 땅에 닿게 (끝에서 턱이 지지 않게)
+  let down = g
+  for (const i of list) if (keep[i] && Number.isFinite(dUp(i))) down = Math.max(down, Math.min(0.15, (need - z[i]) / Math.max(1, dUp(i) - 10)))
+  for (const i of list) {
+    if (keep[i]) continue
+    const d = dUp(i)
+    if (d <= 4 && !same.has(Math.floor(i / M))) continue
+    z[i] = Math.max(z[i], need - down * Math.max(0, d - 4))
+  }
 }
 
 interface SideRamp {
@@ -675,8 +832,9 @@ function sideRamps(polys: Poly[], opts: DeckOpts): Map<Poly, SideRamp> {
 }
 
 /** 상판 가운데 줄을 따라, 가까운 기둥이 경간보다 먼 자리에 기둥을 더함 (밑이 도로가 아닌 자리를 먼저) */
-function fillPiers(piers: Deck['piers'], rd: RampData, polys: Poly[], span: number, high: (x: number, y: number) => boolean, onRoad?: (x: number, y: number) => boolean): void {
-  const { x0, y0, cell, W, H, mask } = rd
+function fillPiers(piers: Deck['piers'], rd: RampData, polys: Poly[], span: number, high: (x: number, y: number) => boolean, onRoad?: (x: number, y: number) => boolean, layer = 0): void {
+  const { x0, y0, cell, W, H } = rd
+  const mask = rd.mask.subarray(layer * W * H, (layer + 1) * W * H)
   const edges = polys.flatMap((p) => [p.outer, ...p.holes].flatMap((r) => r.map((a, i): [XY, XY] => [a, r[(i + 1) % r.length]])))
   /** 가장 가까운 상판 변까지 거리와, 가까운 옆 변의 방향 (갈림목의 3m 안 되는 턱은 방향에서 뺌) */
   const side = (x: number, y: number): { d: number; dir: XY } => {
@@ -708,7 +866,7 @@ function fillPiers(piers: Deck['piers'], rd: RampData, polys: Poly[], span: numb
   for (let i = 0; i < D.length; i++) {
     if (!mask[i] || D[i] < 2 || around(i, W, H).some((j) => D[j] > D[i] + 0.4 * cell)) continue
     const p: XY = [x0 + ((i % W) + 0.5) * cell, y0 + (Math.floor(i / W) + 0.5) * cell]
-    if (high(p[0], p[1])) mid.push({ p, dir: dirs.get(i)!, w: D[i], road: !!onRoad?.(p[0], p[1]), far: rd.Es[0]?.[i] ?? 0 })
+    if (high(p[0], p[1])) mid.push({ p, dir: dirs.get(i)!, w: D[i], road: !!onRoad?.(p[0], p[1]), far: rd.Es[0]?.[layer * W * H + i] ?? 0 })
   }
   mid.sort((a, b) => a.far - b.far)
   const dist = (p: XY) => Math.min(Infinity, ...piers.map((q) => Math.hypot(q.c[0] - p[0], q.c[1] - p[1])))
@@ -783,8 +941,21 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
     }
   const groups = new Map<number, DeckSrc[]>()
   ovs.forEach((s, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), s]))
-  /** pieces = 자료의 조각 그대로 (교각 놓을 때), polys = 붙은 조각을 합친 면. slope = 본선 옆 램프 */
-  type Item = DeckSrc & { pieces?: Poly[]; slope?: SideRamp; main?: Item }
+  /** pieces = 자료의 조각 그대로 (교각 놓을 때), polys = 붙은 조각을 합친 면(엇갈리는 길이 있으면 맨 앞 층). slope = 본선 옆 램프 */
+  type Item = DeckSrc & { pieces?: Poly[]; stack?: Stack; slope?: SideRamp; main?: Item }
+  /** 엇갈리는 조각을 층으로 나누고, 층마다 붙은 조각을 합침 */
+  const stackOf = (pieces: Poly[]): Stack => {
+    const merge = opts.merge ?? ((q: Poly[]) => q)
+    const pairs = crossingPairs(pieces, opts.lines)
+    if (!pairs.length) return { layers: [merge(pieces)], pieces: pieces.map((p) => ({ p, layer: 0 })), pairs }
+    const layer = layersOf(
+      pieces.map((p) => Math.abs(p.outer.reduce((t, a, i) => t + a[0] * p.outer[(i + 1) % p.outer.length][1] - a[1] * p.outer[(i + 1) % p.outer.length][0], 0))),
+      pairs,
+    )
+    const fit = opts.weld?.(pieces) ?? pieces
+    const joined = fit.length === pieces.length ? fit : pieces
+    return { layers: Array.from({ length: Math.max(...layer) + 1 }, (_, l) => merge(joined.filter((_, i) => layer[i] === l))), pieces: pieces.map((p, i) => ({ p, layer: layer[i] })), pairs }
+  }
   /** 가지 끝에서 땅까지 경사로 길이: 경사 g로 내려오되 다리에 닿으면 거기까지 */
   const rampLen = (tip: XY, dir: XY, h: number): number => {
     const L = h / Math.max(0.02, dm.overGrade / 100)
@@ -798,13 +969,16 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
     const all = g.flatMap((s) => s.polys)
     const ramps = sideRamps(all, opts)
     const pieces = all.filter((p) => !ramps.has(p))
-    const main: Item = { ...g[0], name, pieces, polys: opts.merge?.(pieces) ?? pieces, length: Math.max(...g.map((s) => s.length ?? 0)) || null }
-    return [main, ...[...ramps].map(([p, slope]): Item => ({ ...main, pieces: [p], polys: [p], length: slope.L, slope, main }))]
+    const stack = stackOf(pieces)
+    const main: Item = { ...g[0], name, stack, pieces: pieces.filter((_, i) => !stack.pieces[i].layer), polys: stack.layers[0], length: Math.max(...g.map((s) => s.length ?? 0)) || null }
+    return [main, ...[...ramps].map(([p, slope]): Item => ({ ...main, stack: undefined, pieces: [p], polys: [p], length: slope.L, slope, main }))]
   })
   const items: Item[] = [...singles, ...merged].sort(
     (a, b) => (a.deck === 'bridge' ? 0 : 1) - (b.deck === 'bridge' ? 0 : 1),
   )
-  const made = new Map<Item, Deck>()
+  const made = new Map<Item, Deck[]>()
+  /** 위아래로 엇갈리는 상판 짝 */
+  const passes = new Map<Deck, Set<Deck>>()
   const ends0 = new Map<Deck, { tip: XY; dir: XY; width: number }[]>()
   for (const s of items) {
     const kind = s.deck === 'overpass' ? 'overpass' : 'bridge'
@@ -843,6 +1017,9 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
     /** 가지 끝 변 (난간을 세우지 않음) */
     const tipEnds: { tip: XY; dir: XY; width: number }[] = []
     let field: RampData | null = null
+    /** 엇갈리는 길의 나머지 층 높이 */
+    let more: DeckZSpec[] = []
+    let above: number[] = []
     if (kind === 'bridge') {
       // 상판 높이 (2026-11-16 고침: 직선 하나 + 통째로 올리기 → 길거나 굽은 상판의 땅 위 부분이 도로보다 떠 있었음):
       //  - 이어지는 높이: 상판 위 정밀도로지도 노면 높이 + 상판 둘레 바로 밖(3m) 도로 높이 — 거리 4제곱에 반비례해 섞음
@@ -905,7 +1082,8 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
     } else if (s.slope) {
       // 본선 옆 램프: 머리는 본선 높이, 끝은 땅 (옹벽 사이 경사로로 이어지면 옹벽 높이)
       const { from, tip, dir, L: len, W: hw } = s.slope
-      const main = made.get(s.main!)
+      const mains = made.get(s.main!) ?? []
+      const main = deckAt(mains, from[0] - 2 * dir[0], from[1] - 2 * dir[1]) ?? mains[0]
       const top = main ? main.zTop(from[0], from[1]) : zAt(from[0], from[1]) + dm.overH + d.thick
       const h = Math.max(0, Math.min(wallLiftAt(opts.walls ?? [], tip, dir), top - zAt(tip[0], tip[1]) - 1))
       if (h > 0.5) approaches.push({ tip, dir, width: 2 * hw, h, L: rampLen(tip, dir, h) })
@@ -915,11 +1093,13 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
       // 램프: 조각들을 합친 바닥에서 길을 따라 잰 가지 끝까지의 거리 × 6% (rampField)
       const g = dm.overGrade / 100
       const hMax = (s.height && s.height > 2 && s.height < 20 ? s.height : dm.overH) + d.thick
-      const ramp = rampField(s.polys)
+      const stack = s.stack ?? stackOf(s.polys)
+      const all = stack.layers.flat()
+      const ramp = rampField(stack)
       field = ramp
       // 끝 높이: 다른 상판(다리)에 붙은 끝은 그 상판 높이, 모형 범위 가장자리에서 잘린 끝은 뺌, 나머지는 땅 (2026-11-16 고침:
       // 광암교에 이어지는 광암고가교 끝을 땅 높이로 잡아 다리와 만나는 곳에서 꺼졌다 다시 떴음)
-      const ends: { k: number; z: number }[] = []
+      const ends: { k: number; z: number; abs?: number }[] = []
       if (ramp)
         ramp.tips.forEach(([tx, ty], k) => {
           if (opts.half && (Math.abs(tx) > opts.half - 4 || Math.abs(ty) > opts.half - 4)) return
@@ -927,17 +1107,18 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
           // 끝에서 땅 위 높이 (땅에 닿는 끝 0, 다리에 붙은 끝은 다리 상판이 땅에서 뜬 만큼, 옹벽 사이 접속 경사로로 이어지면 옹벽 높이)
           let z = near ? Math.max(0, near.zTop(tx, ty) - zAt(tx, ty)) : 0
           if (!near && opts.walls?.length) {
-            const ap = approachOf(ramp, s.polys, k)
+            const ap = approachOf(ramp, all, k)
             const h = ap ? Math.min(wallLiftAt(opts.walls, [tx, ty], ap.dir), hMax - 1) : 0
             if (ap && h > 0.5) {
               z = h
               approaches.push({ ...ap, h, L: rampLen(ap.tip, ap.dir, h) })
             }
           }
-          ends.push({ k, z })
+          ends.push({ k, z, ...(near ? { abs: zAt(tx, ty) + z } : {}) })
         })
       // 정밀도로지도 위 층 노면 높이가 상판 안에 3점 넘게 있으면 실측 높이 + 가지 끝(땅 또는 붙은 다리 높이)을 거리로 섞음
-      const upper = (opts.hdDeck ?? []).filter((p) => inside(p.x, p.y))
+      // (고가끼리 겹친 자리의 실측점은 어느 층인지 몰라 뺌)
+      const upper = (opts.hdDeck ?? []).filter((p) => stack.layers.filter((l) => l.some((q) => inPoly([p.x, p.y], q))).length === 1)
       let raw: ((x: number, y: number) => number) | null = null
       zSpec = { t: 'line', c, u, L, hMax, g }
       if (upper.length > 3) {
@@ -950,9 +1131,11 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
         raw = deckZFn(zSpec, zAt)
       }
       if (ramp) {
-        zSpec = smoothDeck(ramp, s.polys, zAt, ends, hMax, g, raw)
+        const solved = smoothDeck(ramp, all, zAt, ends, hMax, g, raw, dm.overH + d.thick)
+        ;[zSpec, ...more] = solved.grids
+        above = solved.above
         ramp.tips.forEach((_, k) => {
-          const ap = approachOf(ramp, s.polys, k)
+          const ap = approachOf(ramp, all, k)
           if (ap) tipEnds.push(ap)
         })
       }
@@ -974,11 +1157,34 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
       }
     }
     // 굽은 램프는 조각의 긴 축에 기둥이 안 서서 떠 보임 → 기둥에서 먼 자리를 채움 (2026-12-22)
-    if (field) fillPiers(piers, field, s.polys, d.span, (x, y) => zTop(x, y) - d.thick - zAt(x, y) > 2, opts.onRoad)
-    const deck: Deck = { kind, sub: kind === 'overpass' ? s.kind || '고가차도' : s.kind || '교량', name: s.name, polys: s.polys, c, u, v, L, W, zTop, zSpec, thick: d.thick, rail: d.rail, piers, railSegs: [], ...(s.slope ? { part: true } : {}), bbox: bboxOf(s.polys), ...(approaches.length ? { approaches } : {}) }
-    out.push(deck)
-    made.set(s, deck)
-    ends0.set(deck, tipEnds)
+    // 엇갈리는 자리에서 위 길의 기둥이 아래 길을 뚫지 않게 뺌
+    const layers = s.stack?.layers ?? [s.polys]
+    const zs = [zTop, ...more.map((q) => deckZFn(q, zAt))]
+    const clear = (l: number, x: number, y: number) => layers.every((q, k) => k === l || zs[k](x, y) > zs[l](x, y) - 1 || !q.some((r) => inPoly([x, y], r) || nearRing([x, y], r.outer, 2)))
+    const fill = (l: number, ps: Deck['piers']) => {
+      const kept = more.length ? ps.filter((q) => clear(l, q.c[0], q.c[1])) : ps
+      if (field) fillPiers(kept, field, layers[l], d.span, (x, y) => zs[l](x, y) - d.thick - zAt(x, y) > 2 && (!more.length || clear(l, x, y)), opts.onRoad, l)
+      return kept
+    }
+    const deck: Deck = { kind, sub: kind === 'overpass' ? s.kind || '고가차도' : s.kind || '교량', name: s.name, polys: s.polys, c, u, v, L, W, zTop, zSpec, thick: d.thick, rail: d.rail, piers: fill(0, piers), railSegs: [], ...(s.slope ? { part: true } : {}), bbox: bboxOf(s.polys), ...(approaches.length ? { approaches } : {}) }
+    const levels = [deck]
+    more.forEach((spec, k) => {
+      const polys = layers[k + 1]
+      const a = axisOf(
+        polys.flatMap((p) => p.outer),
+        null,
+      )
+      if (a) levels.push({ ...deck, ...a, polys, zTop: zs[k + 1], zSpec: spec, piers: fill(k + 1, []), railSegs: [], bbox: bboxOf(polys), approaches: undefined, part: true })
+    })
+    if (above.length > 1) {
+      levels.forEach((q, l) => {
+        if (above[l]) q.over = above[l]
+        passes.set(q, new Set(levels.filter((o) => o !== q)))
+      })
+    }
+    out.push(...levels)
+    made.set(s, levels)
+    for (const q of levels) ends0.set(q, tipEnds)
     // 접속 경사로: 가지 끝 변에서 땅까지 내려오는 막힌 경사로 (2026-12-22 — 예전엔 땅 칸만 높여 가장자리가 톱니처럼 도로를 뚫고 나왔음)
     for (const ap of approaches) {
       const { tip, dir, width, L: len } = ap
@@ -1030,7 +1236,8 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
           const z = dk.zTop((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
           // 옆 상판과 높이가 이어지면 막지 않음
           const beside = over ? deckAt(out.filter((q) => q !== dk && q.kind === 'overpass'), mx, my) : null
-          if (beside && z - beside.zTop(mx, my) < 0.6) continue
+          // (위로 엇갈려 지나가는 상판은 옆 상판이 아님)
+          if (beside && z - beside.zTop(mx, my) < 0.6 && !(passes.get(dk)?.has(beside) && beside.zTop(mx, my) - z > 1)) continue
           // 바깥이 1.5m 넘게 낮으면(물·하천 바닥·고가 밑) 난간, 아니면 도로로 이어질 때만 뺌 (고가 끝은 땅에 내려앉으므로 1.2m 넘게 뜬 곳만)
           if (over ? z - zAt(mx, my) < 1.2 : z - zAt(mx, my) < 1.5 && opts.onRoad?.(mx, my)) continue
           dk.railSegs.push(n === 1 ? [a0, b0] : [a, b])
@@ -1077,21 +1284,22 @@ export const belowAtFn = (decks: Deck[], zAt: (x: number, y: number) => number) 
     zAt,
   )
 
-/** 고가를 가로지르는 선인지 — 밑 길의 차선. 고가 자리 안 길이의 절반 넘게가 가까운 고가 변과 나란하지 않으면(30° 넘게) 가로지르는 것 */
-export function crossesUnder(decks: Deck[], pts: XY[]): boolean {
-  let along = 0
-  let across = 0
-  for (const d of decks) {
-    if (d.kind !== 'overpass') continue
-    const [bx0, by0, bx1, by1] = d.bbox
-    for (let i = 0; i + 1 < pts.length; i++) {
-      const [a, b] = [pts[i], pts[i + 1]]
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1])
-      if (len < 0.01 || Math.max(a[0], b[0]) < bx0 || Math.min(a[0], b[0]) > bx1 || Math.max(a[1], b[1]) < by0 || Math.min(a[1], b[1]) > by1) continue
-      const n = Math.ceil(len / 2)
-      for (let k = 0; k < n; k++) {
-        const t = (k + 0.5) / n
-        const p: XY = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+/** 선 위 2m마다 그 자리를 덮는 고가들과, 가까운 고가 변과 얼마나 나란한지 (cos) */
+function alongDecks(decks: Deck[], pts: XY[]): { len: number; on: { d: Deck; cos: number }[] }[] {
+  const out: { len: number; on: { d: Deck; cos: number }[] }[] = []
+  const overs = decks.filter((d) => d.kind === 'overpass')
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [a, b] = [pts[i], pts[i + 1]]
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1])
+    if (len < 0.01) continue
+    const hit = overs.filter(({ bbox: q }) => !(Math.max(a[0], b[0]) < q[0] || Math.min(a[0], b[0]) > q[2] || Math.max(a[1], b[1]) < q[1] || Math.min(a[1], b[1]) > q[3]))
+    if (!hit.length) continue
+    const n = Math.ceil(len / 2)
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n
+      const p: XY = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+      const on: { d: Deck; cos: number }[] = []
+      for (const d of hit) {
         const poly = d.polys.find((q) => inPoly(p, q))
         if (!poly) continue
         let best = Infinity
@@ -1109,21 +1317,50 @@ export function crossesUnder(decks: Deck[], pts: XY[]): boolean {
               cos = Math.abs(((b[0] - a[0]) * (ex - cx) + (b[1] - a[1]) * (ey - cy)) / (len * L))
             }
           }
-        if (cos > 0.866) along += len / n
-        else across += len / n
+        on.push({ d, cos })
       }
+      if (on.length) out.push({ len: len / n, on })
     }
+  }
+  return out
+}
+
+/** 고가를 가로지르는 선인지 — 밑 길의 차선. 고가 자리 안 길이의 절반 넘게가 가까운 고가 변과 나란하지 않으면(30° 넘게) 가로지르는 것 */
+export function crossesUnder(decks: Deck[], pts: XY[]): boolean {
+  let along = 0
+  let across = 0
+  for (const { len, on } of alongDecks(decks, pts)) {
+    if (on.some((o) => o.cos > 0.866)) along += len
+    else across += len
   }
   return across > along
 }
 
-/** 길쭉한 노면표시(화살표 등)가 고가를 가로지르는 밑 길의 것인지 */
-export function markUnder(decks: Deck[], p: Poly): boolean {
-  if (!decks.some((d) => d.kind === 'overpass' && d.polys.some((q) => p.outer.some((v) => inPoly(v, q))))) return false
+/**
+ * 도로 위 선(차선)·노면표시의 높이 함수: 고가를 가로지르면 밑 땅(below), 고가끼리 엇갈리는 자리를 지나면 그 선이 따라가는 쪽 상판, 그 밖은 도로 위(roadAt)
+ */
+export function lineZ(decks: Deck[], pts: XY[], roadAt: (x: number, y: number) => number, below: (x: number, y: number) => number): (x: number, y: number) => number {
+  if (crossesUnder(decks, pts)) return below
+  const seen = alongDecks(decks, pts)
+  if (!seen.some((q) => q.on.length > 1)) return roadAt
+  const score = new Map<Deck, number>()
+  for (const { len, on } of seen) for (const o of on) if (o.cos > 0.866) score.set(o.d, (score.get(o.d) ?? 0) + len)
+  const order = [...score].sort((a, b) => b[1] - a[1]).map(([d]) => d)
+  return (x, y) => deckAt(order, x, y)?.zTop(x, y) ?? roadAt(x, y)
+}
+
+/** 노면표시(화살표 등)의 높이 함수: 길쭉한 것은 긴 축의 선으로 보고 lineZ, 아니면 도로 위 */
+export function markZ(decks: Deck[], p: Poly, roadAt: (x: number, y: number) => number, below: (x: number, y: number) => number): (x: number, y: number) => number {
+  if (!decks.some((d) => d.kind === 'overpass' && d.polys.some((q) => p.outer.some((v) => inPoly(v, q))))) return roadAt
   const a = axisOf(p.outer, null)
-  if (!a || a.L < 1.5 * a.W) return false
-  return crossesUnder(decks, [
-    [a.c[0] - a.u[0] * a.L, a.c[1] - a.u[1] * a.L],
-    [a.c[0] + a.u[0] * a.L, a.c[1] + a.u[1] * a.L],
-  ])
+  if (!a || a.L < 1.5 * a.W) return roadAt
+  return lineZ(
+    decks,
+    [
+      [a.c[0] - a.u[0] * a.L, a.c[1] - a.u[1] * a.L],
+      [a.c[0] + a.u[0] * a.L, a.c[1] + a.u[1] * a.L],
+    ],
+    roadAt,
+    below,
+  )
 }

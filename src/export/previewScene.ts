@@ -8,7 +8,7 @@ import { dashesOf, densify, offsetLine, triangulate, type Poly, type SiteModel, 
 import { gableGeometry, parapetGeometry } from './roofs'
 import { WALK_EDGE } from './streetDetail'
 import { SHAPE_LABEL, treeShapeTris, type TreeShape } from './trees'
-import { belowAtFn, crossesUnder, deckZ, markUnder, underRoadZ } from './bridges'
+import { belowAtFn, deckZ, lineZ, markZ, underRoadZ } from './bridges'
 import { deckTris } from './bridgeMesh'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import type { PreviewItem, PreviewMat, PreviewSpec } from './previewMesh'
@@ -266,7 +266,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   const flat = (polys: Poly[], name: string, e: number) => {
     const out: number[] = []
     for (const p of polys) {
-      Z = markUnder(m.samp.decks, p) ? below : m.roadAt
+      Z = markZ(m.samp.decks, p, m.roadAt, below)
       drapedPolys([p], R + 0.04, e, out)
     }
     Z = below
@@ -300,7 +300,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     addMesh(out, COLORS.curb, { side: DOUBLE }, '연석')
     const lanes: Record<'white' | 'yellow' | 'blue', number[]> = { white: [], yellow: [], blue: [] }
     for (const l of m.lanes) {
-      Z = crossesUnder(m.samp.decks, l.pts) ? below : m.roadAt
+      Z = lineZ(m.samp.decks, l.pts, m.roadAt, below)
       for (const line of l.double ? [offsetLine(l.pts, m.dims.laneDouble / 2), offsetLine(l.pts, -m.dims.laneDouble / 2)] : [l.pts])
         for (const seg of l.dashed ? dashesOf(line, m.dims.dashOn, m.dims.dashOff) : [line]) ribbonTris(seg, m.dims.laneW, R + 0.03, lanes[l.color])
     }

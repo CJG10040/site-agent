@@ -20,6 +20,7 @@ import { parcelFinder } from '../lib/parcelFind'
 import type { RoofTitle } from '../sources/buildingRegister'
 import { gableFloorRule, pitchedFits, roofKindOf, ruleRoof, type ModelRoof } from './roofs'
 import { buildDecks, deckAt, inPoly as polyHas, roadAtFn, type Deck, type DeckSrc } from './bridges'
+import { crossingPairs, layersOf } from './deckLevels'
 import type { RailKind } from '../lib/rail'
 
 /** 레일 높이(m)·궤간(표준궤 1.435m)·승강장 지붕 두께 — 어림 치수에 넣지 않은 고정값 */
@@ -961,6 +962,8 @@ export async function buildSiteModel(
         .map((b) => ({ polys: clipPolys(polysOf(b.geom, f), half), name: b.name, kind: b.kind, deck: b.deck, length: b.length, height: b.height }))
         .filter((b) => b.polys.length)
     : []
+  /** 고가끼리 엇갈리는지 볼 중심선 (표준노드링크 고가) */
+  const deckLines: XY[][] = []
   const coveredByDeck = (p: XY) => deckSrc.some((s) => s.polys.some((q) => polyHas(p, q)))
   // ② 표준노드링크
   for (const [type, kind, deck] of [
@@ -969,6 +972,7 @@ export async function buildSiteModel(
   ] as const) {
     const strips: Poly[] = []
     const stripName: { p: Poly; name: string }[] = []
+    const stripLines: XY[][] = []
     for (const l of d.links) {
       if (l.roadType !== type) continue
       const halfW = Math.max(5, (l.lanes ?? 2) * 3.25 + 1)
@@ -982,23 +986,31 @@ export async function buildSiteModel(
         if (p) {
           strips.push(p)
           stripName.push({ p, name: l.name })
+          stripLines.push(dl)
         }
       }
     }
     if (!strips.length) continue
-    let merged = strips
-    try {
-      const u = strips.length > 1 ? union(featureCollection(strips.map(turfOf))) : null
-      if (u) merged = polysFrom(u.geometry)
-    } catch {
-      // 합치기에 실패하면 띠 그대로
-    }
+    // 고가끼리 위아래로 엇갈리는 띠는 따로 합침 (합쳐 버리면 층을 나눌 수 없음 — bridges의 deckLevels)
+    const pairs = deck === 'overpass' ? crossingPairs(strips, stripLines) : []
+    const level = pairs.length ? layersOf(strips.map((p) => Math.abs(ringArea(p.outer))), pairs) : strips.map(() => 0)
+    const crossed = new Set(pairs.flat().map((i) => strips[i]))
+    if (pairs.length) deckLines.push(...stripLines)
+    const merged = Array.from({ length: Math.max(...level) + 1 }, (_, l) => strips.filter((_, i) => level[i] === l)).flatMap((ps) => {
+      try {
+        const u = ps.length > 1 ? union(featureCollection(ps.map(turfOf))) : null
+        if (u) return polysFrom(u.geometry)
+      } catch {
+        // 합치기에 실패하면 띠 그대로
+      }
+      return ps
+    })
     for (const m of merged) {
       const onRoad = roadsIn(m)
       const polys = clipPolys(onRoad.length ? onRoad : [m], half)
       if (!polys.length) continue
       // 짧은 '고가차도' 링크(연결로 일부 등)는 땅 높이 도로로 둠 — 고가는 대개 100m를 넘음
-      if (deck === 'overpass') {
+      if (deck === 'overpass' && !stripName.some((s) => crossed.has(s.p) && polyHas(innerPt(s.p), m))) {
         const [x0b, y0b, x1b, y1b] = bboxOf(m.outer)
         if (Math.hypot(x1b - x0b, y1b - y0b) < 80) continue
       }
@@ -1175,9 +1187,13 @@ export async function buildSiteModel(
       return polys
     }
   }
+  const linesOfGeom = (g: { type: string; coordinates: unknown }) =>
+    (g.type === 'LineString' ? [g.coordinates as Position[]] : (g.coordinates as Position[][])).map((c) => c.map(f))
   const decks = buildDecks(deckSrc, zAt, {
     onRoad,
     merge: mergePolys,
+    weld: (polys) => weld(polys, 0.3),
+    lines: [...(n ? n.centers.flatMap((c) => linesOfGeom(c.geom)) : []), ...deckLines],
     walls: deckWalls,
     hd: hdOff === null || hdOff === undefined ? [] : hdPts.map((q) => ({ x: q.x, y: q.y, z: q.z - hdOff - z0 })),
     hdDeck:
@@ -1285,8 +1301,6 @@ export async function buildSiteModel(
     if (polys.length) parcels.push({ polys, name: p.jibun, pnu: p.pnu, jibun: p.jibun, jimok: p.jimok, onSite: p.onSite })
   }
 
-  const linesOfGeom = (g: { type: string; coordinates: unknown }) =>
-    (g.type === 'LineString' ? [g.coordinates as Position[]] : (g.coordinates as Position[][])).map((c) => c.map(f))
   // 보도: 면(1:5,000) + 1:1,000 보도 중심선을 폭만큼 넓힌 띠를 합침
   const walkStrips: Poly[] = []
   if (n)
@@ -1773,7 +1787,7 @@ export function modelNotes(m: SiteModel, meta: { title: string; address: string;
       ? ([
           [
             '다리·고가',
-            `${m.decks.filter((d) => !d.part).length}곳 (수치지도 ${m.decks.filter((d) => !d.part && !/표준노드링크/.test(d.name) && !/자동/.test(d.sub)).length} · 표준노드링크 ${m.decks.filter((d) => !d.part && /표준노드링크/.test(d.name)).length} · 도로가 물을 건너는 곳 자동 ${m.decks.filter((d) => !d.part && /자동/.test(d.sub)).length}) — 교량은 양 끝 도로 높이를 곧게 이은 상판, 고가차도는 양 끝에서 경사 ${String(Math.round(m.dims.overGrade * 100) / 100)}%로 올라 ${String(Math.round(m.dims.overH * 100) / 100)}m 밑 높이 + 상판. 상판 두께·난간·교각 간격은 어림(실측 아님)`,
+            `${m.decks.filter((d) => !d.part).length}곳 (수치지도 ${m.decks.filter((d) => !d.part && !/표준노드링크/.test(d.name) && !/자동/.test(d.sub)).length} · 표준노드링크 ${m.decks.filter((d) => !d.part && /표준노드링크/.test(d.name)).length} · 도로가 물을 건너는 곳 자동 ${m.decks.filter((d) => !d.part && /자동/.test(d.sub)).length}) — 교량은 양 끝 도로 높이를 곧게 이은 상판, 고가차도는 양 끝에서 경사 ${String(Math.round(m.dims.overGrade * 100) / 100)}%로 올라 ${String(Math.round(m.dims.overH * 100) / 100)}m 밑 높이 + 상판. 상판 두께·난간·교각 간격은 어림(실측 아님)${m.decks.some((d) => d.over) ? `. 고가끼리 위아래로 엇갈리는 곳 ${m.decks.reduce((t, d) => t + (d.over ?? 0), 0)}곳 — 지도에 서로 가로질러 겹쳐 그려진 길은 층이 다른 것으로 보고, 땅에 먼저 닿는 길을 아래에, 다른 길을 그 위로 ${String(Math.round(m.dims.overH * 100) / 100)}m 띄움(어느 쪽이 위인지는 자료에 없어 어림)` : ''}`,
           ],
         ] as [string, string][])
       : []),
