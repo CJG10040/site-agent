@@ -6,7 +6,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { DiagramData } from '../diagrams/data'
 import type { AerialTex } from '../export/aerialTexture'
 import { buildModelFor, modelStats } from '../export/modelBuild'
-import { filterModel, itemCounts, itemsOfLevel, LEVELS, MODEL_ITEMS } from '../export/modelItems'
+import { filterModel, itemCounts, itemsOfLevel, LEVELS, upgradeItems } from '../export/modelItems'
 import { isCancelled, previewSpecInWorker } from '../export/modelJob'
 import type { PreviewSpec } from '../export/previewMesh'
 import { LAYER_MAT, MATERIAL_STYLES, materialSet, RENDER_HELP, texturesOf, type MaterialStyle, type MatId } from '../export/renderMaterials'
@@ -17,6 +17,7 @@ import type { ContourSettings, RenderLevel, RenderModelSettings } from '../model
 import ContourBench from './ContourBench'
 import { envelopeForModel, type LawCtx } from '../law/envelopeData'
 import ModelDimsPanel from './ModelDimsPanel'
+import ModelItemsPanel from './ModelItemsPanel'
 import RangeSlider, { fmtDist } from './RangeSlider'
 
 const ModelPreview = lazy(() => import('./ModelPreview'))
@@ -119,9 +120,9 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
   }, [busy, onClose, asPage])
 
   // 15-C 단계·항목: 끈 항목을 비운 모형으로 물체 수·미리보기·내려받기
-  const [rs, setRs] = useState<RenderModelSettings>(() => render ?? { level: 'detail', items: itemsOfLevel('detail') })
+  const [rs, setRs] = useState<RenderModelSettings>(() => (render ? upgradeItems(render) : { level: 'detail', items: itemsOfLevel('detail'), itemsV: 2 }))
   useEffect(() => {
-    if (render) setRs(render)
+    if (render) setRs(upgradeItems(render))
   }, [render])
   const setRender = (next: RenderModelSettings) => {
     setRs(next)
@@ -423,7 +424,7 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
                     aria-checked={rs.level === l.id}
                     className={rs.level === l.id ? 'on' : ''}
                     disabled={!!busy}
-                    onClick={() => setRender({ ...rs, level: l.id as RenderLevel, items: itemsOfLevel(l.id) })}
+                    onClick={() => setRender({ ...rs, level: l.id as RenderLevel, items: itemsOfLevel(l.id), itemsV: 2 })}
                   >
                     {l.label}
                   </button>
@@ -433,32 +434,12 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
                 {LEVELS.find((l) => l.id === rs.level)?.note}
                 {custom ? ' — 항목을 고쳤습니다' : ''}
               </p>
-              <details className="model-items">
-                <summary className="small">항목 켜고 끄기{custom ? ' (고침)' : ''}</summary>
-                {LEVELS.map((l) => (
-                  <div key={l.id} className="model-item-group">
-                    <span className="label small">{l.id === 'light' ? '가벼움' : `${l.label}에 더함`}</span>
-                    {MODEL_ITEMS.filter((it) => it.level === l.id).map((it) => {
-                      // 모형을 만들기 전에는 개수를 몰라 모두 고를 수 있게
-                      const n = counts ? (counts[it.id] ?? 0) : null
-                      const on = rs.items.includes(it.id)
-                      return (
-                        <label key={it.id} className={`check-row small${n !== 0 ? '' : ' muted'}`}>
-                          <input
-                            type="checkbox"
-                            checked={on && n !== 0}
-                            disabled={n === 0 || !!busy}
-                            onChange={(e) => setRender({ ...rs, items: e.target.checked ? [...rs.items, it.id] : rs.items.filter((x) => x !== it.id) })}
-                          />
-                          {it.label}
-                          <span className="muted">{n === null ? '' : n ? (it.unit ? ` ${fmt(n)}${it.unit}` : '') : ' 자료 없음'}</span>
-                        </label>
-                      )
-                    })}
-                  </div>
-                ))}
-                <p className="muted small">파라펫·지붕 모양(건축물대장 지붕 구조)은 다음 단계(15-D)에서 자세히에 더합니다.</p>
-              </details>
+            </section>
+
+            <section>
+              <h3>넣을 것 켜고 끄기</h3>
+              <p className="muted small">네모를 누르면 묶음을 한 번에 켜고 끕니다. 이름을 누르면 낱개와 치수가 펼쳐집니다. 미리보기와 라이노 파일에 똑같이 들어갑니다.</p>
+              <ModelItemsPanel items={rs.items} onItems={(items) => setRender({ ...rs, items })} counts={counts} dims={modelDims} onDims={onModelDims} disabled={!!busy} />
             </section>
 
             {onModelDims && <ModelDimsPanel value={modelDims} onChange={onModelDims} disabled={!!busy} />}

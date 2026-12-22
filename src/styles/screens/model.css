@@ -292,14 +292,45 @@
   margin-top: 8px;
 }
 
-.model-item-group {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 2px;
+/* 넣을 것 묶음 (2026-12-22): 네모 = 묶음 한 번에, 이름 = 펼치기 */
+.model-groups {
+  border-top: 1px solid var(--line);
   margin-top: 8px;
 }
-
-.model-item-group .label {
+.model-group {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 8px;
+  align-items: start;
+  border-bottom: 1px solid var(--line);
+}
+.model-group > input {
+  margin-top: 12px;
+}
+.model-group summary {
+  cursor: pointer;
+  padding: 8px 0;
+}
+.model-group-name {
+  font-weight: 500;
+  margin-right: 8px;
+}
+.model-group.off .model-group-name,
+.model-group.none .model-group-name {
+  color: var(--muted);
+}
+.model-group .model-dims-badge {
+  margin-left: 8px;
+}
+.model-group-body {
+  display: grid;
+  gap: 2px;
+  padding-bottom: 12px;
+}
+.model-group-dims {
+  margin-top: 8px;
+}
+.model-group-dims .label {
   font-weight: 500;
   color: var(--muted);
 }
@@ -433,15 +464,6 @@
   flex-wrap: wrap;
   gap: 8px;
   margin: 4px 0 8px;
-}
-.model-dims-group {
-  border-top: 1px solid var(--line);
-  padding: 4px 0;
-}
-.model-dims-group > summary {
-  cursor: pointer;
-  font-size: var(--fs-sm);
-  padding: 4px 0;
 }
 .model-dims-badge {
   color: var(--accent-text);

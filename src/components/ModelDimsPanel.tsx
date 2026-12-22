@@ -1,9 +1,10 @@
 // ⑩ 3D 모형 '어림 치수' 칸 (2026-11-17 사용자 요청: 어림으로 넣는 모든 치수를 고칠 수 있게, 기본값은 그대로).
 // 인터뷰: 묶음별로 접어 두고, 고친 값은 색으로, 칸마다·묶음마다 '기본값'. 프로젝트마다 저장 + '내 기본값'(이 브라우저, 새 프로젝트가 이 값으로 시작).
+// 2026-12-22: 치수 표(DimTable)는 켜고 끄는 묶음 안으로 옮기고(ModelItemsPanel), 여기는 모두 되돌리기·내 기본값만.
 
 import { RotateCcw } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { changedDims, DIM_DEFS, DIM_GROUPS, dimsOf, loadUserDims, saveUserDims, type DimDef, type DimGroup, type ModelDims } from '../export/modelDims'
+import { changedDims, dimsOf, loadUserDims, saveUserDims, type DimDef, type ModelDims } from '../export/modelDims'
 
 interface Props {
   /** 프로젝트에 저장된 고친 값 (기본값과 다른 것만) */
@@ -42,25 +43,77 @@ function DimField({ def, value, onCommit, disabled }: { def: DimDef; value: numb
   )
 }
 
+/** 치수 몇 개의 표 (묶음 하나) */
+export function DimTable({ defs, value, onChange, disabled }: Props & { defs: DimDef[] }) {
+  const d = dimsOf(value)
+  const changed = changedDims(d)
+  const n = defs.filter((x) => x.key in changed).length
+  const setOne = (k: DimDef['key'], v: number) => onChange(changedDims({ ...d, [k]: v }))
+  return (
+    <>
+      {defs.some((x) => x.key === 'riverDepth') && (
+        <p className="muted small">
+          {d.riverDepth > 0
+            ? `지금 깊이 강조 ${d.riverDepth}%: 둑에서 물 면까지 — 물 폭 10m 약 ${fmt1(2.1 * (d.riverDepth / 100))}m · 30m 약 ${fmt1(3.3 * (d.riverDepth / 100))}m · 50m 넘으면 약 ${fmt1(4.5 * (d.riverDepth / 100))}m (둔치 자료가 없으면 절반)`
+            : '지금 깊이 강조 0%: 물 면을 가까운 물가 땅 중 가장 낮은 높이에 둠'}
+        </p>
+      )}
+      <table className="model-dims-table">
+        <tbody>
+          {defs.map((def) => {
+            const ch = def.key in changed
+            return (
+              <tr key={def.key} className={ch ? 'changed' : undefined}>
+                <td>{def.label}</td>
+                <td className="num">
+                  <DimField def={def} value={d[def.key]} disabled={disabled} onCommit={(v) => setOne(def.key, v)} />
+                </td>
+                <td className="muted small">{def.unit}</td>
+                <td className="muted small">
+                  {ch ? (
+                    <button type="button" className="btn small ghost" disabled={disabled} title={`기본값 ${def.def}${def.unit}로`} onClick={() => setOne(def.key, def.def)}>
+                      <RotateCcw aria-hidden="true" /> {def.def}
+                    </button>
+                  ) : (
+                    `기본 ${def.def}`
+                  )}
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+      {n > 0 && (
+        <button
+          type="button"
+          className="btn small ghost"
+          disabled={disabled}
+          onClick={() => {
+            const next = { ...d }
+            for (const def of defs) next[def.key] = def.def
+            onChange(changedDims(next))
+          }}
+        >
+          이 묶음 치수 모두 기본값
+        </button>
+      )}
+    </>
+  )
+}
+
 export default function ModelDimsPanel({ value, onChange, disabled }: Props) {
   const d = dimsOf(value)
   const changed = changedDims(d)
   const nChanged = Object.keys(changed).length
   const [user, setUser] = useState(() => loadUserDims())
   const [note, setNote] = useState<string | null>(null)
-  const setOne = (k: DimDef['key'], v: number) => onChange(changedDims({ ...d, [k]: v }))
-  const resetGroup = (g: DimGroup) => {
-    const next = { ...d }
-    for (const def of DIM_DEFS) if (def.group === g) next[def.key] = def.def
-    onChange(changedDims(next))
-  }
   const sameAsUser = JSON.stringify(changedDims(dimsOf(user))) === JSON.stringify(changed)
 
   return (
     <section className="model-dims">
       <h3>어림 치수</h3>
       <p className="muted small">
-        자료에 없어 어림으로 넣는 치수입니다. 고치면 이 프로젝트의 렌더링 모델·미리보기·라이노 파일에 들어갑니다(하천·다리 묶음의 땅 모양은 콘타 모형에도).{' '}
+        자료에 없어 어림으로 넣는 치수는 위 묶음을 펼치면 고칠 수 있습니다. 고친 값은 이 프로젝트의 렌더링 모델·미리보기·라이노 파일에 들어갑니다(하천 깊이·둔치는 콘타 모형에도).{' '}
         {nChanged ? <strong>고친 것 {nChanged}개</strong> : '지금은 모두 기본값'}
       </p>
       <div className="model-dims-actions">
@@ -97,56 +150,6 @@ export default function ModelDimsPanel({ value, onChange, disabled }: Props) {
         )}
       </div>
       {note && <p className="muted small">{note}</p>}
-      {DIM_GROUPS.map((g) => {
-        const defs = DIM_DEFS.filter((x) => x.group === g.id)
-        const n = defs.filter((x) => x.key in changed).length
-        return (
-          <details key={g.id} className="model-dims-group">
-            <summary>
-              {g.label}
-              {n > 0 && <span className="model-dims-badge"> 고친 것 {n}</span>}
-            </summary>
-            {g.note && <p className="muted small">{g.note}</p>}
-            {g.id === 'river' && (
-              <p className="muted small">
-                {d.riverDepth > 0
-                  ? `지금 깊이 강조 ${d.riverDepth}%: 둑에서 물 면까지 — 물 폭 10m 약 ${fmt1(2.1 * (d.riverDepth / 100))}m · 30m 약 ${fmt1(3.3 * (d.riverDepth / 100))}m · 50m 넘으면 약 ${fmt1(4.5 * (d.riverDepth / 100))}m (둔치 자료가 없으면 절반)`
-                  : '지금 깊이 강조 0%: 물 면을 가까운 물가 땅 중 가장 낮은 높이에 둠'}
-              </p>
-            )}
-            <table className="model-dims-table">
-              <tbody>
-                {defs.map((def) => {
-                  const ch = def.key in changed
-                  return (
-                    <tr key={def.key} className={ch ? 'changed' : undefined}>
-                      <td>{def.label}</td>
-                      <td className="num">
-                        <DimField def={def} value={d[def.key]} disabled={disabled} onCommit={(v) => setOne(def.key, v)} />
-                      </td>
-                      <td className="muted small">{def.unit}</td>
-                      <td className="muted small">
-                        {ch ? (
-                          <button type="button" className="btn small ghost" disabled={disabled} title={`기본값 ${def.def}${def.unit}로`} onClick={() => setOne(def.key, def.def)}>
-                            <RotateCcw aria-hidden="true" /> {def.def}
-                          </button>
-                        ) : (
-                          `기본 ${def.def}`
-                        )}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-            {n > 0 && (
-              <button type="button" className="btn small ghost" disabled={disabled} onClick={() => resetGroup(g.id)}>
-                {g.label} 모두 기본값
-              </button>
-            )}
-          </details>
-        )
-      })}
     </section>
   )
 }
