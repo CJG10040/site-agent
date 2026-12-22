@@ -176,7 +176,9 @@ export default function ParcelStarter({ data, modelDims, title, baseName }: Prop
             if (!d.moved && Math.hypot(dx, dy) < 4) return
             if (!d.moved) (e.currentTarget as Element).setPointerCapture?.(e.pointerId)
             d.moved = true
-            setView((v) => ({ ...v, x: d.x - dx / pxPerM, y: d.y + dy / pxPerM }))
+            // 좁은 판에서는 지도가 줄어들어 보이므로 지금 보이는 크기로
+            const px = (e.currentTarget.clientWidth || VIEW) / (2 * view.h)
+            setView((v) => ({ ...v, x: d.x - dx / px, y: d.y + dy / px }))
           }}
           onPointerUp={(e) => {
             const d = drag.current

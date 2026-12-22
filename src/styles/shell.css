@@ -353,27 +353,6 @@
   margin-bottom: 4px;
 }
 
-.form-head {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--rule);
-}
-
-.form-head h2 {
-  font-size: var(--fs-2xl);
-  line-height: 1.3;
-}
-
-.form-head > p:not(.eyebrow) {
-  color: var(--text-2);
-}
-
-.form-head .eyebrow {
-  margin-bottom: -4px;
-}
-
 .panel-foot {
   display: flex;
   align-items: center;
@@ -680,7 +659,7 @@
   padding: 6px 8px 6px 12px;
 }
 
-/* ── 폼 페이지 (① 과제 · ② 첫 질문 · ⑤ 사실 카드 …) ── */
+/* ── 틀 없는 한 칸 페이지 (프로젝트를 열지 못했을 때) ── */
 .form-page {
   max-width: 840px;
   margin: 0 auto;
@@ -688,10 +667,6 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
-}
-
-.form-page.wide {
-  max-width: 1040px;
 }
 
 .form-grid {
@@ -898,10 +873,6 @@
 
   .form-page {
     padding: 20px 16px 48px;
-  }
-
-  .form-head h2 {
-    font-size: var(--fs-xl);
   }
 
   .form-grid {

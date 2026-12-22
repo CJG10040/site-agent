@@ -1,27 +1,36 @@
-// 15-A 콘타 모형 작업대 (2026-11-12 사용자 결정): ⑩ 3D 모형 화면 안(또는 떠 있는 창). 결과물 두 가지 — 렌더링 모델(실제 크기 .3dm) · 콘타 모형(15-B, ContourBench).
+// 15-A 모형 작업대 (2026-11-12 사용자 결정) = ⑩ 3D 모형 화면. 결과물 두 가지 — 렌더링 모델(실제 크기 .3dm) · 콘타 모형(15-B, ContourBench).
 // 범위를 고르면 모형을 만들어 돌려 볼 수 있는 3D로 보여 주고, 물체 수·예상 파일 크기·너무 크면 경고, 그다음 내려받기.
-// 이 화면과 3D 미리보기는 열 때만 불러온다.
+// 2026-12-22 화면 정리: 단계 공통 틀(StepPage)에 — 모형 생성·받기는 위 작업 막대, 범위·디테일 단계는 왼쪽 칸, 나머지 설정은 옆 판('모형 설정').
+// 3D 미리보기는 모형을 만들었을 때만 불러온다.
 
+import { X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { DiagramData } from '../diagrams/data'
 import type { AerialTex } from '../export/aerialTexture'
 import { buildModelFor, modelStats } from '../export/modelBuild'
-import { filterModel, itemCounts, itemsOfLevel, LEVELS, MODEL_ITEMS } from '../export/modelItems'
+import { filterModel, itemCounts, itemsOfLevel, LEVELS } from '../export/modelItems'
 import { isCancelled, previewSpecInWorker } from '../export/modelJob'
 import type { PreviewSpec } from '../export/previewMesh'
-import { LAYER_MAT, MATERIAL_STYLES, materialSet, RENDER_HELP, texturesOf, type MaterialStyle, type MatId } from '../export/renderMaterials'
+import { LAYER_MAT, materialSet, RENDER_HELP, texturesOf, type MaterialStyle, type MatId } from '../export/renderMaterials'
 import type { SiteModel } from '../export/siteModel'
 import { siteModelToDxf } from '../export/toDxf'
+import { changedContour, changedDimLabels, changedRender } from '../model/modelSettingsDiff'
 import { downloadBlob } from '../model/project'
 import type { ContourSettings, RenderLevel, RenderModelSettings } from '../model/types'
-import ContourBench from './ContourBench'
+import { contourSettingsOf } from '../export/contourJob'
 import { envelopeForModel, type LawCtx } from '../law/envelopeData'
-import ModelDimsPanel from './ModelDimsPanel'
+import ContourBench from './ContourBench'
+import { ContourMoreSettings, RenderSettings } from './ModelSettings'
 import RangeSlider, { fmtDist } from './RangeSlider'
+import StepPage, { OpenSide, SideGroup, type SideView, type StepPageProps } from './StepPage'
 
 const ModelPreview = lazy(() => import('./ModelPreview'))
 
 interface Props {
+  /** 단계 틀에 그대로 넘길 것 (번호·제목·설명·보는 안·안내) */
+  page: Pick<StepPageProps, 'num' | 'title' | 'help' | 'aside' | 'notices'>
+  /** '모형 설정' 옆에 둘 판 (설계안·자료) */
+  views: SideView[]
   data: DiagramData
   /** 파일 이름 앞부분 */
   baseName: string
@@ -29,14 +38,11 @@ interface Props {
   /** 범위 (반경 = 정사각 반쪽, m): 대지가 다 들어가는 값 ~ 조사 반경 */
   halfRange: { min: number; max: number }
   initialHalf: number
-  /** 떠 있는 창이 아니라 ⑩ 3D 모형 화면 안에 (닫기·Esc 없음) */
-  asPage?: boolean
-  onClose?: () => void
   /** 내려받았을 때 (단계 완료 표시) */
   onExported?: () => void
   /** 콘타 모형 설정 (프로젝트에 저장) */
   contour?: ContourSettings
-  onContour?: (s: ContourSettings) => void
+  onContour: (s: ContourSettings) => void
   /** 렌더링 모델 단계·항목 (프로젝트에 저장) */
   render?: RenderModelSettings
   onRender?: (s: RenderModelSettings) => void
@@ -44,7 +50,7 @@ interface Props {
   vworldKey?: string
   /** 어림 치수 (기본값과 다른 것만, 프로젝트에 저장) */
   modelDims?: Partial<Record<string, number>>
-  onModelDims?: (d: Partial<Record<string, number>>) => void
+  onModelDims: (d: Partial<Record<string, number>>) => void
   /** ⑪ 법규 검토 입력 (2026-11-21 묶음 E6): 정했으면 '법규_가능영역' 레이어 */
   law?: LawCtx | null
 }
@@ -56,12 +62,14 @@ const radiusLabel = (h: number) => `반경${fmtDist(h)}`
 const H_TICKS = [150, 300, 500, 1000, 2000, 3000]
 const fmt = (n: number, d = 0) => n.toLocaleString('ko-KR', { maximumFractionDigits: d })
 
-export default function ModelWorkbench({ data, baseName, meta, halfRange, initialHalf, asPage = false, onClose, onExported, contour, onContour, render, onRender, vworldKey = '', modelDims, onModelDims, law = null }: Props) {
+export default function ModelWorkbench({ page, views, data, baseName, meta, halfRange, initialHalf, onExported, contour, onContour, render, onRender, vworldKey = '', modelDims, onModelDims, law = null }: Props) {
   const [tab, setTab] = useState<Tab>('render')
   const [contourOpened, setContourOpened] = useState(false)
   useEffect(() => {
     if (tab === 'contour') setContourOpened(true)
   }, [tab])
+  /** 콘타 탭의 할 일·단추가 들어갈 작업 막대 자리 */
+  const [barSlot, setBarSlot] = useState<HTMLElement | null>(null)
   const [half, setHalf] = useState(initialHalf)
   // 조사 반경이 바뀌어 범위 밖이 되면 범위 안으로
   useEffect(() => {
@@ -104,19 +112,6 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
     setStartedAt(null)
   }
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
-
-  // Esc로 닫기, 열려 있는 동안 뒤 화면이 스크롤되지 않게 (떠 있는 창일 때만)
-  useEffect(() => {
-    if (asPage) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose?.()
-    window.addEventListener('keydown', onKey)
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      document.body.style.overflow = prev
-    }
-  }, [busy, onClose, asPage])
 
   // 15-C 단계·항목: 끈 항목을 비운 모형으로 물체 수·미리보기·내려받기
   const [rs, setRs] = useState<RenderModelSettings>(() => render ?? { level: 'detail', items: itemsOfLevel('detail') })
@@ -338,57 +333,121 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
     setMsg({ kind: 'ok', text: 'DXF(평면 밑그림)를 내려받았습니다.' })
   }
 
+  const canGet = !!shown && !stale && !building && !busy
+  const seconds = (from: number | null) => (from === null ? '' : ` · ${Math.floor((Date.now() - from) / 1000)}초 지남`)
+  const levelNote = LEVELS.find((l) => l.id === rs.level)?.note
+
+  // ───────── 옆 판: 모형 설정 (보는 탭에 맞춰) ─────────
+  const contourNow = contourSettingsOf(contour)
+  const dimLabels = changedDimLabels(modelDims, tab === 'contour' ? 'river' : undefined)
+  const setDims = (d: Partial<Record<string, number>>) => onModelDims(d)
+  const changedList = Object.values(tab === 'render' ? changedRender(rs, hasKey) : changedContour(contourNow))
+    .flat()
+    .concat(dimLabels)
+  const settingsView: SideView = {
+    id: 'settings',
+    label: '모형 설정',
+    title: tab === 'render' ? '모형 설정 — 렌더링 모델' : '모형 설정 — 콘타 모형',
+    badge: changedList.length || null,
+    changed: true,
+    tip: changedList.length ? `바꾼 것: ${changedList.join(', ')}` : tab === 'render' ? '항목 켜고 끄기 · 렌더 재질 · 어림 치수' : '재료 판 크기 · 도로 표현 · 어림 치수',
+    body: () =>
+      tab === 'render' ? (
+        <RenderSettings key="render" rs={rs} onChange={setRender} counts={counts} hasKey={hasKey} disabled={!!busy} onTextures={canGet && withTextures ? () => void downloadTextures() : null} dims={modelDims} onDims={setDims} />
+      ) : (
+        <ContourMoreSettings key="contour" s={contourNow} onChange={onContour} dims={modelDims} onDims={setDims} />
+      ),
+  }
+
   return (
-    <div className={`workbench${asPage ? ' as-page' : ''}`} {...(asPage ? { 'aria-label': '모형 작업대' } : { role: 'dialog', 'aria-modal': true, 'aria-label': '모형 작업대' })}>
-      <header className="workbench-head">
-        <h2>{asPage ? '작업대' : '모형 작업대'}</h2>
-        <div className="segmented small" role="tablist" aria-label="결과물">
-          {(
-            [
-              ['render', '렌더링 모델'],
-              ['contour', '콘타 모형'],
-            ] as const
-          ).map(([v, l]) => (
-            <button key={v} type="button" role="tab" aria-selected={tab === v} className={tab === v ? 'on' : ''} onClick={() => setTab(v)}>
-              {l}
-            </button>
-          ))}
-        </div>
-        {!asPage && (
-          <button type="button" className="btn small" onClick={onClose} disabled={!!busy}>
-            닫기 (Esc)
-          </button>
-        )}
-      </header>
-
-      {tab === 'render' ? (
-        <div className="workbench-body">
-          <aside className="workbench-side">
-            <div className={`gen-bar model-gen${stale && !building ? ' dirty' : ''}`} role="status" aria-live="polite">
-              <button type="button" className="btn primary" disabled={building || !!busy} onClick={() => void generate()}>
-                {building ? '모형 만드는 중…' : '모형 생성'}
+    <StepPage
+      {...page}
+      className="model-step"
+      barDirty={tab === 'render' && !!built && stale && !building}
+      bar={
+        <>
+          <div className="segmented small model-tabs" role="tablist" aria-label="결과물">
+            {(
+              [
+                ['render', '렌더링 모델'],
+                ['contour', '콘타 모형'],
+              ] as const
+            ).map(([v, l]) => (
+              <button key={v} type="button" role="tab" aria-selected={tab === v} className={tab === v ? 'on' : ''} onClick={() => setTab(v)}>
+                {l}
               </button>
-              {(building || specBusy) && (
-                <button type="button" className="btn small" onClick={stop}>
-                  멈추기
-                </button>
-              )}
-              <span className="small">
-                {building || specBusy
-                  ? <>
-                      {building ? stage ?? '모형 만드는 중' : '3D 미리보기 만드는 중'}
-                      {building && genAt !== null && <span className="muted"> · {Math.floor((Date.now() - genAt) / 1000)}초 지남</span>}
-                      <span className="muted"> — 계산하는 동안에도 화면을 쓸 수 있습니다{half > 1000 ? ' (반경이 넓어 몇십 초 걸릴 수 있음)' : ''}</span>
-                    </>
-                  : !built
-                    ? "아직 모형을 만들지 않았습니다 — 설정을 고른 뒤 '모형 생성'을 누르세요 (알아서 만들지 않음)"
-                    : stale
-                      ? `${[dataChanged ? '자료' : '', settingsChanged ? '설정' : ''].filter(Boolean).join('·')}이 바뀌었습니다 — '모형 생성'을 누르면 반영 (내려받기는 그다음)`
-                      : <span className="muted">지금 설정으로 만든 모형입니다</span>}
+            ))}
+          </div>
+          {tab === 'contour' ? (
+            <div className="model-bar-slot" ref={setBarSlot} />
+          ) : (
+            <>
+              <span className="model-bar-say small" role="status" aria-live="polite">
+                {building ? (
+                  <>
+                    {stage ?? '모형 만드는 중'}
+                    <span className="muted">
+                      {seconds(genAt)}
+                      {half > 1000 ? ' (반경이 넓어 몇십 초 걸릴 수 있음)' : ''}
+                    </span>
+                  </>
+                ) : specBusy ? (
+                  '3D 미리보기 만드는 중'
+                ) : !built ? (
+                  "범위를 고르고 '모형 생성'을 누르세요"
+                ) : stale ? (
+                  `${[dataChanged ? '자료' : '', settingsChanged ? '설정' : ''].filter(Boolean).join('·')}${settingsChanged ? '이' : '가'} 바뀌어 '모형 생성'을 다시 눌러야 합니다`
+                ) : (
+                  <span className="muted">지금 설정으로 만든 모형입니다</span>
+                )}
               </span>
-            </div>
+              <div className="model-bar-acts">
+                {(building || specBusy) && (
+                  <button type="button" className="btn small" onClick={stop}>
+                    멈추기
+                  </button>
+                )}
+                <button type="button" className={`btn small${canGet ? '' : ' primary'}`} disabled={building || !!busy} onClick={() => void generate()}>
+                  {building ? '모형 만드는 중…' : '모형 생성'}
+                </button>
+                <button type="button" className={`btn small${canGet ? ' primary' : ''}`} disabled={!canGet} onClick={() => void download3dm()}>
+                  {busy ? `만드는 중…${frac !== null ? ` ${Math.round(frac * 100)}%` : ''}` : '라이노 .3dm 받기'}
+                </button>
+                <button type="button" className="btn small" disabled={!canGet} title="평면 밑그림 (AutoCAD R12)" onClick={downloadDxf}>
+                  DXF 받기
+                </button>
+              </div>
+            </>
+          )}
+        </>
+      }
+      views={[settingsView, ...views]}
+    >
+      {tab === 'render' && busy && (
+        <div className="export-progress" role="status" aria-live="polite">
+          <div className={`export-bar${frac === null ? ' indeterminate' : ''}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={frac === null ? undefined : Math.round(frac * 100)}>
+            <span style={frac === null ? undefined : { width: `${Math.max(2, Math.round(frac * 100))}%` }} />
+          </div>
+          <p className="small">
+            {busy}
+            {frac !== null && <strong> · {Math.round(frac * 100)}%</strong>}
+            <span className="muted">{seconds(startedAt)} — 넓거나 '자세히'면 1분 넘게 걸릴 수 있고, 마지막 '파일 쓰는 중'은 퍼센트가 한동안 그대로입니다.</span>
+          </p>
+        </div>
+      )}
+      {tab === 'render' && msg && (
+        <div className={`notice row-notice ${msg.kind === 'error' ? 'error' : 'ok'}`} role={msg.kind === 'error' ? 'alert' : 'status'}>
+          <span>{msg.text}</span>
+          <button type="button" className="btn ghost small icon-only" aria-label="안내 닫기" onClick={() => setMsg(null)}>
+            <X aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
-            <section>
+      {tab === 'render' && (
+        <div className="workbench">
+          <section className="workbench-side" aria-label="모형 범위">
+            <div>
               <h3>범위</h3>
               <RangeSlider
                 label="반경"
@@ -402,17 +461,14 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
                 disabled={!!busy || building}
                 onCommit={setHalf}
               />
-              <p className="muted small">
-                대지 중심 = 원점, 실제 크기(m), 높이 0 = 대지 중심 지면. 주변 조사 반경({fmtDist(halfRange.max)})까지 고를 수 있습니다.
-              </p>
               {half > 1000 && (
                 <p className="notice error small">
                   반경 1km를 넘으면 모형이 커서(넓이 {Math.round((half / 1000) ** 2 * 10) / 10}배) 만들기·미리보기가 느리고 라이노 파일이 수백 MB가 될 수 있습니다. 지형은 10m 칸으로 넣습니다 — 디테일 단계를 낮추거나 재질을 '재질 없음'으로 받으면 가볍습니다.
                 </p>
               )}
-            </section>
+            </div>
 
-            <section>
+            <div>
               <h3>디테일 단계</h3>
               <div className="segmented small" role="radiogroup" aria-label="디테일 단계">
                 {LEVELS.map((l) => (
@@ -430,136 +486,54 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
                 ))}
               </div>
               <p className="muted small">
-                {LEVELS.find((l) => l.id === rs.level)?.note}
-                {custom ? ' — 항목을 고쳤습니다' : ''}
+                {levelNote} <OpenSide id="settings">{custom ? '켜고 끈 항목 있음' : '항목 고르기'}</OpenSide>
               </p>
-              <details className="model-items">
-                <summary className="small">항목 켜고 끄기{custom ? ' (고침)' : ''}</summary>
-                {LEVELS.map((l) => (
-                  <div key={l.id} className="model-item-group">
-                    <span className="label small">{l.id === 'light' ? '가벼움' : `${l.label}에 더함`}</span>
-                    {MODEL_ITEMS.filter((it) => it.level === l.id).map((it) => {
-                      // 모형을 만들기 전에는 개수를 몰라 모두 고를 수 있게
-                      const n = counts ? (counts[it.id] ?? 0) : null
-                      const on = rs.items.includes(it.id)
-                      return (
-                        <label key={it.id} className={`check-row small${n !== 0 ? '' : ' muted'}`}>
-                          <input
-                            type="checkbox"
-                            checked={on && n !== 0}
-                            disabled={n === 0 || !!busy}
-                            onChange={(e) => setRender({ ...rs, items: e.target.checked ? [...rs.items, it.id] : rs.items.filter((x) => x !== it.id) })}
-                          />
-                          {it.label}
-                          <span className="muted">{n === null ? '' : n ? (it.unit ? ` ${fmt(n)}${it.unit}` : '') : ' 자료 없음'}</span>
-                        </label>
-                      )
-                    })}
-                  </div>
-                ))}
-                <p className="muted small">파라펫·지붕 모양(건축물대장 지붕 구조)은 다음 단계(15-D)에서 자세히에 더합니다.</p>
-              </details>
-            </section>
+            </div>
 
-            {onModelDims && <ModelDimsPanel value={modelDims} onChange={onModelDims} disabled={!!busy} />}
-
-            <section>
-              <h3>들어가는 것{stale && stats ? <span className="muted small"> (만든 모형 기준)</span> : null}</h3>
-              {building && <p className="muted small">모형 만드는 중…</p>}
-              {!built && !building && <p className="muted small">'모형 생성'을 누르면 물체 수·예상 파일 크기가 나옵니다.</p>}
+            <div>
+              <h3>파일 크기{stale && stats ? <span className="muted small"> (만든 모형 기준)</span> : null}</h3>
+              {!stats && <p className="muted small">{building ? '모형 만드는 중…' : "'모형 생성'을 누르면 물체 수·예상 파일 크기가 나옵니다."}</p>}
               {stats && (
-                <table className="workbench-stats">
-                  <tbody>
-                    {stats.rows.map((r) => (
-                      <tr key={r.label}>
-                        <td>{r.label}</td>
-                        <td className="num">{fmt(r.n)}</td>
-                        <td className="muted small">{r.unit}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-              {stats && (
-                <p className="small">
-                  라이노 물체 약 <strong>{fmt(stats.objects)}</strong>개 · 예상 파일 약 <strong>{fmt(stats.mb, stats.mb < 10 ? 1 : 0)}MB</strong>
-                  {material === 'tex' ? ' + 무늬 이미지 약 1MB' : ''}
-                  {aerialOn ? ' + 항공사진 약 1~4MB' : ''}
-                  {previewInfo && (
-                    <span className="muted">
-                      {' '}
-                      · 미리보기 삼각형 {fmt(previewInfo.triangles)}개 ({fmt(previewInfo.ms / 1000, 1)}초)
-                    </span>
-                  )}
-                </p>
-              )}
-              {stats?.warn && <p className="notice error">{stats.warn}</p>}
-              <p className="muted small">디테일(가로수·정류장·차선 등)은 1:1,000 수치지도·정밀도로지도를 올렸을 때 들어갑니다.</p>
-            </section>
-
-            <section>
-              <h3>렌더 재질 (엔스케이프·D5)</h3>
-              <div className="segmented small" role="radiogroup" aria-label="렌더 재질">
-                {MATERIAL_STYLES.map((s) => (
-                  <button key={s.id} type="button" role="radio" aria-checked={material === s.id} className={material === s.id ? 'on' : ''} disabled={!!busy} onClick={() => setRender({ ...rs, material: s.id })}>
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-              <p className="muted small">{MATERIAL_STYLES.find((s) => s.id === material)?.note}</p>
-              <label className={`check-row small${hasKey && material !== 'none' ? '' : ' muted'}`}>
-                <input type="checkbox" checked={aerialOn} disabled={!hasKey || material === 'none' || !!busy} onChange={(e) => setRender({ ...rs, aerial: e.target.checked })} />
-                지형 면에 항공사진 입히기 (브이월드 위성영상, 약 1~4MB 더함)
-              </label>
-              {!hasKey && <p className="muted small">브이월드 키를 설정에 넣으면 고를 수 있습니다.</p>}
-              <details className="model-items">
-                <summary className="small">엔스케이프·D5에서 쓰는 법</summary>
-                <ul className="small render-help">
-                  <li>
-                    <strong>엔스케이프</strong>: 라이노에서 그대로 렌더. 레이어마다 <code>SA_</code>로 시작하는 재질이 붙어 있습니다. 잔디·물은 엔스케이프 재질 편집기에서 종류를 Grass·Water로 바꾸면 더 좋습니다.
-                  </li>
-                  <li>
-                    <strong>D5</strong>: D5 LiveSync(또는 Sync)로 라이노에서 넘기거나 D5에서 .3dm을 바로 불러옵니다. 메시마다 실제 크기 UV를 적어 두어 무늬 크기가 맞습니다. 재질 이름(<code>SA_Asphalt</code> 등)으로 D5 재질 라이브러리와 바꿔 끼우세요.
-                  </li>
-                  <li>
-                    무늬 이미지는 .3dm 안에 들어 있고 라이노가 열 때 꺼내 씁니다. 렌더러에서 무늬가 안 보이면 아래 <strong>무늬 이미지 따로 받기</strong> ZIP을 .3dm과 같은 폴더에 푸세요.
-                  </li>
-                  <li>건물 벽은 돌출 면이라 무늬 없이 색만 넣었습니다 (외벽 재질은 렌더러에서 고르는 것이 낫습니다).</li>
-                </ul>
-              </details>
-            </section>
-
-            <section className="workbench-actions">
-              <button type="button" className="btn primary" disabled={!shown || stale || building || !!busy} onClick={() => void download3dm()}>
-                {busy ? `만드는 중…${frac !== null ? ` ${Math.round(frac * 100)}%` : ''}` : '라이노 .3dm 내려받기'}
-              </button>
-              {busy && (
-                <div className="export-progress" role="status" aria-live="polite">
-                  <div className={`export-bar${frac === null ? ' indeterminate' : ''}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={frac === null ? undefined : Math.round(frac * 100)}>
-                    <span style={frac === null ? undefined : { width: `${Math.max(2, Math.round(frac * 100))}%` }} />
-                  </div>
+                <>
                   <p className="small">
-                    {busy}
-                    {frac !== null && <strong> · {Math.round(frac * 100)}%</strong>}
-                    {startedAt !== null && <span className="muted"> · {Math.floor((Date.now() - startedAt) / 1000)}초 지남</span>}
+                    예상 파일 약 <strong>{fmt(stats.mb, stats.mb < 10 ? 1 : 0)}MB</strong>
+                    {material === 'tex' ? ' + 무늬 이미지 약 1MB' : ''}
+                    {aerialOn ? ' + 항공사진 약 1~4MB' : ''}
+                    <br />
+                    라이노 물체 약 <strong>{fmt(stats.objects)}</strong>개
                   </p>
-                  <p className="muted small">범위가 넓거나 '자세히'면 1분 넘게 걸릴 수 있습니다. 막대 위 빛이 움직이고 지난 시간이 늘면 진행 중입니다 — 마지막 '파일 쓰는 중'은 퍼센트가 한동안 그대로입니다.</p>
-                </div>
+                  {stats.warn && <p className="notice error small">{stats.warn}</p>}
+                  <SideGroup id="model:stats" title="들어가는 것" note={`${fmt(stats.rows.length)}가지`}>
+                    {() => (
+                      <>
+                        <table className="workbench-stats">
+                          <tbody>
+                            {stats.rows.map((r) => (
+                              <tr key={r.label}>
+                                <td>{r.label}</td>
+                                <td className="num">{fmt(r.n)}</td>
+                                <td className="muted small">{r.unit}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        {previewInfo && (
+                          <p className="muted small">
+                            미리보기 삼각형 {fmt(previewInfo.triangles)}개 ({fmt(previewInfo.ms / 1000, 1)}초)
+                          </p>
+                        )}
+                        <p className="muted small">
+                          레이어·재질·DXF 설명은 <OpenSide id="help">파일에 든 것</OpenSide>
+                        </p>
+                      </>
+                    )}
+                  </SideGroup>
+                </>
               )}
-              {withTextures && (
-                <button type="button" className="btn small" disabled={!shown || stale || building || !!busy} onClick={() => void downloadTextures()}>
-                  무늬 이미지 따로 받기 (ZIP)
-                </button>
-              )}
-              <button type="button" className="btn small" disabled={!shown || stale || building || !!busy} onClick={downloadDxf}>
-                DXF (평면 밑그림)
-              </button>
-              {stale && built && !busy && <p className="muted small">설정·자료가 바뀌어 '모형 생성'을 누른 뒤 받을 수 있습니다.</p>}
-              {msg && <p className={`notice ${msg.kind === 'error' ? 'error' : 'ok'}`}>{msg.text}</p>}
-            </section>
-          </aside>
+            </div>
+          </section>
 
-          <main className="workbench-view">
+          <section className="workbench-view" aria-label="3D 미리보기">
             <div className="workbench-view-head">
               <label className="check-row small">
                 <input type="checkbox" checked={showPreview} onChange={(e) => setShowPreview(e.target.checked)} />
@@ -568,7 +542,7 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
               <span className="muted small">{specBusy && spec ? '바뀐 미리보기 만드는 중…' : '끌어서 돌리기 · 휠로 확대 · 오른쪽 끌기로 옮기기'}</span>
             </div>
             {showPreview && spec && previewModel ? (
-              <Suspense fallback={<p className="model-preview-note">3D 미리보기 불러오는 중…</p>}>
+              <Suspense fallback={<p className="model-preview-empty muted">3D 미리보기 불러오는 중…</p>}>
                 <ModelPreview spec={spec.s} onReady={(i) => setPreviewInfo({ triangles: i.triangles, ms: i.ms + spec.ms })} />
               </Suspense>
             ) : (
@@ -593,15 +567,15 @@ export default function ModelWorkbench({ data, baseName, meta, halfRange, initia
                 )}
               </div>
             )}
-          </main>
+          </section>
         </div>
-      ) : null}
+      )}
       {/* 콘타 탭은 한 번 열면 계속 붙여 둠 — 탭을 오가도 계산한 판이 남게 (2026-12-03 판 계산 버튼) */}
       {contourOpened && (
         <div className="contour-keep" hidden={tab !== 'contour'}>
-          <ContourBench data={data} baseName={baseName} meta={meta} settings={contour} onSettings={onContour} onExported={onExported} modelDims={modelDims} />
+          <ContourBench data={data} baseName={baseName} meta={meta} settings={contour} onSettings={onContour} onExported={onExported} modelDims={modelDims} barSlot={tab === 'contour' ? barSlot : null} />
         </div>
       )}
-    </div>
+    </StepPage>
   )
 }
