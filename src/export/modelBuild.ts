@@ -41,11 +41,12 @@ export function defaultHalfIn(r: { min: number; max: number }): number {
 
 /** 범위(정사각 반쪽)에 맞춘 지형 격자로 대지 모형을 만든다. 수치지도를 올렸으면 대지 주변 2m + 그 밖 10m를 섞은 격자 (범위가 크면 칸을 키움) */
 /** @param opts.dims 어림 치수 (고친 것만, 하천 깊이 강조 포함) — 렌더링 모델·콘타 모형이 같은 값 */
+/** @param opts.method 'old' = 예전 도로·다리 계산 (콘타 모형은 땅 모양이 바뀌지 않게 이것을 씀), 없으면 새 방식 (2026-12-22) */
 /** @param opts.signal 멈추기 (2026-12-12: 모형 계산은 일꾼에서 — 화면이 멈추지 않음. 멈추면 JobCancelled) */
 export async function buildModelFor(
   data: DiagramData,
   half: number,
-  opts: { dims?: Partial<Record<string, number>> | null; envelope?: SiteModel['envelope']; signal?: AbortSignal; onStep?: (label: string) => void; sizes?: boolean } = {},
+  opts: { dims?: Partial<Record<string, number>> | null; envelope?: SiteModel['envelope']; signal?: AbortSignal; onStep?: (label: string) => void; sizes?: boolean; method?: SiteModel['method'] } = {},
 ): Promise<SiteModel> {
   opts.onStep?.('지형 격자 준비')
   let grid: TerrainGrid | null
@@ -98,7 +99,8 @@ export function modelStats(m: SiteModel, material: MaterialStyle = 'none'): Mode
     ...(m.envelope?.slabs.length ? [{ label: '법규 가능 영역 (⑪, 참고용)', n: m.envelope.slabs.length, unit: '단' }] : []),
     { label: '등고선', n: m.contours.length + m.mapContours.length, unit: '줄' },
     { label: '도로·인도·공원·하천 면', n: Math.round(drapedArea / 100) * 100, unit: '㎡' },
-    { label: '다리·고가', n: m.decks.length, unit: `곳 (교각 ${m.decks.reduce((s, d) => s + d.piers.length, 0)}개)` },
+    { label: '다리·고가', n: m.decks.filter((d) => d.kind !== 'under').length, unit: `곳 (기둥 ${m.method === 'net' && !m.struct.some((s) => s.item === 'piers') ? 0 : m.decks.reduce((s, d) => s + d.piers.length, 0)}개)` },
+    { label: '지하차도', n: m.decks.filter((d) => d.kind === 'under').length, unit: '곳' },
     { label: '철도 선로', n: m.rails.length, unit: `줄 (승강장 ${m.platforms.length}·지붕 ${m.platformRoofs.length}${m.railTies && m.rails.length ? `·침목 ${m.rails.reduce((s, r) => s + railTieCount(r, m.dims.railTieGap), 0).toLocaleString('ko-KR')}개` : ''})` },
     { label: '옹벽·석축·제방', n: m.walls.length, unit: '곳' },
     { label: '지하주차장 출입구 표시', n: m.garages.length, unit: '곳' },

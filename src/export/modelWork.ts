@@ -18,6 +18,8 @@ export type ModelJob =
       envelope?: SiteModel['envelope']
       /** 예상 파일 크기용 삼각형 수도 셈 (렌더링 모델 — 콘타 모형은 안 씀) */
       sizes?: boolean
+      /** 도로·다리 계산: 새 방식(없으면) / 예전 방식 */
+      method?: SiteModel['method']
     }
   | { type: 'preview'; model: PackedModel }
 
@@ -26,7 +28,7 @@ export type ModelReply = { type: 'built'; model: PackedModel } | { type: 'previe
 /** 일꾼이 하는 일 (시험에서도 그대로 부름) */
 export async function runModelJob(job: ModelJob): Promise<{ reply: ModelReply; transfer: Transferable[] }> {
   if (job.type === 'build') {
-    const m = await buildSiteModel(job.data, job.half, { grid: job.grid, dims: job.dims, envelope: job.envelope })
+    const m = await buildSiteModel(job.data, job.half, { grid: job.grid, dims: job.dims, envelope: job.envelope, method: job.method })
     if (job.sizes) m.drapeCounts = drapeCountsOf(m)
     return { reply: { type: 'built', model: packModel(m) }, transfer: [] }
   }

@@ -142,7 +142,8 @@ export default function ContourBench({ data, baseName, meta, settings, onSetting
         setProgress('지형·도로·건물 모으는 중')
         const ac = new AbortController()
         modelJobRef.current = ac
-        m = await buildModelFor(data, half, { dims: modelDims, signal: ac.signal })
+        // 콘타 판의 땅 모양은 예전 계산 그대로 (2026-12-22 리뉴얼은 렌더링 모델만)
+        m = await buildModelFor(data, half, { dims: modelDims, signal: ac.signal, method: 'old' })
         if (modelJobRef.current === ac) modelJobRef.current = null
         if (run !== runRef.current) return
         modelFor.current = { data, sig: modelSig }

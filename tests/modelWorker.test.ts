@@ -98,7 +98,7 @@ describe('모형 일꾼', () => {
     const names = spec.items.map((it) => it.name)
     expect(names).toContain('지형 면')
     expect(names).toContain('주변 건물')
-    expect(names).toContain('다리·고가 상판·교각')
+    expect(names).toContain('다리·고가 상판')
     parts.dispose()
   })
 })

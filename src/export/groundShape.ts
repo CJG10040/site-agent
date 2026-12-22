@@ -41,6 +41,8 @@ export interface ShapeInput {
   softR?: number
   /** 평평하게 할 건물 발자국 (모형 좌표) — 2026-12-10 사용자 결정 */
   pads?: Poly[][]
+  /** 건물 자리 판이 건드리지 않을 칸 (같은 창의 칸 순서 — roadGround.ts의 길 칸, 2026-12-22) */
+  padKeep?: Uint8Array
 }
 
 export interface ShapeResult {
@@ -484,7 +486,7 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
     const cellsOf = new Map<number, number[]>()
     for (let i = 0; i < N; i++) {
       const k = owner[i]
-      if (k < 0 || mR[i] || mW[i] || !Number.isFinite(Z[i])) continue
+      if (k < 0 || mR[i] || mW[i] || inp.padKeep?.[i] || !Number.isFinite(Z[i])) continue
       const a = cellsOf.get(k)
       if (a) a.push(i)
       else cellsOf.set(k, [i])
@@ -572,7 +574,7 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
           Z[i] = padZ[i]
           continue
         }
-        if (mR[i] || mW[i] || owner[i] >= 0 || !Number.isFinite(Z[i]) || Number.isNaN(near[i])) continue
+        if (mR[i] || mW[i] || inp.padKeep?.[i] || owner[i] >= 0 || !Number.isFinite(Z[i]) || Number.isNaN(near[i])) continue
         const d = dist[i] * cell
         if (d >= PAD_BLEND) continue
         const t = d / PAD_BLEND

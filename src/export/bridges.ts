@@ -14,6 +14,7 @@
 //    고가는 상판 안에 3점 넘게 있으면 경사 규칙 대신 그 실측 높이 + 가지 끝(땅 높이)을 거리로 섞은 면.
 
 import { DEFAULT_DIMS, type ModelDims } from './modelDims'
+import { lineHeight } from './roadNet'
 
 type XY = [number, number]
 interface Poly {
@@ -31,7 +32,10 @@ export interface DeckSrc {
 }
 
 export interface Deck {
-  kind: 'bridge' | 'overpass'
+  /** under = 지하차도 바닥 (2026-12-22 새 방식 — 땅보다 낮은 길 면) */
+  kind: 'bridge' | 'overpass' | 'under'
+  /** 새 방식(roadStruct.ts)으로 만든 것: 상판·난간·기둥 삼각형은 모형의 struct에 있음 */
+  net?: boolean
   /** 도로교·보도교·철교·고가차도 */
   sub: string
   name: string
@@ -77,7 +81,7 @@ function hull(pts: XY[]): XY[] {
 }
 
 /** 가장 작은 둘레 사각형 (긴 축 = 속성 연장과 더 가까운 변) */
-function axisOf(pts: XY[], length: number | null): { c: XY; u: XY; v: XY; L: number; W: number } | null {
+export function axisOf(pts: XY[], length: number | null): { c: XY; u: XY; v: XY; L: number; W: number } | null {
   const h = hull(pts)
   if (h.length < 3) return null
   let best: { area: number; e: XY; a0: number; a1: number; b0: number; b1: number } | null = null
@@ -116,7 +120,7 @@ function axisOf(pts: XY[], length: number | null): { c: XY; u: XY; v: XY; L: num
   return { c, u, v, L: (useE ? ea : eb) / 2, W: (useE ? eb : ea) / 2 }
 }
 
-function bboxOf(polys: Poly[]): [number, number, number, number] {
+export function bboxOf(polys: Poly[]): [number, number, number, number] {
   let a = Infinity
   let b = Infinity
   let c = -Infinity
@@ -144,7 +148,7 @@ export const inPoly = (p: XY, poly: Poly) => inRing(p, poly.outer) && !poly.hole
 /** 상판 치수 (어림 치수 modelDims — 기본: 고가 1.4m·난간 1.0m·교각 30m, 보도교 0.5·1.1·20, 철교 1.5·난간 없음·25, 도로교 1.2·1.0·25) */
 export type DeckDims = Pick<ModelDims, 'thickRoad' | 'thickWalk' | 'thickRail' | 'thickOver' | 'railRoad' | 'railWalk' | 'spanRoad' | 'spanWalk' | 'spanOver' | 'overH' | 'overGrade' | 'clearance'>
 
-function dims(sub: string, kind: 'bridge' | 'overpass', m: DeckDims): { thick: number; rail: number; span: number } {
+export function dims(sub: string, kind: 'bridge' | 'overpass', m: DeckDims): { thick: number; rail: number; span: number } {
   if (kind === 'overpass') return { thick: m.thickOver, rail: m.railRoad, span: m.spanOver }
   if (/보도/.test(sub)) return { thick: m.thickWalk, rail: m.railWalk, span: m.spanWalk }
   if (/철/.test(sub)) return { thick: m.thickRail, rail: 0, span: m.spanRoad }
@@ -361,9 +365,12 @@ export type DeckZSpec =
   | { t: 'idw'; conn: { x: number; y: number; z: number }[]; wet: { x: number; y: number; z: number }[] }
   | { t: 'ramp'; ramp: RampData; ends: { k: number; z: number }[]; hMax: number; g: number }
   | { t: 'line'; c: XY; u: XY; L: number; hMax: number; g: number }
+  /** 위를 지나는 길 줄의 높이 그대로 (2026-12-22 roadNet) */
+  | { t: 'prof'; lines: { pts: XY[]; z: number[] }[] }
 
 /** 상판 윗면 높이 함수 (모형 높이) — 자료 + 땅 높이 */
 export function deckZFn(s: DeckZSpec, zAt: (x: number, y: number) => number): (x: number, y: number) => number {
+  if (s.t === 'prof') return lineHeight(s.lines)
   if (s.t === 'idw') {
     const { conn, wet } = s
     return (x, y) => {
@@ -400,6 +407,27 @@ export function deckZFn(s: DeckZSpec, zAt: (x: number, y: number) => number): (x
   }
 }
 
+/** 고가차도 조각을 한 줄로 묶음: 이름이 같거나 조각끼리 2m 안으로 닿으면 한 묶음 */
+export function groupOverpasses(ovs: DeckSrc[]): DeckSrc[] {
+  const nameKey = (n: string) => n.replace(/\s/g, '').replace(/(도로|차도)$/, '')
+  const parent = ovs.map((_, i) => i)
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])))
+  const touch = (a: DeckSrc, b: DeckSrc) =>
+    a.polys.some((p) => b.polys.some((q) => p.outer.some((v) => inPoly(v, q) || nearRing(v, q.outer, 2)) || q.outer.some((v) => inPoly(v, p) || nearRing(v, p.outer, 2))))
+  for (let i = 0; i < ovs.length; i++)
+    for (let j = i + 1; j < ovs.length; j++) {
+      const same = !!ovs[i].name && nameKey(ovs[i].name) === nameKey(ovs[j].name)
+      if (find(i) !== find(j) && (same || touch(ovs[i], ovs[j]))) parent[find(i)] = find(j)
+    }
+  const groups = new Map<number, DeckSrc[]>()
+  ovs.forEach((s, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), s]))
+  return [...groups.values()].map((g) => {
+    // 이름은 가장 짧은 것(공통 이름), 없으면 빈 이름
+    const name = g.map((s) => s.name).filter(Boolean).sort((a, b) => a.length - b.length)[0] ?? ''
+    return { ...g[0], name, polys: g.flatMap((s) => s.polys), length: Math.max(...g.map((s) => s.length ?? 0)) || null }
+  })
+}
+
 /**
  * @param zAt 다듬은 땅 높이 (도로는 매끈한 면)
  */
@@ -415,23 +443,7 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
     if (s.deck === 'overpass') ovs.push(s)
     else singles.push(s)
   }
-  const nameKey = (n: string) => n.replace(/\s/g, '').replace(/(도로|차도)$/, '')
-  const parent = ovs.map((_, i) => i)
-  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])))
-  const touch = (a: DeckSrc, b: DeckSrc) =>
-    a.polys.some((p) => b.polys.some((q) => p.outer.some((v) => inPoly(v, q) || nearRing(v, q.outer, 2)) || q.outer.some((v) => inPoly(v, p) || nearRing(v, p.outer, 2))))
-  for (let i = 0; i < ovs.length; i++)
-    for (let j = i + 1; j < ovs.length; j++) {
-      const same = !!ovs[i].name && nameKey(ovs[i].name) === nameKey(ovs[j].name)
-      if (find(i) !== find(j) && (same || touch(ovs[i], ovs[j]))) parent[find(i)] = find(j)
-    }
-  const groups = new Map<number, DeckSrc[]>()
-  ovs.forEach((s, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), s]))
-  const merged = [...groups.values()].map((g) => {
-    // 이름은 가장 짧은 것(공통 이름), 없으면 빈 이름
-    const name = g.map((s) => s.name).filter(Boolean).sort((a, b) => a.length - b.length)[0] ?? ''
-    return { ...g[0], name, polys: g.flatMap((s) => s.polys), length: Math.max(...g.map((s) => s.length ?? 0)) || null }
-  })
+  const merged = groupOverpasses(ovs)
   const items: DeckSrc[] = [...singles, ...merged].sort(
     (a, b) => (a.deck === 'bridge' ? 0 : 1) - (b.deck === 'bridge' ? 0 : 1),
   )

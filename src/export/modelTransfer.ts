@@ -63,7 +63,7 @@ export function unpackModel(p: PackedModel): SiteModel {
     roadsOnDeck: p.roadsOnDeck.map((o) => ({ ...o, deck: live(o.deck) })),
     walksOnDeck: p.walksOnDeck.map((o) => ({ ...o, deck: live(o.deck) })),
     zAt,
-    roadAt: roadAtFn(all, zAt),
+    roadAt: p.method === 'net' ? zAt : roadAtFn(all, zAt),
     waterAt: waterAtFn(p.samp.water, p.samp.z0),
   }
 }

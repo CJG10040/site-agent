@@ -42,7 +42,7 @@ export function drapeCountsOf(m: SiteModel): DrapeCounts {
   const one = (ps: Poly[]): Poly[][] => [ps]
   const src: Record<DrapeKey, [Poly[][], number]> = {
     roads: [one(m.roads), DE],
-    overpass: [one(m.decks.filter((d) => d.kind === 'overpass').flatMap((d) => d.polys)), DE],
+    overpass: [one(m.decks.filter((d) => d.kind === 'overpass' && !d.net).flatMap((d) => d.polys)), DE],
     walks: [one(m.walks), WALK_EDGE],
     roadsOnDeck: [m.roadsOnDeck.map((o) => [o.poly]), DE],
     walksOnDeck: [m.walksOnDeck.map((o) => [o.poly]), WALK_EDGE],
@@ -177,7 +177,7 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
   // 세어 둔 삼각형은 꺼지지 않은(비지 않은) 묶음만
   const on: Record<DrapeKey, boolean> = {
     roads: m.roads.length > 0,
-    overpass: m.decks.some((d) => d.kind === 'overpass'),
+    overpass: m.decks.some((d) => d.kind === 'overpass' && !d.net),
     walks: m.walks.length > 0,
     roadsOnDeck: m.roadsOnDeck.length > 0,
     walksOnDeck: m.walksOnDeck.length > 0,
@@ -312,7 +312,9 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
   for (const d of meshes('banks')) put(draped(acc(), d))
   for (const d of meshes('rivers')) put(draped(acc(), d))
   for (const a of m.rivers) for (const poly of a.polys) line(densifyN(poly.outer, 4, true))
+  for (const st of m.struct) soup(st.tris.length)
   for (const d of m.decks) {
+    if (d.net) continue
     const g = deckTris(d, m.zAt)
     soup(g.slab.length + g.piers.length, true)
     soup(g.rail.length, true)

@@ -1,7 +1,8 @@
 // 15-C 렌더링 모델 단계·항목 (2026-11-12 인터뷰: "단계(가벼움·보통·자세히) + 항목별 켜고 끄기").
 // 대지 모형(SiteModel)에서 끈 항목을 비워 .3dm·DXF·미리보기·물체 수가 같은 것을 보게 한다.
 
-import type { RenderLevel } from '../model/types'
+import type { RenderLevel, RenderModelSettings } from '../model/types'
+import type { DimDef } from './modelDims'
 import { railTieCount } from './railMesh'
 import type { SiteModel } from './siteModel'
 
@@ -22,6 +23,8 @@ export type ModelItem =
   | 'parks'
   | 'rivers'
   | 'bridges'
+  | 'piers'
+  | 'underpass'
   | 'rails'
   | 'railTies'
   | 'trees'
@@ -45,40 +48,82 @@ export const LEVELS: { id: RenderLevel; label: string; note: string }[] = [
   { id: 'detail', label: '자세히', note: '+ 가로수·정류장 쉘터·가로등·횡단보도 줄무늬·교통섬·담장·차선·노면표시·연석' },
 ]
 
-/** 항목: 그 항목이 처음 들어가는 단계 */
-export const MODEL_ITEMS: { id: ModelItem; label: string; level: RenderLevel; unit: string }[] = [
-  { id: 'terrain', label: '지형 면', level: 'light', unit: '칸' },
-  { id: 'buildings', label: '건물 매스', level: 'light', unit: '동' },
-  { id: 'site', label: '대지 경계', level: 'light', unit: '' },
-  { id: 'contours', label: '등고선', level: 'normal', unit: '줄' },
-  { id: 'spots', label: '표고점', level: 'normal', unit: '개' },
-  { id: 'walls', label: '옹벽·석축·절성토', level: 'normal', unit: '곳' },
-  { id: 'garages', label: '지하주차장 출입구 표시', level: 'normal', unit: '곳' },
-  { id: 'minor', label: '지붕 구조물·가건물', level: 'normal', unit: '곳' },
-  { id: 'roads', label: '도로 면', level: 'normal', unit: '' },
-  { id: 'roadCenters', label: '도로중심선', level: 'normal', unit: '줄' },
-  { id: 'walks', label: '인도 (수치지도)', level: 'normal', unit: '' },
-  { id: 'parcels', label: '필지', level: 'normal', unit: '필' },
-  { id: 'parks', label: '공원·녹지', level: 'normal', unit: '곳' },
-  { id: 'rivers', label: '하천 (물·둔치)', level: 'normal', unit: '곳' },
-  { id: 'bridges', label: '다리·고가 (상판·난간·교각)', level: 'normal', unit: '곳' },
-  { id: 'rails', label: '철도 (자갈 둑·레일·승강장·지붕)', level: 'normal', unit: '줄' },
-  { id: 'railTies', label: '철도 침목 (콘크리트, 많으면 무거움)', level: 'detail', unit: '개' },
-  { id: 'roofs', label: '지붕 모양 (박공·파라펫)', level: 'detail', unit: '동' },
-  { id: 'trees', label: '나무 (가로수·공원·직접 심음)', level: 'detail', unit: '그루' },
-  { id: 'stops', label: '버스정류장', level: 'detail', unit: '곳' },
-  { id: 'lamps', label: '가로등', level: 'detail', unit: '개' },
-  { id: 'crosswalks', label: '횡단보도 (줄무늬)', level: 'detail', unit: '곳' },
-  { id: 'safety', label: '교통섬·안전지대', level: 'detail', unit: '곳' },
-  { id: 'signals', label: '신호등·지주 (정밀도로지도)', level: 'detail', unit: '개' },
-  { id: 'signs', label: '교통안전표지 (정밀도로지도)', level: 'detail', unit: '개' },
-  { id: 'barriers', label: '방호시설 (정밀도로지도)', level: 'detail', unit: '줄' },
-  { id: 'bumps', label: '과속방지턱', level: 'detail', unit: '개' },
-  { id: 'fences', label: '담장·가드레일', level: 'detail', unit: '줄' },
-  { id: 'lanes', label: '차선', level: 'detail', unit: '줄' },
-  { id: 'marks', label: '노면표시 (화살표 모양)', level: 'detail', unit: '개' },
-  { id: 'hdPaths', label: '보도 면 (정밀도로지도)', level: 'detail', unit: '' },
-  { id: 'curbs', label: '연석', level: 'detail', unit: '줄' },
+/** 묶음 (2026-12-22 사용자 결정: 묶음으로 한 번에 켜고 끄고, 펼치면 낱개와 치수) */
+export type ItemGroup = 'ground' | 'road' | 'bridge' | 'walk' | 'lane' | 'rail' | 'street' | 'green' | 'bldg'
+export const ITEM_GROUPS: { id: ItemGroup; label: string }[] = [
+  { id: 'ground', label: '땅·옹벽' },
+  { id: 'road', label: '도로' },
+  { id: 'bridge', label: '고가·다리·지하차도' },
+  { id: 'walk', label: '인도' },
+  { id: 'lane', label: '차선·노면표시' },
+  { id: 'rail', label: '철도' },
+  { id: 'street', label: '가로 시설' },
+  { id: 'green', label: '나무·녹지·하천' },
+  { id: 'bldg', label: '건물' },
+]
+
+/** 어림 치수가 놓일 묶음 (2026-12-22: 치수도 묶음 안에서 고침) */
+export function dimItemGroup(d: Pick<DimDef, 'key' | 'group'>): ItemGroup {
+  if (d.group === 'bld') return 'bldg'
+  if (d.group === 'tree') return 'green'
+  if (d.group === 'rail') return 'rail'
+  if (d.group === 'street') return 'street'
+  if (d.group === 'river') return ['riverDepth', 'waterCarve', 'bankStep', 'bankSlope', 'groundSoft'].includes(d.key) ? 'green' : 'bridge'
+  if (/^(curb|hatch)/.test(d.key)) return 'walk'
+  if (/^(lane|dash|zebra)/.test(d.key)) return 'lane'
+  return 'road'
+}
+
+/** 묶음 하나의 상태: 자료가 있는 항목 가운데 켠 것 */
+export function groupState(g: ItemGroup, items: readonly string[], counts: Record<string, number> | null): { ids: ModelItem[]; on: number; state: 'on' | 'some' | 'off' | 'none' } {
+  const ids = MODEL_ITEMS.filter((it) => it.group === g && (!counts || counts[it.id] !== 0)).map((it) => it.id)
+  const on = ids.filter((id) => items.includes(id)).length
+  return { ids, on, state: !ids.length ? 'none' : on === ids.length ? 'on' : on ? 'some' : 'off' }
+}
+
+/** 묶음을 한 번에 켜고 끄기 (자료가 없는 항목도 같이 — 나중에 자료를 올리면 그대로 들어가게) */
+export function toggleGroup(g: ItemGroup, items: readonly string[], on: boolean): string[] {
+  const ids = MODEL_ITEMS.filter((it) => it.group === g).map((it) => it.id as string)
+  const rest = items.filter((id) => !ids.includes(id))
+  return on ? [...rest, ...ids] : rest
+}
+
+/** 항목: 그 항목이 처음 들어가는 단계 + 묶음 */
+export const MODEL_ITEMS: { id: ModelItem; label: string; level: RenderLevel; unit: string; group: ItemGroup }[] = [
+  { id: 'terrain', label: '지형 면', level: 'light', unit: '칸', group: 'ground' },
+  { id: 'buildings', label: '건물 매스', level: 'light', unit: '동', group: 'bldg' },
+  { id: 'site', label: '대지 경계', level: 'light', unit: '', group: 'ground' },
+  { id: 'contours', label: '등고선', level: 'normal', unit: '줄', group: 'ground' },
+  { id: 'spots', label: '표고점', level: 'normal', unit: '개', group: 'ground' },
+  { id: 'walls', label: '옹벽·석축·절성토', level: 'normal', unit: '곳', group: 'ground' },
+  { id: 'garages', label: '지하주차장 출입구 표시', level: 'normal', unit: '곳', group: 'road' },
+  { id: 'minor', label: '지붕 구조물·가건물', level: 'normal', unit: '곳', group: 'bldg' },
+  { id: 'roads', label: '도로 면', level: 'normal', unit: '', group: 'road' },
+  { id: 'roadCenters', label: '도로중심선', level: 'normal', unit: '줄', group: 'road' },
+  { id: 'walks', label: '인도 (수치지도)', level: 'normal', unit: '', group: 'walk' },
+  { id: 'parcels', label: '필지', level: 'normal', unit: '필', group: 'ground' },
+  { id: 'parks', label: '공원·녹지', level: 'normal', unit: '곳', group: 'green' },
+  { id: 'rivers', label: '하천 (물·둔치)', level: 'normal', unit: '곳', group: 'green' },
+  { id: 'bridges', label: '다리·고가 (상판·난간)', level: 'normal', unit: '곳', group: 'bridge' },
+  { id: 'piers', label: '기둥·교대', level: 'normal', unit: '개', group: 'bridge' },
+  { id: 'underpass', label: '지하차도 (끄면 땅 높이 길로 덮음)', level: 'normal', unit: '곳', group: 'bridge' },
+  { id: 'rails', label: '철도 (자갈 둑·레일·승강장·지붕)', level: 'normal', unit: '줄', group: 'rail' },
+  { id: 'railTies', label: '철도 침목 (콘크리트, 많으면 무거움)', level: 'detail', unit: '개', group: 'rail' },
+  { id: 'roofs', label: '지붕 모양 (박공·파라펫)', level: 'detail', unit: '동', group: 'bldg' },
+  { id: 'trees', label: '나무 (가로수·공원·직접 심음)', level: 'detail', unit: '그루', group: 'green' },
+  { id: 'stops', label: '버스정류장', level: 'detail', unit: '곳', group: 'street' },
+  { id: 'lamps', label: '가로등', level: 'detail', unit: '개', group: 'street' },
+  { id: 'crosswalks', label: '횡단보도 (줄무늬)', level: 'detail', unit: '곳', group: 'lane' },
+  { id: 'safety', label: '교통섬·안전지대', level: 'detail', unit: '곳', group: 'walk' },
+  { id: 'signals', label: '신호등·지주 (정밀도로지도)', level: 'detail', unit: '개', group: 'street' },
+  { id: 'signs', label: '교통안전표지 (정밀도로지도)', level: 'detail', unit: '개', group: 'street' },
+  { id: 'barriers', label: '방호시설 (정밀도로지도)', level: 'detail', unit: '줄', group: 'street' },
+  { id: 'bumps', label: '과속방지턱', level: 'detail', unit: '개', group: 'road' },
+  { id: 'fences', label: '담장·가드레일', level: 'detail', unit: '줄', group: 'street' },
+  { id: 'lanes', label: '차선', level: 'detail', unit: '줄', group: 'lane' },
+  { id: 'marks', label: '노면표시 (화살표 모양)', level: 'detail', unit: '개', group: 'lane' },
+  { id: 'hdPaths', label: '보도 면 (정밀도로지도)', level: 'detail', unit: '', group: 'walk' },
+  { id: 'curbs', label: '연석', level: 'detail', unit: '줄', group: 'walk' },
 ]
 
 const RANK: Record<RenderLevel, number> = { light: 0, normal: 1, detail: 2 }
@@ -86,6 +131,13 @@ const RANK: Record<RenderLevel, number> = { light: 0, normal: 1, detail: 2 }
 /** 단계에 들어가는 항목 */
 export function itemsOfLevel(level: RenderLevel): ModelItem[] {
   return MODEL_ITEMS.filter((it) => RANK[it.level] <= RANK[level]).map((it) => it.id)
+}
+
+/** 예전에 저장한 항목 (2026-12-22 전): 다리·고가 하나였던 것을 상판·기둥·지하차도로 나눔 — 켜 둔 것은 켜진 채로 */
+export function upgradeItems(rs: RenderModelSettings): RenderModelSettings {
+  if (rs.itemsV === 2) return rs
+  const add = rs.items.includes('bridges') ? (['piers', 'underpass'] as const).filter((id) => !rs.items.includes(id)) : []
+  return { ...rs, itemsV: 2, items: [...rs.items, ...add] }
 }
 
 /** 항목마다 개수 (자료가 없으면 0 → 화면에서 고를 수 없게) */
@@ -106,7 +158,9 @@ export function itemCounts(m: SiteModel): Record<ModelItem, number> {
     parcels: m.parcels.length,
     parks: m.parks.length,
     rivers: m.rivers.length + m.banks.length,
-    bridges: m.decks.length,
+    bridges: m.decks.filter((d) => d.kind !== 'under').length,
+    piers: m.decks.reduce((s, d) => s + d.piers.length, 0) || m.struct.filter((s) => s.item === 'piers').length,
+    underpass: m.decks.filter((d) => d.kind === 'under').length,
     rails: m.rails.length + m.platforms.length + m.platformRoofs.length,
     railTies: m.rails.reduce((s, r) => s + railTieCount(r, m.dims.railTieGap), 0),
     trees: m.trees.length,
@@ -130,8 +184,11 @@ export function itemCounts(m: SiteModel): Record<ModelItem, number> {
 export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
   const on = new Set(items)
   const keep = <T>(id: ModelItem, v: T[]): T[] => (on.has(id) ? v : [])
+  if (!on.has('underpass') && m.shut) m = shutUnderpass(m)
   return {
     ...m,
+    // 새 방식 구조물: 상판·난간·옹벽 / 기둥·교대 / 지하차도
+    struct: m.struct.filter((s) => on.has(s.item)),
     terrain: on.has('terrain') ? m.terrain : null,
     // 지붕 모양을 끄면 평평한 매스 (파라펫 없음)
     buildings: keep('buildings', on.has('roofs') ? m.buildings : m.buildings.map((b) => ({ ...b, roof: null }))),
@@ -153,7 +210,7 @@ export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
     rivers: keep('rivers', m.rivers),
     banks: keep('rivers', m.banks),
     // 다리·고가를 끄면 구조물만 빠지고 위 도로는 상판 높이 그대로 (roadAt)
-    decks: keep('bridges', m.decks),
+    decks: m.decks.filter((d) => on.has(d.kind === 'under' ? 'underpass' : 'bridges')),
     rails: keep('rails', m.rails),
     platforms: keep('rails', m.platforms),
     platformRoofs: keep('rails', m.platformRoofs),
@@ -180,5 +237,33 @@ export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
     yellowMarks: keep('marks', m.yellowMarks),
     hdPaths: keep('hdPaths', m.hdPaths),
     curbs: keep('curbs', m.curbs),
+  }
+}
+
+/** 지하차도를 끈 모형: 파낸 자리를 땅 높이 길로 덮고, 지하 길에 놓인 물건은 땅으로 */
+function shutUnderpass(m: SiteModel): SiteModel {
+  const under = new Set(m.samp.decks.flatMap((d, i) => (d.kind === 'under' ? [i] : [])))
+  const up = <T extends { lv?: number }>(o: T): T => (o.lv !== undefined && under.has(o.lv) ? { ...o, lv: undefined } : o)
+  return {
+    ...m,
+    terrain: m.shut!.terrain,
+    roads: [...m.roads, ...m.shut!.roads],
+    roadsOnDeck: m.roadsOnDeck.filter((o) => o.deck.kind !== 'under'),
+    stops: m.stops.map(up),
+    lamps: m.lamps.map(up),
+    crosswalks: m.crosswalks.map(up),
+    zebra: m.zebra.map(up),
+    safety: m.safety.map((s) => ({ ...s, poly: up(s.poly) })),
+    hatch: m.hatch.map(up),
+    signals: m.signals.map(up),
+    signs: m.signs.map(up),
+    poles: m.poles.map(up),
+    barriers: m.barriers.map(up),
+    bumps: m.bumps.map(up),
+    lanes: m.lanes.map(up),
+    marks: m.marks.map(up),
+    arrows: m.arrows.map(up),
+    yellowMarks: m.yellowMarks.map(up),
+    curbLv: m.curbLv?.map((l) => (l !== undefined && under.has(l) ? undefined : l)),
   }
 }

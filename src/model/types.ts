@@ -189,6 +189,8 @@ export type RenderLevel = 'light' | 'normal' | 'detail'
 export interface RenderModelSettings {
   level: RenderLevel
   items: string[]
+  /** 항목 목록 판 (2 = 다리·고가를 상판·기둥·지하차도로 나눈 뒤, 2026-12-22) */
+  itemsV?: number
   /** 렌더 재질 (2026-11-16): 사실적 + 무늬 / 사실적 단색 / 흰 모형 / 없음 — 없으면 'tex' */
   material?: 'tex' | 'flat' | 'white' | 'none'
   /** 지형 면에 브이월드 항공사진 입히기 */
