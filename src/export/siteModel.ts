@@ -245,6 +245,40 @@ function polysOf(g: Areal, f: (p: Position) => XY): Poly[] {
   return polys.map((p) => toPoly(p.map((r) => r.map(f)))).filter((p): p is Poly => !!p)
 }
 
+/** 조각 경계가 조금(tol m) 어긋난 것을 맞춤: 가까운 꼭짓점은 한 점으로, 다른 조각의 변에 가까운 꼭짓점은 그 변에도 넣음 → 합칠 때 틈이 남지 않게 */
+function weld(polys: Poly[], tol: number): Poly[] {
+  const nodes: XY[] = []
+  const snap = (p: XY): XY => {
+    for (const q of nodes) if (Math.hypot(p[0] - q[0], p[1] - q[1]) <= tol) return q
+    nodes.push(p)
+    return p
+  }
+  const snapped = polys.map((p) => ({ outer: p.outer.map(snap), holes: p.holes.map((h) => h.map(snap)) }))
+  const thread = (r: XY[]): XY[] => {
+    const out: XY[] = []
+    for (let i = 0; i < r.length; i++) {
+      const a = r[i]
+      const b = r[(i + 1) % r.length]
+      if (a === b) continue
+      out.push(a)
+      const dx = b[0] - a[0]
+      const dy = b[1] - a[1]
+      const L2 = dx * dx + dy * dy
+      const mid: { t: number; q: XY }[] = []
+      for (const q of nodes) {
+        if (q === a || q === b) continue
+        const t = ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / L2
+        if (t > 0 && t < 1 && Math.hypot(a[0] + t * dx - q[0], a[1] + t * dy - q[1]) <= tol) mid.push({ t, q })
+      }
+      for (const { q } of mid.sort((x, y) => x.t - y.t)) out.push(q)
+    }
+    return out
+  }
+  return snapped
+    .map((p) => ({ outer: thread(p.outer), holes: p.holes.map(thread).filter((h) => h.length >= 3) }))
+    .filter((p) => p.outer.length >= 3)
+}
+
 function bboxOf(r: XY[]): [number, number, number, number] {
   let a = Infinity
   let b = Infinity
@@ -543,12 +577,13 @@ function bridgeJoins(
   }
 }
 
-/** 고가 가지 끝 너머 접속 경사로: 끝 높이 h에서 경사 g로 0까지, 상판 폭 + 양옆 1m 띠 안의 땅을 높임 (sg를 바로 고침) */
-function approachRamps(sg: TerrainGrid, decks: Deck[], X0: number, Y0: number, g: number): void {
+/** 고가 접속 경사로 속의 흙: 경사로 윗면보다 0.5m 낮게, 가장자리에서 한 칸 반 안쪽 땅만 높임 — 겉은 막힌 경사로 상판이 그림 (sg를 바로 고침) */
+function approachRamps(sg: TerrainGrid, decks: Deck[], X0: number, Y0: number): void {
   for (const dk of decks)
     for (const ap of dk.approaches ?? []) {
-      const L = ap.h / Math.max(0.02, g)
-      const hw = ap.width / 2 + 1
+      const L = ap.L
+      const hw = ap.width / 2 - 1.5 * sg.cell
+      if (hw <= 0) continue
       const [tx, ty] = ap.tip
       const [ux, uy] = ap.dir
       const px = -uy
@@ -566,11 +601,10 @@ function approachRamps(sg: TerrainGrid, decks: Deck[], X0: number, Y0: number, g
           const y = sg.y0 - (r + 0.5) * sg.cell - Y0
           const along = (x - tx) * ux + (y - ty) * uy
           const cross = (x - tx) * px + (y - ty) * py
-          if (along < -sg.cell || along > L || Math.abs(cross) > hw) continue
-          if (deckAt(decks, x, y)) continue
+          if (along < 1.5 * sg.cell || along > L || Math.abs(cross) > hw) continue
           const k = r * sg.nx + c
           if (!Number.isFinite(sg.z[k])) continue
-          sg.z[k] += ap.h * (1 - Math.max(0, along) / L)
+          sg.z[k] += Math.max(0, ap.h * (1 - along / L) - 0.5)
         }
     }
 }
@@ -1127,8 +1161,23 @@ export async function buildSiteModel(
   const deckWalls = n
     ? n.walls.flatMap((w) => (w.geom.type === 'LineString' ? [w.geom.coordinates] : w.geom.coordinates).map((l) => ({ pts: l.map((p) => f(p)), h: w.h, top: w.top })))
     : []
+  const close = (r: XY[]) => [...r, r[0]]
+  const toTurf = (p: Poly) => turfPolygon([close(p.outer), ...p.holes.map(close)])
+  const fromGeom = (g: { type: string; coordinates: unknown }): Poly[] =>
+    (g.type === 'Polygon' ? [g.coordinates as Position[][]] : (g.coordinates as Position[][][])).map((q) => toPoly(q.map((r) => r.map(([x, y]) => [x, y] as XY)))).filter((p): p is Poly => !!p)
+  // 고가 조각 합치기: 자료가 한 고가를 여러 조각으로 나눠 그려 조각 이음매마다 벽이 섰음 (2026-12-22 동운고가)
+  const mergePolys = (polys: Poly[]): Poly[] => {
+    if (polys.length < 2) return polys
+    try {
+      const g = union(featureCollection(weld(polys, 0.3).map(toTurf)))
+      return g ? fromGeom(g.geometry).map((q) => ({ outer: q.outer, holes: q.holes.filter((r) => Math.abs(ringArea(r)) > 4) })) : polys
+    } catch {
+      return polys
+    }
+  }
   const decks = buildDecks(deckSrc, zAt, {
     onRoad,
+    merge: mergePolys,
     walls: deckWalls,
     hd: hdOff === null || hdOff === undefined ? [] : hdPts.map((q) => ({ x: q.x, y: q.y, z: q.z - hdOff - z0 })),
     hdDeck:
@@ -1167,7 +1216,7 @@ export async function buildSiteModel(
   // 그 앞 25m 안의 땅을 상판 높이에서 원래 땅 높이로 서서히(부드러운 곡선) 넘어가게. 원래 땅과 2.5m 넘게 다른 칸(밑을 지나는 둔치 길 등)은 그대로
   if (sg) bridgeJoins(sg, decks, X0, Y0, z0, zAt, onRoad, waterAt)
   // 고가 접속 경사로 (2026-12-03): 옹벽 사이 흙 경사로를 가지 끝 높이에서 경사로 내려오게 땅을 높임
-  if (sg) approachRamps(sg, decks, X0, Y0, dm.overGrade / 100)
+  if (sg) approachRamps(sg, decks, X0, Y0)
   const terrain = sg ? terrainSubset(sg, X0, Y0, z0, half) : null
   const { step, lines } = terrain ? contourLinesOf(terrain) : { step: 1, lines: [] }
   const roadAt = roadAtFn(decks, zAt)
@@ -1519,14 +1568,10 @@ export async function buildSiteModel(
   const curbs = h ? h.borders.flatMap((g) => linesOfGeom(g).flatMap((q) => clipLine(q, half))) : []
 
   // ── 상판 위 도로 면·인도를 따로 (상판 높이로 얹음 — 한 면에 섞으면 삼각형이 상판에서 땅으로 비스듬히 걸침)
-  const close = (r: XY[]) => [...r, r[0]]
-  const toTurf = (p: Poly) => turfPolygon([close(p.outer), ...p.holes.map(close)])
-  const fromGeom = (g: { type: string; coordinates: unknown }): Poly[] =>
-    (g.type === 'Polygon' ? [g.coordinates as Position[][]] : (g.coordinates as Position[][][])).map((q) => toPoly(q.map((r) => r.map(([x, y]) => [x, y] as XY)))).filter((p): p is Poly => !!p)
   // 도로 면마다 겹치는 상판을 한 번에 빼고(차), 상판마다 겹친 조각을 따로 (2026-11-16: 상판마다 되풀이해 빼면 1,500m 범위에서 117초 걸렸음)
-  const splitOnDecks = (polys: Poly[]): { ground: Poly[]; on: { poly: Poly; deck: Deck }[] } => {
-    if (!decks.length) return { ground: polys, on: [] }
-    const deckPolys = decks.flatMap((dk) => dk.polys.map((p) => ({ p, dk, b: bboxOf(p.outer) })))
+  const splitOnDecks = (polys: Poly[], over = decks): { ground: Poly[]; on: { poly: Poly; deck: Deck }[] } => {
+    if (!over.length) return { ground: polys, on: [] }
+    const deckPolys = over.flatMap((dk) => dk.polys.map((p) => ({ p, dk, b: bboxOf(p.outer) })))
     const ground: Poly[] = []
     const on: { poly: Poly; deck: Deck }[] = []
     for (const poly of polys) {
@@ -1560,7 +1605,11 @@ export async function buildSiteModel(
   const rs = splitOnDecks(roads)
   const roadsGround = rs.ground
   const roadsOnDeck = rs.on
-  const ws = splitOnDecks(walks)
+  // 고가차도 위에는 인도가 없음 — 고가 자리의 인도는 밑 길의 것이라 땅에 그대로 (2026-12-22, 예전엔 고가 위에 얹혔음)
+  const ws = splitOnDecks(
+    walks,
+    decks.filter((dk) => dk.kind === 'bridge'),
+  )
   const walksGround = ws.ground
   const walksOnDeck = ws.on
 
@@ -1724,7 +1773,7 @@ export function modelNotes(m: SiteModel, meta: { title: string; address: string;
       ? ([
           [
             '다리·고가',
-            `${m.decks.length}곳 (수치지도 ${m.decks.filter((d) => !/표준노드링크/.test(d.name) && !/자동/.test(d.sub)).length} · 표준노드링크 ${m.decks.filter((d) => /표준노드링크/.test(d.name)).length} · 도로가 물을 건너는 곳 자동 ${m.decks.filter((d) => /자동/.test(d.sub)).length}) — 교량은 양 끝 도로 높이를 곧게 이은 상판, 고가차도는 양 끝에서 경사 ${String(Math.round(m.dims.overGrade * 100) / 100)}%로 올라 ${String(Math.round(m.dims.overH * 100) / 100)}m 밑 높이 + 상판. 상판 두께·난간·교각 간격은 어림(실측 아님)`,
+            `${m.decks.filter((d) => !d.part).length}곳 (수치지도 ${m.decks.filter((d) => !d.part && !/표준노드링크/.test(d.name) && !/자동/.test(d.sub)).length} · 표준노드링크 ${m.decks.filter((d) => !d.part && /표준노드링크/.test(d.name)).length} · 도로가 물을 건너는 곳 자동 ${m.decks.filter((d) => !d.part && /자동/.test(d.sub)).length}) — 교량은 양 끝 도로 높이를 곧게 이은 상판, 고가차도는 양 끝에서 경사 ${String(Math.round(m.dims.overGrade * 100) / 100)}%로 올라 ${String(Math.round(m.dims.overH * 100) / 100)}m 밑 높이 + 상판. 상판 두께·난간·교각 간격은 어림(실측 아님)`,
           ],
         ] as [string, string][])
       : []),

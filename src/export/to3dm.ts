@@ -13,7 +13,7 @@ import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxe
 import type { AerialTex } from './aerialTexture'
 import { LAYER_MAT, MATERIAL_STYLES, materialSet, RENDER_HELP, TEX_FILE, texPath, texturesOf, type MaterialStyle, type MatId } from './renderMaterials'
 import { textureJpeg } from './textures'
-import { deckZ } from './bridges'
+import { belowAtFn, crossesUnder, deckZ, markUnder, underRoadZ } from './bridges'
 import { deckTris } from './bridgeMesh'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import { RAIL_KIND_LABEL } from '../lib/rail'
@@ -779,12 +779,14 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     // 도로 면은 매끈하게 다듬은 땅 위 (groundShape.ts), 다리·고가 위 조각은 그 상판 높이로
     drapedMesh(m.roads, 'roadSurf', '도로 면', 0.08)
     // 고가 밑도 도로 (상판 위 도로 면과 따로)
-    drapedMesh(
-      m.decks.filter((d) => d.kind === 'overpass').flatMap((d) => d.polys),
-      'roadSurf',
-      '고가 밑 도로 면',
-      0.08,
-    )
+    for (const d of m.decks) {
+      if (d.kind !== 'overpass') continue
+      Z = underRoadZ(d, m.zAt)
+      drapedMesh(d.polys, 'roadSurf', '고가 밑 도로 면', 0.08)
+      Z = m.zAt
+      drapedMesh(d.skirt ?? [], 'roadSurf', '고가 옆 도로 면', 0.08)
+    }
+    Z = m.zAt
     // 인도·보도 윗면은 좁고 길어 삼각형을 8m까지 (3m면 가는 띠가 잘게 쪼개져 파일이 몇 MB 커짐 — 2026-11-13 측정)
     addRaised(m.walks, 'walk', '인도 (15cm 단차)', WALK_EDGE)
     for (const o of m.roadsOnDeck) {
@@ -863,13 +865,20 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
 
     // ── 1:1,000 수치지도·정밀도로지도 디테일 (15-F)
     if (m.crosswalks.length || m.marks.length || m.hdPaths.length || m.lanes.length || m.trees.length || m.fences.length || m.stops.length || m.lamps.length || m.curbs.length) await step('디테일 (차선·횡단보도·연석 등)', 0.56)
-    // 도로 위 디테일은 다리·고가 위면 상판 높이로
-    Z = m.roadAt
+    // 보도·횡단보도·교통섬은 고가 위에 없음 → 고가 자리면 밑 땅에 (2026-12-22)
+    const below = belowAtFn(m.samp.decks, m.zAt)
+    Z = below
     addRaised(m.hdPaths, 'hdPath', '보도 면 (15cm 단차)', WALK_EDGE)
     // 횡단보도: 줄무늬 (줄무늬를 못 만든 것은 면 그대로)
     drapedMesh(m.zebra.length ? m.zebra : m.crosswalks, 'crosswalk', '횡단보도 줄무늬', R + 0.03, Math.min(DRAPE_EDGE, 3))
-    drapedMesh(m.marks, 'mark', '노면표시', R + 0.04, Math.min(DRAPE_EDGE, 3))
-    drapedMesh(m.arrows, 'mark', '노면표시 화살표·마름모', R + 0.04, 3)
+    // 도로 위 표시·차선은 다리·고가 위면 상판 높이로, 고가를 가로지르는 밑 길의 것은 땅에
+    const under = (p: Poly) => markUnder(m.samp.decks, p)
+    for (const low of [false, true]) {
+      Z = low ? below : m.roadAt
+      drapedMesh(m.marks.filter((p) => under(p) === low), 'mark', '노면표시', R + 0.04, Math.min(DRAPE_EDGE, 3))
+      drapedMesh(m.arrows.filter((p) => under(p) === low), 'mark', '노면표시 화살표·마름모', R + 0.04, 3)
+    }
+    Z = below
     // 교통섬·안전지대·어린이보호구역
     addRaised(
       m.safety.filter((s) => s.kind === 'island').map((s) => s.poly),
@@ -883,6 +892,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       for (const s of m.safety) if (s.kind === 'island') for (const r of [s.poly.outer, ...s.poly.holes]) addRibbon(mb, r, 0.3, R + H + 0.01, true)
       addMeshObj(mb, 'island', '교통섬 연석', {}, [150, 147, 140], 'curb')
     }
+    Z = m.roadAt
     {
       const mb = newMesh()
       addDraped(mb, m.hatch, R + 0.03, 3)
@@ -894,6 +904,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       addDraped(mb, m.yellowMarks, R + 0.03, 3)
       addMeshObj(mb, 'safetyPaint', '정차금지지대 (노란 테두리·빗금)')
     }
+    Z = below
     drapedMesh(
       m.safety.filter((s) => s.kind === 'school').map((s) => s.poly),
       'schoolZone',
@@ -901,6 +912,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       R + 0.015,
       Math.min(DRAPE_EDGE, 3),
     )
+    Z = m.roadAt
     // 연석: 폭 20cm 띠 (윗면 + 양옆)
     if (m.curbs.length) {
       const mb = newMesh()
@@ -917,9 +929,12 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       const ls = m.lanes.filter((l) => l.color === color)
       if (!ls.length) continue
       const mb = newMesh()
-      for (const l of ls)
+      for (const l of ls) {
+        Z = crossesUnder(m.samp.decks, l.pts) ? below : m.roadAt
         for (const line of l.double ? [offsetLine(l.pts, m.dims.laneDouble / 2), offsetLine(l.pts, -m.dims.laneDouble / 2)] : [l.pts])
           for (const seg of l.dashed ? dashesOf(line, m.dims.dashOn, m.dims.dashOff) : [line]) addRibbon(mb, seg, m.dims.laneW, R + 0.03)
+      }
+      Z = m.roadAt
       const key = color === 'yellow' ? 'laneYellow' : color === 'blue' ? 'laneBlue' : 'laneWhite'
       addMeshObj(mb, key, `차선 ${ls.length}줄`)
     }
@@ -1003,7 +1018,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       }
     }
     for (const st of m.stops) {
-      const z0 = m.roadAt(st.x, st.y) + R + H
+      const z0 = below(st.x, st.y) + R + H
       const boxes = shelterBoxes(st.x, st.y, st.along, st.toRoad, m.dims)
       const label = [st.name, st.use].filter(Boolean).join(' · ') || '정류장'
       const user = { 이름: st.name, 용도: st.use }
@@ -1040,7 +1055,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     }
     if (m.signals.length) {
       const mb = newMesh()
-      for (const s of m.signals) addBoxes(mb, signalBoxes(s, m.dims), m.roadAt(s.x, s.y) + R)
+      for (const s of m.signals) addBoxes(mb, signalBoxes(s, m.dims), below(s.x, s.y) + R)
       addMeshObj(mb, 'signal', `신호등 ${m.signals.length}개 (차량 ${m.signals.filter((s) => s.vehicle).length} · 보행 ${m.signals.filter((s) => !s.vehicle).length})`)
     }
     if (m.signs.length) {

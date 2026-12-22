@@ -42,7 +42,7 @@ export function drapeCountsOf(m: SiteModel): DrapeCounts {
   const one = (ps: Poly[]): Poly[][] => [ps]
   const src: Record<DrapeKey, [Poly[][], number]> = {
     roads: [one(m.roads), DE],
-    overpass: [one(m.decks.filter((d) => d.kind === 'overpass').flatMap((d) => d.polys)), DE],
+    overpass: [m.decks.filter((d) => d.kind === 'overpass').flatMap((d) => [d.polys, d.skirt ?? []]).filter((q) => q.length), DE],
     walks: [one(m.walks), WALK_EDGE],
     roadsOnDeck: [m.roadsOnDeck.map((o) => [o.poly]), DE],
     walksOnDeck: [m.walksOnDeck.map((o) => [o.poly]), WALK_EDGE],

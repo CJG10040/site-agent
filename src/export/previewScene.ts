@@ -8,7 +8,7 @@ import { dashesOf, densify, offsetLine, triangulate, type Poly, type SiteModel, 
 import { gableGeometry, parapetGeometry } from './roofs'
 import { WALK_EDGE } from './streetDetail'
 import { SHAPE_LABEL, treeShapeTris, type TreeShape } from './trees'
-import { deckZ } from './bridges'
+import { belowAtFn, crossesUnder, deckZ, markUnder, underRoadZ } from './bridges'
 import { deckTris } from './bridgeMesh'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import type { PreviewItem, PreviewMat, PreviewSpec } from './previewMesh'
@@ -147,12 +147,20 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   Z = (x, y) => m.waterAt(x, y) ?? m.zAt(x, y)
   layer(m.rivers.flatMap((a) => a.polys), COLORS.river, 0, '하천 물', Math.min(edge, 4))
   Z = m.zAt
-  layer(
-    [...m.roads, ...m.decks.filter((d) => d.kind === 'overpass').flatMap((d) => d.polys)],
-    COLORS.road,
-    0.08,
-    '도로 면',
-  )
+  {
+    const out: number[] = []
+    drapedPolys(m.roads, 0.08, edge, out)
+    // 고가 밑도 도로
+    for (const d of m.decks) {
+      if (d.kind !== 'overpass') continue
+      Z = underRoadZ(d, m.zAt)
+      drapedPolys(d.polys, 0.08, edge, out)
+      Z = m.zAt
+      drapedPolys(d.skirt ?? [], 0.08, edge, out)
+    }
+    Z = m.zAt
+    addMesh(out, COLORS.road, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, '도로 면')
+  }
   {
     // 다리·고가 위 도로 면 (상판 높이)
     const out: number[] = []
@@ -239,8 +247,9 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     Z = (x, y) => deckZ(o.deck, x, y)
     raised([o.poly], COLORS.walk, '인도 (다리 위)', WALK_EDGE)
   }
-  // 도로 위 디테일은 다리·고가 위면 상판 높이로
-  Z = m.roadAt
+  // 보도·교통섬·횡단보도는 고가 위에 없음 → 고가 자리면 밑 땅에 (2026-12-22)
+  const below = belowAtFn(m.samp.decks, m.zAt)
+  Z = below
   raised(m.hdPaths, COLORS.hdPath, '보도 면', WALK_EDGE)
   raised(
     m.safety.filter((s) => s.kind === 'island').map((s) => s.poly),
@@ -253,8 +262,18 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     addMesh(rim, '#96938c', { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }, '교통섬 연석')
   }
   layer(m.zebra.length ? m.zebra : m.crosswalks, COLORS.crosswalk, R + 0.03, '횡단보도 줄무늬', 3)
-  layer(m.marks, COLORS.mark, R + 0.04, '노면표시', Math.min(edge, 3))
-  layer(m.arrows, COLORS.mark, R + 0.04, '노면표시 화살표', 3)
+  // 도로 위 표시·차선은 다리·고가 위면 상판 높이로, 고가를 가로지르는 밑 길의 것은 땅에
+  const flat = (polys: Poly[], name: string, e: number) => {
+    const out: number[] = []
+    for (const p of polys) {
+      Z = markUnder(m.samp.decks, p) ? below : m.roadAt
+      drapedPolys([p], R + 0.04, e, out)
+    }
+    Z = below
+    addMesh(out, COLORS.mark, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name)
+  }
+  flat(m.marks, '노면표시', Math.min(edge, 3))
+  flat(m.arrows, '노면표시 화살표', 3)
   layer(
     m.safety.filter((s) => s.kind === 'school').map((s) => s.poly),
     COLORS.school,
@@ -262,6 +281,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     '어린이보호구역',
     Math.min(edge, 3),
   )
+  Z = m.roadAt
   {
     const out: number[] = []
     drapedPolys(m.hatch, R + 0.03, 3, out)
@@ -279,9 +299,12 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     }
     addMesh(out, COLORS.curb, { side: DOUBLE }, '연석')
     const lanes: Record<'white' | 'yellow' | 'blue', number[]> = { white: [], yellow: [], blue: [] }
-    for (const l of m.lanes)
+    for (const l of m.lanes) {
+      Z = crossesUnder(m.samp.decks, l.pts) ? below : m.roadAt
       for (const line of l.double ? [offsetLine(l.pts, m.dims.laneDouble / 2), offsetLine(l.pts, -m.dims.laneDouble / 2)] : [l.pts])
         for (const seg of l.dashed ? dashesOf(line, m.dims.dashOn, m.dims.dashOff) : [line]) ribbonTris(seg, m.dims.laneW, R + 0.03, lanes[l.color])
+    }
+    Z = m.roadAt
     const lo = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }
     addMesh(lanes.white, COLORS.laneWhite, lo, '차선 (흰색)')
     addMesh(lanes.yellow, COLORS.laneYellow, lo, '차선 (황색)')
@@ -405,7 +428,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     const glass: number[] = []
     for (const st of m.stops) {
       const bs = shelterBoxes(st.x, st.y, st.along, st.toRoad, m.dims)
-      const g = z(st.x, st.y) + R + H
+      const g = below(st.x, st.y) + R + H
       boxTris(
         bs.filter((b) => b.part !== 'glass'),
         g,
@@ -427,7 +450,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     for (const p of m.poles) boxTris(poleBoxes(p, m.dims), z(p.x, p.y) + R, pole)
     addMesh(pole, COLORS.pole, {}, '지주')
     const sig: number[] = []
-    for (const s of m.signals) boxTris(signalBoxes(s, m.dims), z(s.x, s.y) + R, sig)
+    for (const s of m.signals) boxTris(signalBoxes(s, m.dims), below(s.x, s.y) + R, sig)
     addMesh(sig, COLORS.signal, {}, '신호등')
     const sc: Record<SignColor, number[]> = { red: [], yellow: [], white: [], blue: [] }
     for (const s of m.signs) {
