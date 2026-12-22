@@ -1,4 +1,4 @@
-// ⑩ 3D 모형 '어림 치수' 칸 (2026-11-17 사용자 요청: 어림으로 넣는 모든 치수를 고칠 수 있게, 기본값은 그대로).
+// ⑩ 3D 모형 '모형 설정' 판의 '어림 치수' 묶음 (2026-11-17 사용자 요청: 어림으로 넣는 모든 치수를 고칠 수 있게, 기본값은 그대로).
 // 인터뷰: 묶음별로 접어 두고, 고친 값은 색으로, 칸마다·묶음마다 '기본값'. 프로젝트마다 저장 + '내 기본값'(이 브라우저, 새 프로젝트가 이 값으로 시작).
 
 import { RotateCcw } from 'lucide-react'
@@ -57,8 +57,7 @@ export default function ModelDimsPanel({ value, onChange, disabled }: Props) {
   const sameAsUser = JSON.stringify(changedDims(dimsOf(user))) === JSON.stringify(changed)
 
   return (
-    <section className="model-dims">
-      <h3>어림 치수</h3>
+    <div className="model-dims">
       <p className="muted small">
         자료에 없어 어림으로 넣는 치수입니다. 고치면 이 프로젝트의 렌더링 모델·미리보기·라이노 파일에 들어갑니다(하천·다리 묶음의 땅 모양은 콘타 모형에도).{' '}
         {nChanged ? <strong>고친 것 {nChanged}개</strong> : '지금은 모두 기본값'}
@@ -147,6 +146,6 @@ export default function ModelDimsPanel({ value, onChange, disabled }: Props) {
           </details>
         )
       })}
-    </section>
+    </div>
   )
 }

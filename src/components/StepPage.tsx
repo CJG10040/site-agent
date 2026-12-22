@@ -25,7 +25,7 @@ export interface SideView {
   eager?: boolean
 }
 
-interface Props {
+export interface StepPageProps {
   /** 단계 번호 '06' */
   num: string
   title: string
@@ -54,7 +54,7 @@ const HELP = 'help'
 
 const SideContext = createContext<(id: string, el: HTMLElement) => void>(() => undefined)
 
-/** 본문 안에서 판을 여는 글 단추 (예: '값 넣기') — 단추가 있는 판의 id를 넘김 */
+/** 본문·안내 안에서 판을 여는 글 단추 (예: '값 넣기') — 단추가 있는 판의 id를 넘김 ('help' = 이 단계 설명) */
 export function OpenSide({ id, children }: { id: string; children: ReactNode }) {
   const open = useContext(SideContext)
   return (
@@ -64,7 +64,7 @@ export function OpenSide({ id, children }: { id: string; children: ReactNode }) 
   )
 }
 
-export default function StepPage({ num, title, className = '', help, aside, notices, bar, barDirty, under, views = [], scrollRef, map, children }: Props) {
+export default function StepPage({ num, title, className = '', help, aside, notices, bar, barDirty, under, views = [], scrollRef, map, children }: StepPageProps) {
   const all: SideView[] = help ? [...views, { id: HELP, label: '이 단계 설명', body: () => <div className="side-help">{help}</div> }] : views
   const [open, setOpen] = useState<string | null>(null)
   /** 한 번 연 판은 닫아도 붙여 둠 */
@@ -101,7 +101,7 @@ export default function StepPage({ num, title, className = '', help, aside, noti
           )}
           {aside && <div className="step-aside">{aside}</div>}
         </header>
-        {notices}
+        <SideContext.Provider value={show}>{notices}</SideContext.Provider>
         {(bar || views.length > 0 || under) && (
           <div className="step-sticky">
             {(bar || views.length > 0) && (

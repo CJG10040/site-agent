@@ -1,18 +1,23 @@
 // ⑩ 3D 모형 (2026-11-12 사용자 요청: 3D 모형 관련을 목차에서 따로). 렌더링 모델(실제 크기 .3dm·DXF)과 콘타 모형(15-B)을 만드는 작업대.
 // 분석 단계(①~⑨)와 따로 '모형 만들기' 목차로 나눈다. 1:1,000 수치지도·정밀도로지도 올리기도 여기서 열 수 있다.
+// 2026-12-22 화면 정리: 작업대가 화면의 주인공. 가끔 쓰는 설계안 올리기·필지 바닥 파일·자료(지붕·나무·수치지도)는 옆 판에, '파일에 든 것'은 단계 설명 안에.
+// 해야 할 일(다시 올리기·환경 다시 계산·아직 수집 전)은 숨기지 않고 위 안내에.
 
-import { lazy, Suspense, useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import DesignSchemes from '../components/DesignSchemes'
-import NgiiUpload from '../components/NgiiUpload'
+import ModelWorkbench from '../components/ModelWorkbench'
+import NgiiUpload, { type NgiiStatus } from '../components/NgiiUpload'
 import EnvStaleNotice from '../components/EnvStaleNotice'
 import ScenarioPicker from '../components/ScenarioPicker'
 import RoofLookup from '../components/RoofLookup'
+import StepPage, { OpenSide, SideGroup, type SideView } from '../components/StepPage'
 import TreePanel from '../components/TreePanel'
 import { diagramDataOf } from '../diagrams/dataCache'
 import { projectDims } from '../export/modelDims'
 import { collectedDate } from '../diagrams/render'
 import { defaultHalfIn, halfRangeFor } from '../export/modelBuild'
 import { DXF_LAYERS } from '../export/toDxf'
+import { changedSources } from '../model/modelSettingsDiff'
 import { nowIso } from '../model/project'
 import { lawCtxOf } from '../law/envelopeData'
 import type { Project } from '../model/types'
@@ -21,9 +26,6 @@ import { NGII_READER_V } from '../sources/ngiiMap'
 import { pickState, pickText } from '../model/sourcePick'
 import type { ApiKeys } from '../sources/keys'
 import type { VWorldConfig } from '../sources/vworld'
-
-// 작업대·3D 미리보기는 이 화면을 열 때만 불러옴
-const ModelWorkbench = lazy(() => import('../components/ModelWorkbench'))
 
 interface Props {
   project: Project
@@ -58,115 +60,176 @@ export default function ModelStep({ project, update, config, keys, onGoData, onG
   const mixed = ps.ctx.cover1000.length > 0 && ps.ctx.cover5000.length > 0
   const old5000 = ps.ctx.old5000
 
-  return (
-    <div className="form-page wide model-page">
-      <header className="form-head">
-        <p className="eyebrow">10 3D 모형</p>
-        <h2>렌더링 모델과 콘타 모형 만들기</h2>
-        <p className="muted">
-          수집한 자료로 대지 주변을 3D로 만들어 라이노(.3dm)·DXF로 내려받습니다. 돌려 보며 무엇이 들어가는지·파일이 얼마나 클지 확인한 뒤 받으세요. 대지 중심 = 원점(m, 위쪽 = 북), 높이 0 = 대지 중심
-          지면입니다.
-        </p>
-        <ScenarioPicker project={project} update={update} />
-        <EnvStaleNotice project={project} update={update} />
-      </header>
+  /** 옆 판에 숨은 '수치지도 올리기'가 하는 일 (자료 폴더에서 스스로 넣기 등) */
+  const [ngii, setNgii] = useState<NgiiStatus>({ busy: null, msg: null, todo: null })
+  const ch = changedSources(project)
+  const chN = ch.roof.length + ch.trees.length
+  const designN = (project.designs ?? []).length
 
-      {!data ? (
-        <p className="notice">
-          대지가 정해지지 않았습니다.{' '}
-          <button type="button" className="link-btn" onClick={onGoSite}>
-            ③ 대지 정하기
-          </button>
-        </p>
-      ) : (
+  const page = { num: '10 3D 모형', title: '렌더링 모델과 콘타 모형 만들기', help: <ModelHelp /> }
+
+  if (!data)
+    return (
+      <StepPage
+        {...page}
+        notices={
+          <div className="notice">
+            <p>대지가 정해지지 않았습니다.</p>
+            <button type="button" className="btn small" onClick={onGoSite}>
+              대지 정하러 가기
+            </button>
+          </div>
+        }
+      >
+        {null}
+      </StepPage>
+    )
+
+  const notices = (
+    <>
+      <EnvStaleNotice project={project} update={update} />
+      {!project.collectedAt && (
+        <div className="notice">
+          <p>
+            아직 공간정보를 수집하지 않아 건물·도로가 비어 있을 수 있습니다.{' '}
+            <button type="button" className="link-btn" onClick={onGoData}>
+              ④ 공간정보 수집
+            </button>
+          </p>
+        </div>
+      )}
+      {(old1000 || oldHd || old5000) && (
+        <div className="notice">
+          <p>
+            예전에 올린 파일이 있습니다 — 원본 파일은 저장하지 않아 <strong>다시 올려야</strong> 새로 읽는 것이 들어갑니다.
+            {old1000 && ' 1:1,000 수치지도: 교량·고가차도, 하천 물·둔치 구분 (더 예전 것이면 교통섬·안전지대·보도 단차도).'}
+            {oldHd && ' 정밀도로지도: 신호등·표지판·지주·방호시설·과속방지턱 (화살표 진행 방향은 다시 올리지 않아도 중앙선으로 맞춤).'}
+            {old5000 && ' 1:5,000 수치지도: 교량·고가차도, 하천 물·둔치 구분 (더 예전 것이면 도로중심선·교통섬·담장·하천 면도).'} <OpenSide id="sources">같은 파일 다시 올리기</OpenSide>
+          </p>
+        </div>
+      )}
+      {ngii.busy && <p className="loading">수치지도·정밀도로지도: {ngii.busy}…</p>}
+      {ngii.msg && !ngii.busy && <p className={`notice small ${ngii.msg.kind === 'error' ? 'error' : 'ok'}`}>{ngii.msg.text}</p>}
+      {ngii.todo && (
+        <div className="notice">
+          <p>
+            {ngii.todo} <OpenSide id="sources">다시 올리기</OpenSide>
+          </p>
+        </div>
+      )}
+    </>
+  )
+
+  const views: SideView[] = [
+    {
+      id: 'designs',
+      label: '설계안',
+      badge: designN || null,
+      tip: '라이노에서 그린 안 올리기·위치 맞추기 · 필지 바닥 파일 받기',
+      body: () => <DesignSchemes project={project} update={update} data={data} />,
+    },
+    {
+      id: 'sources',
+      label: '자료',
+      title: '모형에 쓰는 자료',
+      badge: chN || null,
+      changed: true,
+      tip: chN ? `바꾼 것: ${[...ch.roof, ...ch.trees].join(', ')}` : '들어간 자료 · 지붕 모양 · 나무 · 수치지도 올리기',
+      // 자료 폴더에서 도엽을 스스로 넣는 일이 있어 처음부터 붙여 둠
+      eager: true,
+      body: () => (
         <>
-          <section className="block model-sources">
-            <h3>모형에 쓰는 자료</h3>
-            <ul className="small">
+          <ul className="small model-sources">
+            <li>
+              <strong>건물·도로·필지·공원</strong> {project.collectedAt ? `④ 공간정보 (${collectedDate(project)} 수집)` : '아직 수집 전'}
+            </li>
+            <li>
+              <strong>수치지도</strong>{' '}
+              {sheets.length
+                ? `${n1000 ? `1:1,000 ${n1000}도엽` : ''}${n1000 && n5000 ? ' + ' : ''}${n5000 ? `1:5,000 ${n5000}도엽` : ''} — 건물 측량 도형·층수, 대지 주변 2m 지형${n1000 ? ', 가로수·정류장·가로등·횡단보도·담장' : ''}`
+                : '없음 — 지형은 10m 격자, 건물은 브이월드'}
+            </li>
+            {mixed && (
               <li>
-                건물·도로·필지·공원: {project.collectedAt ? `④ 공간정보 (${collectedDate(project)} 수집)` : '아직 수집 전 — 건물·도로가 비어 있을 수 있음'}
-                {!project.collectedAt && (
-                  <>
-                    {' '}
-                    <button type="button" className="link-btn" onClick={onGoData}>
-                      ④ 공간정보 수집
-                    </button>
-                  </>
-                )}
+                <strong>1:1,000·1:5,000이 겹치는 곳</strong> 지형 {pickText(ps, 'contour')}, 건물 {pickText(ps, 'bldg')}, 가로수 {pickText(ps, 'tree')} 등 —{' '}
+                <button type="button" className="link-btn" onClick={onGoData}>
+                  ④ 항목별로 쓸 자료
+                </button>
+                에서 바꿈
               </li>
-              <li>
-                수치지도: {sheets.length ? `${n1000 ? `1:1,000 ${n1000}도엽` : ''}${n1000 && n5000 ? ' + ' : ''}${n5000 ? `1:5,000 ${n5000}도엽` : ''} — 건물 측량 도형·층수, 대지 주변 2m 지형${n1000 ? ', 가로수·정류장·가로등·횡단보도·담장' : ''}` : '없음 — 지형은 10m 격자, 건물은 브이월드'}
-              </li>
-              {mixed && (
-                <li>
-                  1:1,000·1:5,000이 겹치는 곳: 지형 {pickText(ps, 'contour')}, 건물 {pickText(ps, 'bldg')}, 가로수 {pickText(ps, 'tree')} 등 —{' '}
-                  <button type="button" className="link-btn" onClick={onGoData}>
-                    ④ 항목별로 쓸 자료
-                  </button>
-                  에서 바꿈
-                </li>
-              )}
-              <li>정밀도로지도: {hdSections.length ? `구간 ${hdSections.length}개 — 차선·노면표시·연석·보도 면` : '없음'}</li>
-            </ul>
-            {(old1000 || oldHd || old5000) && (
-              <p className="notice">
-                예전에 올린 파일이 있습니다 — 원본 파일은 저장하지 않아 <strong>다시 올려야</strong> 새로 읽는 것이 들어갑니다.
-                {old1000 && ' 1:1,000 수치지도: 교량·고가차도, 하천 물·둔치 구분 (더 예전 것이면 교통섬·안전지대·보도 단차도).'}
-                {oldHd && ' 정밀도로지도: 신호등·표지판·지주·방호시설·과속방지턱 (화살표 진행 방향은 다시 올리지 않아도 중앙선으로 맞춤).'}
-                {old5000 && ' 1:5,000 수치지도: 교량·고가차도, 하천 물·둔치 구분 (더 예전 것이면 도로중심선·교통섬·담장·하천 면도).'} 아래 '올리기'에서 같은 파일을 다시 끌어다 놓으세요.
-              </p>
             )}
-            <details open={old1000 || oldHd || old5000 || undefined}>
-              <summary className="small">수치지도·정밀도로지도 올리기 (④ 공간정보와 같은 칸)</summary>
-              <NgiiUpload project={project} update={update} config={config} />
-            </details>
-            <RoofLookup project={project} update={update} keys={keys} data={data} />
-            <TreePanel project={project} update={update} data={data} config={config} />
-          </section>
+            <li>
+              <strong>정밀도로지도</strong> {hdSections.length ? `구간 ${hdSections.length}개 — 차선·노면표시·연석·보도 면` : '없음'}
+            </li>
+          </ul>
+          <SideGroup id="model:roof" title="지붕 모양" changed={ch.roof} note="건축물대장에서 지붕 구조 받기">
+            {() => <RoofLookup project={project} update={update} keys={keys} data={data} />}
+          </SideGroup>
+          <SideGroup id="model:trees" title="나무" changed={ch.trees} note="가로수 규칙 · 지도에서 심기">
+            {() => <TreePanel project={project} update={update} data={data} config={config} />}
+          </SideGroup>
+          <h4>수치지도·정밀도로지도 올리기</h4>
+          <p className="muted small">④ 공간정보의 '정밀 자료'와 같은 칸입니다.</p>
+          <NgiiUpload project={project} update={update} config={config} onStatus={setNgii} />
+        </>
+      ),
+    },
+  ]
 
-          <DesignSchemes project={project} update={update} data={data} />
+  return (
+    <ModelWorkbench
+      page={{ ...page, aside: <ScenarioPicker project={project} update={update} compact />, notices }}
+      views={views}
+      data={data}
+      baseName={baseName}
+      meta={meta}
+      vworldKey={config.key}
+      halfRange={halfRange}
+      initialHalf={defaultHalfIn(halfRange)}
+      onExported={() =>
+        update((d) => {
+          d.modelExportedAt = nowIso()
+        })
+      }
+      render={project.renderModel}
+      onRender={(r) =>
+        update((d) => {
+          d.renderModel = r
+        })
+      }
+      modelDims={projectDims(project)}
+      law={lawCtxOf(project)}
+      onModelDims={(v) =>
+        update((d) => {
+          if (Object.keys(v).length) d.modelDims = v
+          else delete d.modelDims
+          // 예전 하천 깊이 막대 값은 이제 어림 치수 안에 (2026-11-18)
+          delete d.riverDepth
+        })
+      }
+      contour={project.contour}
+      onContour={(c) =>
+        update((d) => {
+          d.contour = c
+        })
+      }
+    />
+  )
+}
 
-          <Suspense fallback={<p className="loading">작업대 불러오는 중…</p>}>
-            <ModelWorkbench
-              asPage
-              data={data}
-              baseName={baseName}
-              meta={meta}
-              vworldKey={config.key}
-              halfRange={halfRange}
-              initialHalf={defaultHalfIn(halfRange)}
-              onExported={() =>
-                update((d) => {
-                  d.modelExportedAt = nowIso()
-                })
-              }
-              render={project.renderModel}
-              onRender={(r) =>
-                update((d) => {
-                  d.renderModel = r
-                })
-              }
-              modelDims={projectDims(project)}
-              law={lawCtxOf(project)}
-              onModelDims={(v) =>
-                update((d) => {
-                  if (Object.keys(v).length) d.modelDims = v
-                  else delete d.modelDims
-                  // 예전 하천 깊이 막대 값은 이제 어림 치수 안에 (2026-11-18)
-                  delete d.riverDepth
-                })
-              }
-              contour={project.contour}
-              onContour={(c) =>
-                update((d) => {
-                  d.contour = c
-                })
-              }
-            />
-          </Suspense>
-
-          <details className="block">
-            <summary className="small">파일에 든 것</summary>
+/** 제목 옆 물음표: 이 단계가 하는 일 + 파일에 든 것 */
+function ModelHelp() {
+  return (
+    <>
+      <p>
+        수집한 자료로 대지 주변을 3D로 만들어 라이노(.3dm)·DXF로 내려받습니다. 범위를 고르고 <strong>모형 생성</strong>을 누른 뒤, 돌려 보며 무엇이 들어갔는지·파일이 얼마나 클지 확인하고 받으세요.
+      </p>
+      <p>
+        대지 중심 = 원점(m, 위쪽 = 북), 높이 0 = 대지 중심 지면입니다. 범위는 주변 조사 반경까지 고를 수 있습니다. <strong>콘타 모형</strong>은 같은 땅을 우드락·폼보드 판으로 쌓게 잘라 주는 도면입니다.
+      </p>
+      <SideGroup id="model:file" title="파일에 든 것" note="레이어·재질·DXF">
+        {() => (
+          <div className="model-file">
             <p className="small">
               <strong>.3dm</strong> (레이어 이름 한글): 지형 면(메시)·등고선·계곡선, 건물(주변·층수 모름, 대지 안 기존 건물은 지붕·파라펫까지 꺼진 레이어로), 보는 설계안(올린 매스 그대로), ⑪ 법규 검토에서 정한 건축 가능 영역('법규_가능영역' 레이어 — 처음엔 꺼 둠, 단마다 메시 — 참고용, 바닥 = 대지 중심 지면 높이), 도로 면·도로중심선, 필지, 공원·녹지, 하천, 대지 경계. 1:1,000
               수치지도·정밀도로지도를 올렸으면 가로수(수관·줄기)·정류장 쉘터·가로등·횡단보도·담장·가드레일·차선(색·겹선·점선)·노면표시·연석·보도 면까지. 땅에 놓이는 선·면은 지형 높이를
@@ -174,7 +237,7 @@ export default function ModelStep({ project, update, config, keys, onGoData, onG
               어림입니다(층수 모르면 발자국만).
             </p>
             <p className="small">
-              <strong>렌더 재질</strong>: 작업대에서 고른 방식대로 레이어마다 <code>SA_</code>로 시작하는 라이노 PBR 재질(색·거칠기·금속감·투명도)을 붙입니다. '사실적 + 무늬'는 앱이 그린
+              <strong>렌더 재질</strong>: '모형 설정'에서 고른 방식대로 레이어마다 <code>SA_</code>로 시작하는 라이노 PBR 재질(색·거칠기·금속감·투명도)을 붙입니다. '사실적 + 무늬'는 앱이 그린
               아스팔트·보도블록·잔디·땅·콘크리트 무늬 이미지를 파일 안에 넣고, 메시마다 실제 크기 UV를 적어 엔스케이프·D5에서 무늬 크기가 맞습니다. 항공사진을 고르면 지형 면에 브이월드
               위성영상을 입힙니다(출처: 브이월드).
             </p>
@@ -191,9 +254,9 @@ export default function ModelStep({ project, update, config, keys, onGoData, onG
                 ))}
               </tbody>
             </table>
-          </details>
-        </>
-      )}
-    </div>
+          </div>
+        )}
+      </SideGroup>
+    </>
   )
 }
