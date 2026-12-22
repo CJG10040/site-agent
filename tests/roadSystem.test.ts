@@ -171,7 +171,8 @@ describe('켜고 끄기', () => {
   test('미리보기와 라이노 파일에 구조물이 똑같이 들어가고 빠짐', async () => {
     for (const off of [null, 'piers', 'underpass', 'bridges']) {
       const f = filterModel(m, off ? ALL.filter((i) => i !== off) : ALL)
-      const want = new Set(m.struct.filter((s) => s.item !== off).map((s) => s.name))
+      // 다리·고가를 끄면 밑기둥도 함께
+      const want = new Set(m.struct.filter((s) => s.item !== off && !(off === 'bridges' && s.item === 'piers')).map((s) => s.name))
       const all = new Set(m.struct.map((s) => s.name))
       const a = new Set(names(f).filter((n) => all.has(n)))
       const b = new Set((await rhinoNames(f)).filter((n) => all.has(n)))
@@ -237,5 +238,10 @@ describe('물건의 층', () => {
     expect(deckLane.every((l) => at(l) === 'overpass')).toBe(true)
     expect(turn.length).toBeGreaterThan(0)
     expect(turn.every((l) => at(l) === 'ground')).toBe(true)
+    // 다리·고가를 끄면 상판 위 차선·도로 면은 빠지고, 밑 네거리의 선은 남음
+    const off = filterModel(x, ALL.filter((i) => i !== 'bridges'))
+    expect(off.lanes).toEqual(turn)
+    expect(x.roadsOnDeck.some((o) => o.deck.kind === 'overpass')).toBe(true)
+    expect(off.roadsOnDeck.some((o) => o.deck.kind !== 'under')).toBe(false)
   })
 })

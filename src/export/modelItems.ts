@@ -104,7 +104,7 @@ export const MODEL_ITEMS: { id: ModelItem; label: string; level: RenderLevel; un
   { id: 'parcels', label: '필지', level: 'normal', unit: '필', group: 'ground' },
   { id: 'parks', label: '공원·녹지', level: 'normal', unit: '곳', group: 'green' },
   { id: 'rivers', label: '하천 (물·둔치)', level: 'normal', unit: '곳', group: 'green' },
-  { id: 'bridges', label: '다리·고가 (상판·난간)', level: 'normal', unit: '곳', group: 'bridge' },
+  { id: 'bridges', label: '다리·고가 (끄면 위에 놓인 길·기둥도 빠짐)', level: 'normal', unit: '곳', group: 'bridge' },
   { id: 'piers', label: '기둥·교대', level: 'normal', unit: '개', group: 'bridge' },
   { id: 'underpass', label: '지하차도 (끄면 땅 높이 길로 덮음)', level: 'normal', unit: '곳', group: 'bridge' },
   { id: 'rails', label: '철도 (자갈 둑·레일·승강장·지붕)', level: 'normal', unit: '줄', group: 'rail' },
@@ -185,6 +185,8 @@ export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
   const on = new Set(items)
   const keep = <T>(id: ModelItem, v: T[]): T[] => (on.has(id) ? v : [])
   if (!on.has('underpass') && m.shut) m = shutUnderpass(m)
+  // 새 방식: 다리·고가를 끄면 그 위 길·차선·시설과 밑기둥도 (종이 같은 도로가 공중에 떠 있지 않게)
+  if (!on.has('bridges') && m.method === 'net') m = dropDecks(m)
   return {
     ...m,
     // 새 방식 구조물: 상판·난간·옹벽 / 기둥·교대 / 지하차도
@@ -209,7 +211,7 @@ export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
     parks: keep('parks', m.parks),
     rivers: keep('rivers', m.rivers),
     banks: keep('rivers', m.banks),
-    // 다리·고가를 끄면 구조물만 빠지고 위 도로는 상판 높이 그대로 (roadAt)
+    // 예전 방식: 다리·고가를 끄면 구조물만 빠지고 위 도로는 상판 높이 그대로 (roadAt)
     decks: m.decks.filter((d) => on.has(d.kind === 'under' ? 'underpass' : 'bridges')),
     rails: keep('rails', m.rails),
     platforms: keep('rails', m.platforms),
@@ -237,6 +239,36 @@ export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
     yellowMarks: keep('marks', m.yellowMarks),
     hdPaths: keep('hdPaths', m.hdPaths),
     curbs: keep('curbs', m.curbs),
+  }
+}
+
+/** 다리·고가를 끈 모형: 상판에 놓인 것을 모두 뺌 (땅의 길은 그대로 이어짐) */
+function dropDecks(m: SiteModel): SiteModel {
+  const gone = new Set(m.samp.decks.flatMap((d, i) => (d.kind === 'under' ? [] : [i])))
+  const stay = (o: { lv?: number }) => o.lv === undefined || !gone.has(o.lv)
+  return {
+    ...m,
+    struct: m.struct.filter((s) => s.item === 'underpass'),
+    roadsOnDeck: m.roadsOnDeck.filter((o) => o.deck.kind === 'under'),
+    walksOnDeck: m.walksOnDeck.filter((o) => o.deck.kind === 'under'),
+    stops: m.stops.filter(stay),
+    lamps: m.lamps.filter(stay),
+    crosswalks: m.crosswalks.filter(stay),
+    zebra: m.zebra.filter(stay),
+    safety: m.safety.filter((s) => stay(s.poly)),
+    hatch: m.hatch.filter(stay),
+    signals: m.signals.filter(stay),
+    signs: m.signs.filter(stay),
+    poles: m.poles.filter(stay),
+    barriers: m.barriers.filter(stay),
+    bumps: m.bumps.filter(stay),
+    lanes: m.lanes.filter(stay),
+    marks: m.marks.filter(stay),
+    arrows: m.arrows.filter(stay),
+    yellowMarks: m.yellowMarks.filter(stay),
+    hdPaths: m.hdPaths.filter(stay),
+    curbs: m.curbs.filter((_, i) => stay({ lv: m.curbLv?.[i] })),
+    curbLv: m.curbLv?.filter((lv) => stay({ lv })),
   }
 }
 
