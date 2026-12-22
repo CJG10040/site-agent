@@ -4,7 +4,7 @@
 // 규칙: 오류·'다시 계산'·'그려야 합니다' 같은 해야 할 일은 판에 넣지 않는다. 기본값과 다르게 바꾼 것은 단추(badge)와 묶음(SideGroup changed)에 표시한다.
 
 import { CircleHelp, X } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { readSetting, writeSetting } from '../lib/storage'
 
 export interface SideView {
@@ -21,6 +21,8 @@ export interface SideView {
   tip?: string
   /** 처음 열 때부터 그림 (닫아도 붙여 둬 쓰던 글이 남음) */
   body: () => ReactNode
+  /** 열지 않아도 처음부터 붙여 둠 — 안에서 스스로 하는 일이 있을 때만 (④ 자료 폴더에서 도엽 넣기) */
+  eager?: boolean
 }
 
 interface Props {
@@ -43,12 +45,26 @@ interface Props {
   views?: SideView[]
   /** 본문이 구르는 칸 (탭을 바꿀 때 위로 올리기) */
   scrollRef?: RefObject<HTMLDivElement | null>
+  /** 지도가 주인공인 단계(③④⑦): 본문은 왼쪽 좁은 칸, 가운데 지도, 판은 오른쪽 */
+  map?: ReactNode
   children: ReactNode
 }
 
 const HELP = 'help'
 
-export default function StepPage({ num, title, className = '', help, aside, notices, bar, barDirty, under, views = [], scrollRef, children }: Props) {
+const SideContext = createContext<(id: string, el: HTMLElement) => void>(() => undefined)
+
+/** 본문 안에서 판을 여는 글 단추 (예: '값 넣기') — 단추가 있는 판의 id를 넘김 */
+export function OpenSide({ id, children }: { id: string; children: ReactNode }) {
+  const open = useContext(SideContext)
+  return (
+    <button type="button" className="link-btn" onClick={(e) => open(id, e.currentTarget)}>
+      {children}
+    </button>
+  )
+}
+
+export default function StepPage({ num, title, className = '', help, aside, notices, bar, barDirty, under, views = [], scrollRef, map, children }: Props) {
   const all: SideView[] = help ? [...views, { id: HELP, label: '이 단계 설명', body: () => <div className="side-help">{help}</div> }] : views
   const [open, setOpen] = useState<string | null>(null)
   /** 한 번 연 판은 닫아도 붙여 둠 */
@@ -61,18 +77,19 @@ export default function StepPage({ num, title, className = '', help, aside, noti
     if (open && !cur) setOpen(null)
   }, [open, cur])
 
-  const toggle = (id: string, el: HTMLElement) => {
+  const show = (id: string, el: HTMLElement) => {
     opener.current = el
-    setOpen((o) => (o === id ? null : id))
+    setOpen(id)
     setVisited((v) => (v.includes(id) ? v : [...v, id]))
   }
+  const toggle = (id: string, el: HTMLElement) => (open === id ? setOpen(null) : show(id, el))
   const close = () => {
     setOpen(null)
     opener.current?.focus()
   }
 
   return (
-    <div className={`step-page${cur ? ' side-open' : ''} ${className}`}>
+    <div className={`step-page${map ? ' with-map' : ''}${cur ? ' side-open' : ''} ${className}`}>
       <div className="step-main" ref={scrollRef}>
         <header className="step-head">
           <span className="eyebrow">{num}</span>
@@ -87,24 +104,27 @@ export default function StepPage({ num, title, className = '', help, aside, noti
         {notices}
         {(bar || views.length > 0 || under) && (
           <div className="step-sticky">
-            <div className={`step-bar${barDirty ? ' dirty' : ''}`}>
-              <div className="step-bar-main">{bar}</div>
-              {views.length > 0 && (
-                <div className="step-bar-views">
-                  {views.map((v) => (
-                    <button key={v.id} type="button" className={`btn small${open === v.id ? ' on' : ''}`} aria-expanded={open === v.id} aria-controls={panelId} title={v.tip} onClick={(e) => toggle(v.id, e.currentTarget)}>
-                      {v.label}
-                      {v.badge !== undefined && v.badge !== null && v.badge !== '' && <span className={`view-badge${v.changed ? ' changed' : ''}`}>{v.badge}</span>}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            {(bar || views.length > 0) && (
+              <div className={`step-bar${barDirty ? ' dirty' : ''}`}>
+                {bar && <div className="step-bar-main">{bar}</div>}
+                {views.length > 0 && (
+                  <div className="step-bar-views">
+                    {views.map((v) => (
+                      <button key={v.id} type="button" className={`btn small${open === v.id ? ' on' : ''}`} aria-expanded={open === v.id} aria-controls={panelId} title={v.tip} onClick={(e) => toggle(v.id, e.currentTarget)}>
+                        {v.label}
+                        {v.badge !== undefined && v.badge !== null && v.badge !== '' && <span className={`view-badge${v.changed ? ' changed' : ''}`}>{v.badge}</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             {under}
           </div>
         )}
-        {children}
+        <SideContext.Provider value={show}>{children}</SideContext.Provider>
       </div>
+      {map && <section className="split-map">{map}</section>}
       <aside
         id={panelId}
         className="side-panel"
@@ -121,7 +141,7 @@ export default function StepPage({ num, title, className = '', help, aside, noti
           </button>
         </header>
         {all
-          .filter((v) => visited.includes(v.id))
+          .filter((v) => v.eager || visited.includes(v.id))
           .map((v) => (
             <div key={v.id} className="side-body" hidden={v.id !== open}>
               {v.body()}
@@ -155,9 +175,10 @@ interface GroupProps {
   children: () => ReactNode
 }
 
-/** 판 안의 접는 묶음: 안쪽은 펼 때부터 그림 */
+/** 접는 묶음: 안쪽은 처음 펼 때부터 그리고, 다시 접어도 붙여 둠 (고르던 것이 남게) */
 export function SideGroup({ id, title, changed = [], note, children }: GroupProps) {
   const [open, setOpen] = useState(() => openGroups().includes(id))
+  const [seen, setSeen] = useState(open)
   return (
     <details
       className="side-group"
@@ -167,6 +188,7 @@ export function SideGroup({ id, title, changed = [], note, children }: GroupProp
         const v = e.currentTarget.open
         if (v === open) return
         setOpen(v)
+        if (v) setSeen(true)
         const rest = openGroups().filter((x) => x !== id)
         writeSetting(GROUPS_KEY, JSON.stringify(v ? [...rest, id] : rest))
       }}
@@ -181,7 +203,7 @@ export function SideGroup({ id, title, changed = [], note, children }: GroupProp
           note && <span className="side-group-note">{note}</span>
         )}
       </summary>
-      {open && <div className="side-group-body">{children()}</div>}
+      {seen && <div className="side-group-body">{children()}</div>}
     </details>
   )
 }

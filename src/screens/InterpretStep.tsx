@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import StepPage from '../components/StepPage'
 import CardDetail from '../components/CardDetail'
 import FlowBoard from '../components/FlowBoard'
 import RoundWorkbench from '../components/RoundWorkbench'
@@ -59,12 +60,22 @@ export default function InterpretStep({ project, update, config }: Props) {
     })
 
   return (
-    <div className="interpret">
-      <header className="interpret-head">
-        <div>
-          <p className="eyebrow">08 해석·가설</p>
-          <h2>사실과 관찰에서 설계 질문과 가설로</h2>
-        </div>
+    <StepPage
+      num="08 해석·가설"
+      title="설계 질문과 가설로"
+      className="interpret"
+      help={
+        <>
+          <p>사실과 관찰에서 긴장·기회를 찾고, 설계 질문과 가설로 발전시킵니다. 앱이 챗봇 명령어를 만들고, 답을 붙여 넣으면 카드가 됩니다.</p>
+          <p>
+            <strong>챗봇 왕복</strong>에서 단계마다 명령어를 복사해 챗봇에게 보내고 답을 가져옵니다. <strong>카드 보드</strong>에서 근거가 이어지는 흐름을 보고, <strong>긴장·기회</strong>에서 방향(보존·드러냄·피함·변환)을 정합니다.
+          </p>
+          <p>
+            <strong>종합 다이어그램</strong>은 정한 방향을 지도에 그리는 곳입니다. 하나의 정답을 고르는 것이 아니라 근거와 위험을 나란히 봅니다.
+          </p>
+        </>
+      }
+      aside={
         <ul className="mvp-strip" aria-label="MVP 진행">
           {progress.map((p) => (
             <li key={p.label} className={p.value >= p.target ? 'done' : ''}>
@@ -76,16 +87,17 @@ export default function InterpretStep({ project, update, config }: Props) {
             </li>
           ))}
         </ul>
-      </header>
-
-      <nav className="segmented interpret-tabs" role="tablist" aria-label="보기">
-        {TABS.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
-            {t.label}
-          </button>
-        ))}
-      </nav>
-
+      }
+      under={
+        <div className="segmented interpret-tabs" role="tablist" aria-label="보기">
+          {TABS.map((t) => (
+            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+      }
+    >
       <div className={`interpret-body${selected && tab !== 'rounds' && tab !== 'synth' ? ' with-detail' : ''}`}>
         <div className="interpret-main">
           {tab === 'synth' && <SynthEditor project={project} update={update} config={config} />}
@@ -221,6 +233,6 @@ export default function InterpretStep({ project, update, config }: Props) {
           <CardDetail project={project} cardId={selected} update={update} onSelect={setSelected} onClose={() => setSelected(null)} />
         )}
       </div>
-    </div>
+    </StepPage>
   )
 }

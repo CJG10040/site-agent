@@ -65,6 +65,31 @@
   color: var(--muted);
 }
 
+/* 수집 단추 바로 아래: 진행·결과·해야 할 일 */
+.collect-now {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.collect-now:empty {
+  display: none;
+}
+
+.collect-err {
+  color: var(--err);
+}
+
+.ngii-how > summary {
+  cursor: pointer;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.ngii-how > .help {
+  margin-top: 8px;
+}
+
 .collect-group + .collect-group {
   margin-top: 8px;
 }
@@ -190,6 +215,11 @@
 
 .block-head h3 {
   margin: 0;
+}
+
+.block-head .link-btn {
+  flex: none;
+  white-space: nowrap;
 }
 
 .map-legend {

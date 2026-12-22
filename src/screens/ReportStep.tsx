@@ -1,5 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import BoardSettings, { boardChanged } from '../components/BoardSettings'
 import EnvStaleNotice from '../components/EnvStaleNotice'
+import StepPage, { type SideView } from '../components/StepPage'
 import { flushSync } from 'react-dom'
 import { usePhotoUrl } from '../components/PhotoThumb'
 import { areaM2, siteBoundary } from '../lib/geo'
@@ -33,6 +35,13 @@ interface Props {
 
 type Paper = 'a4' | 'a3'
 type Scope = 'all' | 'confirmed'
+type View = 'report' | 'board' | 'versions'
+
+const VIEWS: { id: View; label: string; tip: string }[] = [
+  { id: 'report', label: '리포트', tip: '사실·관찰·해석·질문·가설을 담은 문서' },
+  { id: 'board', label: '보드 (도판 조판)', tip: "'리포트에 넣기' 도판을 용지 한 장에 앉힌 판넬 — PDF·PNG 300dpi" },
+  { id: 'versions', label: '변화 기록', tip: '저장한 조사 버전으로 해석이 어떻게 바뀌었는지 비교' },
+]
 
 const HYP_ROWS = ['해석', '해결하려는 긴장', '공간적 행동', '예상 경험', '장점', '위험', '추가 조사', '스케일']
 const DIRECTIONS = ['보존할 것', '드러낼 것', '피할 것', '변환할 것']
@@ -147,7 +156,9 @@ function Refs({ ids }: { ids: string[] }) {
 export default function ReportStep({ project, update, config }: Props) {
   const [paper, setPaper] = useState<Paper>('a4')
   const [scope, setScope] = useState<Scope>('all')
-  const [view, setView] = useState<'report' | 'board' | 'versions'>('report')
+  const [view, setView] = useState<View>('report')
+  /** 보드의 인쇄·내려받기 단추가 들어갈 작업 막대 자리 */
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
   const [versions, setVersions] = useState<VersionRecord[]>([])
   const projectRef = useRef(project)
   projectRef.current = project
@@ -246,108 +257,160 @@ export default function ReportStep({ project, update, config }: Props) {
     </h2>
   )
 
+  const boardMarks = boardChanged(project.diagrams?.board)
+  const scopeMarks = [paper !== 'a4' && '판형', scope !== 'all' && '카드 범위'].filter((x): x is string => !!x)
+  const views: SideView[] =
+    view === 'board'
+      ? [
+          {
+            id: 'board',
+            label: '용지·순서',
+            title: '보드 용지·열·순서',
+            badge: boardMarks.length || null,
+            changed: true,
+            tip: boardMarks.length ? `바꾼 것: ${boardMarks.join(', ')}` : '용지·열·제목·넣을 것·도판 순서',
+            body: () => <BoardSettings project={project} update={update} defs={diagrams} />,
+          },
+        ]
+      : view === 'report'
+        ? [
+            {
+              id: 'paper',
+              label: '용지·카드 범위',
+              badge: scopeMarks.length || null,
+              changed: true,
+              tip: scopeMarks.length ? `바꾼 것: ${scopeMarks.join(', ')}` : '판형과 넣을 카드 고르기',
+              body: () => (
+                <>
+                  <div className="set-row">
+                    <span className="label">판형</span>
+                    <div className="segmented small">
+                      <button type="button" className={paper === 'a4' ? 'on' : ''} aria-pressed={paper === 'a4'} onClick={() => setPaper('a4')}>
+                        A4 세로
+                      </button>
+                      <button type="button" className={paper === 'a3' ? 'on' : ''} aria-pressed={paper === 'a3'} onClick={() => setPaper('a3')}>
+                        A3 가로
+                      </button>
+                    </div>
+                  </div>
+                  <fieldset className="field">
+                    <legend className="label">넣을 카드</legend>
+                    <label className="check-row">
+                      <input type="radio" name="report-scope" checked={scope === 'all'} onChange={() => setScope('all')} />
+                      제외한 것만 빼고 전부
+                    </label>
+                    <label className="check-row">
+                      <input type="radio" name="report-scope" checked={scope === 'confirmed'} onChange={() => setScope('confirmed')} />
+                      확인·동의한 것만
+                    </label>
+                  </fieldset>
+                  <p className="help">
+                    인쇄 창에서 대상(프린터)을 <strong>'PDF로 저장'</strong>으로 고르고, 설정에서 <strong>'배경 그래픽'</strong>을 켜세요.
+                  </p>
+                </>
+              ),
+            },
+          ]
+        : []
+  const needDraw = view !== 'versions' && !!diagramData && (diagramsBusy || diagramStale.length > 0 || !!diagramError)
+
   return (
-    <div className="report-page">
-      <style>{`@media print { ${pageCss} }`}</style>
-      <div className="no-print">
-        <EnvStaleNotice project={project} update={update} />
-      </div>
-
-      <div className="report-view-switch no-print">
-        <div className="segmented" role="radiogroup" aria-label="보기">
-          <button type="button" role="radio" aria-checked={view === 'report'} className={view === 'report' ? 'on' : ''} onClick={() => setView('report')}>
-            리포트
-          </button>
-          <button type="button" role="radio" aria-checked={view === 'board'} className={view === 'board' ? 'on' : ''} onClick={() => setView('board')}>
-            보드 (도판 조판)
-          </button>
-          <button type="button" role="radio" aria-checked={view === 'versions'} className={view === 'versions' ? 'on' : ''} onClick={() => setView('versions')}>
-            변화 기록
-          </button>
+    <StepPage
+      num="09 리포트"
+      title="조사한 것을 문서와 판넬로"
+      className="report-step"
+      help={
+        <>
+          <p>
+            <strong>리포트</strong> — 사실·관찰·해석·질문·가설을 담은 문서입니다.
+          </p>
+          <p>
+            <strong>보드</strong> — ⑥ 도판에서 '리포트에 넣기'로 고른 도판을 용지 한 장에 앉힌 판넬입니다. PDF·PNG(300dpi)·SVG로 받습니다.
+          </p>
+          <p>
+            <strong>변화 기록</strong> — 저장한 조사 버전으로 해석이 어떻게 바뀌었는지 비교합니다.
+          </p>
+          <p>
+            PDF로 저장하려면 인쇄 창에서 대상(프린터)을 <strong>'PDF로 저장'</strong>으로 고르고 <strong>'배경 그래픽'</strong>을 켜세요. 보드는 여백도 <strong>'없음'</strong>으로 합니다. 용지는 고른 판형으로 맞춰집니다.
+          </p>
+        </>
+      }
+      notices={
+        <div className="no-print">
+          <EnvStaleNotice project={project} update={update} />
         </div>
-        <span className="muted small">
-          {view === 'report'
-            ? '사실·관찰·해석·질문·가설을 담은 문서'
-            : view === 'board'
-              ? "'리포트에 넣기' 도판을 용지 한 장에 앉힌 판넬 — PDF·PNG 300dpi"
-              : '저장한 조사 버전으로 해석이 어떻게 바뀌었는지 비교'}
-        </span>
-      </div>
-
-      {view !== 'versions' && diagramData && (diagramsBusy || diagramStale.length > 0 || !!diagramError) && (
-        <div className={`gen-bar no-print${diagramStale.length ? ' dirty' : ''}${diagramsBusy ? ' busy' : ''}`} role="status" aria-live="polite">
-          {diagramsBusy ? (
-            <div className="gen-progress">
-              <span>
-                도판 생성 중{diagramProgress && diagramProgress.total > 0 ? ` ${diagramProgress.done + 1}/${diagramProgress.total}` : ''}
-                {diagramProgress?.label ? <span className="muted"> — {diagramProgress.label}</span> : null}
-              </span>
-              <progress max={diagramProgress?.total || 1} value={diagramProgress && diagramProgress.total > 0 ? diagramProgress.done : 0} aria-label="도판 생성 진행도" />
+      }
+      barDirty={needDraw && diagramStale.length > 0}
+      bar={
+        view !== 'versions' && (
+          <>
+            <div className="report-bar-say" role="status" aria-live="polite">
+              {needDraw && diagramsBusy ? (
+                <div className="gen-progress">
+                  <span>
+                    도판 생성 중{diagramProgress && diagramProgress.total > 0 ? ` ${diagramProgress.done + 1}/${diagramProgress.total}` : ''}
+                    {diagramProgress?.label ? <span className="muted"> — {diagramProgress.label}</span> : null}
+                  </span>
+                  <progress max={diagramProgress?.total || 1} value={diagramProgress && diagramProgress.total > 0 ? diagramProgress.done : 0} aria-label="도판 생성 진행도" />
+                </div>
+              ) : needDraw && diagramError ? (
+                <span className="error">{diagramError}</span>
+              ) : needDraw ? (
+                <span>
+                  {view === 'board' ? '보드' : '리포트'}에 넣을 <strong>도판 {diagramStale.length}장</strong>을 그려야 합니다
+                  <span className="muted">
+                    {' '}
+                    ({[diagramMissing ? `아직 안 그림 ${diagramMissing}장 — 빠져 있음` : '', diagramStale.length - diagramMissing ? `자료·설정 바뀜 ${diagramStale.length - diagramMissing}장 — 예전 그림이 들어가 있음` : ''].filter(Boolean).join(' · ')})
+                  </span>
+                </span>
+              ) : view === 'report' ? (
+                <span className="muted small">
+                  {paper === 'a4' ? 'A4 세로' : 'A3 가로'} · 도판 {diagrams.length}장 · {scope === 'all' ? '제외한 것만 빼고 전부' : '확인·동의한 카드만'}
+                </span>
+              ) : null}
             </div>
-          ) : diagramError ? (
-            <span className="error">{diagramError}</span>
-          ) : (
-            <span>
-              {view === 'board' ? '보드' : '리포트'}에 넣을 <strong>도판 {diagramStale.length}장</strong>을 그려야 합니다
-              <span className="muted">
-                {' '}
-                ({[diagramMissing ? `아직 안 그림 ${diagramMissing}장 — 빠져 있음` : '', diagramStale.length - diagramMissing ? `자료·설정 바뀜 ${diagramStale.length - diagramMissing}장 — 예전 그림이 들어가 있음` : ''].filter(Boolean).join(' · ')})
-              </span>
-            </span>
-          )}
-          <span className="spacer" />
-          {diagramsBusy && (
-            <button type="button" className="btn small" onClick={stopDiagrams}>
-              멈추기
+            {needDraw && diagramsBusy && (
+              <button type="button" className="btn small" onClick={stopDiagrams}>
+                멈추기
+              </button>
+            )}
+            {needDraw && (
+              <button type="button" className="btn small primary" disabled={diagramsBusy} onClick={() => drawDiagrams()}>
+                도판 생성
+              </button>
+            )}
+            {view === 'report' ? (
+              <button type="button" className={`btn small${needDraw ? '' : ' primary'}`} onClick={printReport} disabled={diagramsBusy || printing} title="인쇄 창에서 대상을 'PDF로 저장'으로, '배경 그래픽'을 켜세요">
+                {printing ? '인쇄 준비 중…' : '인쇄 / PDF로 저장'}
+              </button>
+            ) : (
+              <div className="bar-slot" ref={setSlot} />
+            )}
+          </>
+        )
+      }
+      views={views}
+      under={
+        <div className="segmented" role="tablist" aria-label="보기">
+          {VIEWS.map((v) => (
+            <button key={v.id} type="button" role="tab" aria-selected={view === v.id} className={view === v.id ? 'on' : ''} title={v.tip} onClick={() => setView(v.id)}>
+              {v.label}
             </button>
-          )}
-          <button type="button" className="btn small primary" disabled={diagramsBusy} onClick={() => drawDiagrams()}>
-            도판 생성
-          </button>
+          ))}
         </div>
-      )}
-
+      }
+    >
+      <style>{`@media print { ${pageCss} }`}</style>
+      <div className="report-page">
       {view === 'versions' ? (
         <Suspense fallback={<p className="muted">불러오는 중…</p>}>
           <VersionsView project={project} data={diagramData} settings={diagramSettings} vworldKey={config.key} />
         </Suspense>
       ) : view === 'board' ? (
         <Suspense fallback={<p className="muted">보드를 여는 중…</p>}>
-          <BoardView project={project} update={update} defs={diagrams} panels={diagramPanels} busy={diagramsBusy} data={diagramData} terrain={terrain} />
+          <BoardView project={project} defs={diagrams} panels={diagramPanels} busy={diagramsBusy} data={diagramData} terrain={terrain} slot={slot} />
         </Suspense>
       ) : (
-      <>
-      <div className="report-toolbar no-print">
-        <div className="row">
-          <span className="label">판형</span>
-          <div className="segmented">
-            <button type="button" className={paper === 'a4' ? 'on' : ''} onClick={() => setPaper('a4')}>
-              A4 세로
-            </button>
-            <button type="button" className={paper === 'a3' ? 'on' : ''} onClick={() => setPaper('a3')}>
-              A3 가로
-            </button>
-          </div>
-          <span className="label">카드</span>
-          <div className="segmented">
-            <button type="button" className={scope === 'all' ? 'on' : ''} onClick={() => setScope('all')}>
-              제외한 것만 빼고 전부
-            </button>
-            <button type="button" className={scope === 'confirmed' ? 'on' : ''} onClick={() => setScope('confirmed')}>
-              확인·동의한 것만
-            </button>
-          </div>
-          <span className="spacer" />
-          <button type="button" className="btn primary" onClick={printReport} disabled={diagramsBusy || printing}>
-            {printing ? '인쇄 준비 중…' : '인쇄 / PDF로 저장'}
-          </button>
-        </div>
-        <p className="help">
-          인쇄 창에서 대상(프린터)을 <strong>'PDF로 저장'</strong>으로 고르고, 설정에서 <strong>'배경 그래픽'</strong>을 켜세요. 용지는 위에서 고른 판형으로
-          맞춰집니다.
-        </p>
-      </div>
-
       <article className={`report ${paper}`}>
         <header className="report-cover">
           <p className="eyebrow">대지해석 리포트</p>
@@ -801,8 +864,8 @@ export default function ReportStep({ project, update, config }: Props) {
           )}
         </section>
       </article>
-      </>
       )}
-    </div>
+      </div>
+    </StepPage>
   )
 }

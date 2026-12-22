@@ -1,20 +1,106 @@
 /* ⑪ 법규 검토 (2026-11-21 묶음 E3 → F1 검토서) — '도면: 먹과 레드라인': 대상은 먹 테두리, 해당 없음은 초록, 불가·부족은 레드, 직접 확인은 점선 */
 
-.law-site {
+/* 화면 폭이 아니라 본문 폭으로 배치를 고름 (옆 판이 열리면 좁아지므로) */
+.law-wrap {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 보통: 계획 칸 한 줄 → 가정·대지 나란히 → 검토 표. 아주 넓으면 왼쪽 칸 + 표 */
+.law-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-  gap: 16px 32px;
-  padding: 20px;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px 16px;
+}
+
+.law-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px 16px;
+}
+
+.law-plan,
+.law-site,
+.law-assumed-plan {
+  padding: 12px 16px;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--surface);
 }
 
-.law-site h3 {
+.law-plan h3,
+.law-site h3,
+.law-assumed-plan h3 {
   margin: 0 0 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line);
   font-size: var(--fs-md);
+}
+
+.law-plan-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 16px;
+}
+
+.law-plan-fields > .field {
+  flex: 0 1 260px;
+  gap: 4px;
+}
+
+.law-plan-fields select {
+  width: 100%;
+}
+
+.law-plan-fields input[type='number'] {
+  width: 7.5em;
+}
+
+.law-plan > p {
+  margin: 8px 0 0;
+}
+
+@container (max-width: 820px) {
+  .law-review {
+    --c-item: 140px;
+  }
+}
+
+@container (min-width: 720px) {
+  .law-top {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .law-plan,
+  .law-site:nth-child(2) {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (min-width: 1360px) {
+  .law-body {
+    grid-template-columns: 340px minmax(0, 1fr);
+  }
+
+  .law-top {
+    position: sticky;
+    top: 76px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .law-plan-fields > .field {
+    flex: 1 1 100%;
+  }
+
+  .law-plan-fields .num-field {
+    flex: 1 1 100%;
+  }
+
+  .law-plan-fields .num-field .label {
+    flex: 1;
+  }
 }
 
 .law-site dl {
@@ -65,44 +151,10 @@
   margin: 8px 0 0;
 }
 
-.law-plan {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.law-plan select {
-  max-width: 100%;
-}
-
-.law-plan-nums {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-}
-
-.law-plan-nums input[type='number'] {
-  width: 8.5em;
-}
-
-.law-plan p {
-  margin: 0;
-}
-
-.law-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  border: 1px solid var(--rule);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  font-size: var(--fs-sm);
-}
-
 /* 법규 검토서 (2026-11-21 묶음 F1): 한 표 — 항목 · 기준 · 이 계획 · 판정. 가정은 줄 아래 작은 글, 근거·원문·메모는 접기 */
 .law-review {
+  /* 항목 칸 폭 — 줄 아래 가정·근거 글이 '기준' 칸에 맞춰 서게 */
+  --c-item: 190px;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line);
@@ -114,7 +166,7 @@
 .law-review-head,
 .law-row-main {
   display: grid;
-  grid-template-columns: minmax(9em, 0.8fr) minmax(0, 1.5fr) minmax(0, 1.5fr) 8.5em;
+  grid-template-columns: var(--c-item) minmax(0, 1fr) minmax(0, 1fr) 8.5em;
   gap: 4px 16px;
   align-items: start;
 }
@@ -228,7 +280,7 @@
   flex-direction: column;
   gap: 2px;
   margin: 6px 0 0;
-  padding-left: calc(9em + 16px);
+  padding-left: calc(var(--c-item) + 16px);
   color: var(--text-2);
   font-size: var(--fs-sm);
 }
@@ -258,7 +310,7 @@
 
 .law-row-more {
   margin: 6px 0 0;
-  padding-left: calc(9em + 16px);
+  padding-left: calc(var(--c-item) + 16px);
 }
 
 .law-row-more > summary {
@@ -366,17 +418,6 @@
   width: 100%;
 }
 
-.law-foot {
-  margin: 8px 0 0;
-}
-
-@media (max-width: 760px) {
-  .law-site {
-    grid-template-columns: 1fr;
-    padding: 16px;
-  }
-}
-
 /* 건축 가능 영역 (2026-11-21 묶음 E5) */
 .law-envelope {
   display: flex;
@@ -399,15 +440,35 @@
   margin: 0;
 }
 
+/* 판 안: 이름은 왼쪽, 넣는 칸은 오른쪽 */
 .law-envelope-inputs {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 10px 16px;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.law-envelope-inputs .num-field .label {
+  flex: 1;
 }
 
 .law-envelope-inputs input[type='number'] {
-  width: 84px;
+  width: 110px;
+}
+
+.law-envelope-inputs .seg-field {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.law-source-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.law-source-view a {
+  color: var(--text);
 }
 
 .law-envelope-hint summary {
@@ -422,7 +483,7 @@
 
 .law-envelope-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   gap: 16px 24px;
   align-items: start;
 }
@@ -521,21 +582,21 @@
   font-variant-numeric: tabular-nums;
 }
 
-.law-envelope-stats h4 {
-  margin: 10px 0 4px;
+.law-envelope-notes h4 {
+  margin: 0 0 4px;
   font-size: var(--fs-sm);
 }
 
-.law-envelope-stats ul {
+.law-envelope-notes ul + h4 {
+  margin-top: 12px;
+}
+
+.law-envelope-notes ul {
   margin: 0;
   padding-left: 18px;
 }
 
 @media (max-width: 760px) {
-  .law-envelope-body {
-    grid-template-columns: 1fr;
-  }
-
   .law-envelope {
     padding: 14px 16px;
   }
@@ -546,19 +607,8 @@
 }
 
 .law-assumed-plan {
-  padding: 12px 16px;
-  border: 1px dashed var(--line-2);
-  border-radius: var(--r-md);
-  background: var(--surface);
-}
-
-.law-assumed-plan h3 {
-  margin: 0 0 4px;
-  font-size: var(--fs-md);
-}
-
-.law-assumed-plan p {
-  margin: 0 0 6px;
+  border-style: dashed;
+  border-color: var(--line-2);
 }
 
 .law-assumed-plan ul {

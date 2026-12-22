@@ -1,31 +1,29 @@
 // ⑨ 리포트 › 보드: '리포트에 넣기' 도판을 용지 한 장(넘치면 여러 장)에 조판한다.
+// 용지·열·순서 같은 설정은 오른쪽 판(components/BoardSettings)에, 인쇄·내려받기 단추는 작업 막대(slot)에 (2026-12-22 화면 정리).
 
-import { ArrowDown, ArrowUp } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
-import { boardOrder, boardPngWidth, boardSettingsOf, buildBoard, paperSize, PAPER_MM } from '../diagrams/board'
+import { createPortal, flushSync } from 'react-dom'
+import { boardOrder, boardPngWidth, boardSettingsOf, buildBoard, paperSize } from '../diagrams/board'
 import type { DiagramData } from '../diagrams/data'
 import { svgBlob, svgToPng, zipBlob } from '../diagrams/export'
 import { siteOverview } from '../diagrams/overview'
-import { panelNumber, type PanelDef } from '../diagrams/panels'
-import { DEFAULT_SETTINGS } from '../diagrams/render'
+import type { PanelDef } from '../diagrams/panels'
 import type { CachedPanel } from '../diagrams/useDiagrams'
 import type { TerrainAnalysis } from '../lib/terrainSite'
 import { downloadBlob } from '../model/project'
-import type { BoardPaper, BoardSettings, Project } from '../model/types'
+import type { Project } from '../model/types'
 
 interface Props {
   project: Project
-  update: (fn: (draft: Project) => void) => void
   /** 넣을 도판 (기본 순서) */
   defs: PanelDef[]
   panels: Record<string, CachedPanel>
   busy: boolean
   data: DiagramData | null
   terrain: TerrainAnalysis | null
+  /** 작업 막대에서 인쇄·내려받기 단추가 들어갈 자리 */
+  slot: HTMLElement | null
 }
-
-const PAPERS = Object.keys(PAPER_MM) as BoardPaper[]
 
 /** 그림 → data: 주소 (보드 SVG 안에는 blob: 주소를 못 넣음) */
 const dataUrlOf = (b: Blob) =>
@@ -36,19 +34,11 @@ const dataUrlOf = (b: Blob) =>
     r.readAsDataURL(b)
   })
 
-export default function BoardView({ project, update, defs, panels, busy, data, terrain }: Props) {
+export default function BoardView({ project, defs, panels, busy, data, terrain, slot }: Props) {
   const s = boardSettingsOf(project.diagrams?.board)
   const [working, setWorking] = useState<string | null>(null)
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
-  const setBoard = (patch: Partial<BoardSettings>) =>
-    update((d) => {
-      const cur = d.diagrams ?? { settings: { ...DEFAULT_SETTINGS }, panels: {} }
-      cur.board = { ...boardSettingsOf(cur.board), ...patch }
-      d.diagrams = cur
-    })
-
-  const defById = new Map(defs.map((d) => [d.id, d]))
   const order = boardOrder(s.order, defs.map((d) => d.id))
   const title = s.title.trim() || project.brief.projectName || '대지해석'
   const addr = project.site.address?.road || project.site.address?.parcel || project.site.parcels[0]?.addr || ''
@@ -123,15 +113,6 @@ export default function BoardView({ project, update, defs, panels, busy, data, t
     }, 0)
   }
 
-  const move = (id: string, dir: -1 | 1) => {
-    const i = order.indexOf(id)
-    const j = i + dir
-    if (i < 0 || j < 0 || j >= order.length) return
-    const next = [...order]
-    ;[next[i], next[j]] = [next[j], next[i]]
-    setBoard({ order: next })
-  }
-
   const baseName = `${(project.brief.projectName || '대지').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 30)}_보드_${s.paper}${s.landscape ? '가로' : '세로'}`
   const download = async (kind: 'png' | 'svg') => {
     setWorking(kind)
@@ -158,95 +139,25 @@ export default function BoardView({ project, update, defs, panels, busy, data, t
 
   return (
     <div className="board-view">
-      <div className="report-toolbar no-print board-toolbar">
-        <div className="row">
-          <span className="label">용지</span>
-          <div className="segmented small">
-            {PAPERS.map((p) => (
-              <button key={p} type="button" className={s.paper === p ? 'on' : ''} onClick={() => setBoard({ paper: p })}>
-                {p}
-              </button>
-            ))}
-          </div>
-          <div className="segmented small">
-            <button type="button" className={s.landscape ? 'on' : ''} onClick={() => setBoard({ landscape: true })}>
-              가로
+      {slot &&
+        createPortal(
+          <>
+            <span className="muted small">
+              {s.paper} {s.landscape ? '가로' : '세로'} ({w}×{h}mm) · 도판 {order.length}장 · {pages ? `${pages.length}쪽` : '보드를 만드는 중…'}
+            </span>
+            <button type="button" className="btn primary" onClick={printBoard} disabled={busy || !!working || !defs.length}>
+              {working === 'print' ? '인쇄 준비 중…' : '인쇄 / PDF로 저장'}
             </button>
-            <button type="button" className={!s.landscape ? 'on' : ''} onClick={() => setBoard({ landscape: false })}>
-              세로
+            <button type="button" className="btn" onClick={() => void download('png')} disabled={busy || !!working || !defs.length}>
+              {working === 'png' ? '만드는 중…' : 'PNG (300dpi)'}
             </button>
-          </div>
-          <span className="label">열</span>
-          <div className="segmented small">
-            {[2, 3, 4, 5, 6].map((c) => (
-              <button key={c} type="button" className={s.cols === c ? 'on' : ''} onClick={() => setBoard({ cols: c })}>
-                {c}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="row">
-          <label className="board-title-field">
-            <span className="label">제목</span>
-            <input type="text" value={s.title} placeholder={project.brief.projectName || '대지해석'} onChange={(e) => setBoard({ title: e.target.value })} />
-          </label>
-          <label className="check-row small">
-            <input type="checkbox" checked={s.overview} onChange={(e) => setBoard({ overview: e.target.checked })} />
-            대지 개요
-          </label>
-          <label className="check-row small">
-            <input type="checkbox" checked={s.conclusions} onChange={(e) => setBoard({ conclusions: e.target.checked })} />
-            도판별 결론
-          </label>
-        </div>
-        <div className="row">
-          <button type="button" className="btn primary" onClick={printBoard} disabled={busy || !!working || !defs.length}>
-            {working === 'print' ? '인쇄 준비 중…' : '인쇄 / PDF로 저장'}
-          </button>
-          <button type="button" className="btn" onClick={() => void download('png')} disabled={busy || !!working || !defs.length}>
-            {working === 'png' ? '만드는 중…' : 'PNG (300dpi)'}
-          </button>
-          <button type="button" className="btn" onClick={() => void download('svg')} disabled={busy || !!working || !defs.length}>
-            {working === 'svg' ? '만드는 중…' : 'SVG'}
-          </button>
-          <span className="muted small">
-            {s.paper} {s.landscape ? '가로' : '세로'} ({w}×{h}mm) · 도판 {order.length}장 · {pages ? `${pages.length}쪽` : '보드를 만드는 중…'}
-          </span>
-        </div>
-        <p className="help">
-          인쇄 창에서 대상을 <strong>'PDF로 저장'</strong>, 여백 <strong>'없음'</strong>, <strong>'배경 그래픽'</strong>을 켜세요. 도판은 ⑥ 도판 단계에서 '리포트에
-          넣기'로 고르고, 결론 문장도 거기서 씁니다. 한 쪽에 다 들어가지 않으면 다음 쪽으로 넘어갑니다.
-        </p>
-        {msg && <p className={`notice ${msg.kind === 'error' ? 'error' : 'ok'}`}>{msg.text}</p>}
-        <details className="board-order-box">
-          <summary>도판 순서 바꾸기 ({order.length})</summary>
-          <ol className="board-order">
-            {order.map((id, i) => {
-              const def = defById.get(id)
-              if (!def) return null
-              return (
-                <li key={id}>
-                  <span className="num">{panelNumber(id) > 0 ? String(panelNumber(id)).padStart(2, '0') : '·'}</span>
-                  <span className="t" title={def.title}>
-                    {def.title}
-                  </span>
-                  <button type="button" className="btn small ghost icon-only" disabled={i === 0} onClick={() => move(id, -1)} aria-label={`${def.title} 앞으로`}>
-                    <ArrowUp aria-hidden="true" />
-                  </button>
-                  <button type="button" className="btn small ghost icon-only" disabled={i === order.length - 1} onClick={() => move(id, 1)} aria-label={`${def.title} 뒤로`}>
-                    <ArrowDown aria-hidden="true" />
-                  </button>
-                </li>
-              )
-            })}
-          </ol>
-          {s.order.length > 0 && (
-            <button type="button" className="link-btn small" onClick={() => setBoard({ order: [] })}>
-              기본 순서로
+            <button type="button" className="btn" onClick={() => void download('svg')} disabled={busy || !!working || !defs.length}>
+              {working === 'svg' ? '만드는 중…' : 'SVG'}
             </button>
-          )}
-        </details>
-      </div>
+          </>,
+          slot,
+        )}
+      {msg && <p className={`notice no-print ${msg.kind === 'error' ? 'error' : 'ok'}`}>{msg.text}</p>}
 
       {busy && <p className="muted no-print">도판을 그리는 중…</p>}
       {!busy && !defs.length && <p className="muted">넣을 도판이 없습니다 — 위의 '도판 생성'으로 그리거나, ⑥ 도판 단계에서 '리포트에 넣기'를 고르세요.</p>}

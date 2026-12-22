@@ -340,22 +340,6 @@
 }
 
 /* ── 지도 + 왼쪽 패널 (③ 대지 · ④ 공간정보 · ⑦ 현장 관찰) ── */
-.split {
-  display: grid;
-  grid-template-columns: 380px 1fr;
-  height: 100%;
-}
-
-.split-panel {
-  overflow: auto;
-  padding: 20px 16px;
-  background: var(--surface);
-  border-right: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
 .split-map {
   position: relative;
   min-height: 0;
@@ -369,8 +353,7 @@
   margin-bottom: 4px;
 }
 
-.form-head,
-.panel-head {
+.form-head {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -383,16 +366,10 @@
   line-height: 1.3;
 }
 
-.form-head > p:not(.eyebrow),
-.panel-head > p:not(.eyebrow) {
+.form-head > p:not(.eyebrow) {
   color: var(--text-2);
 }
 
-.panel-head h2 {
-  font-size: var(--fs-xl);
-}
-
-.panel-head .eyebrow,
 .form-head .eyebrow {
   margin-bottom: -4px;
 }
@@ -434,6 +411,58 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+/* 지도가 주인공인 단계 (③ 대지 · ④ 공간정보 · ⑦ 현장 관찰): 왼쪽 좁은 칸 + 지도 + 판 */
+.step-page.with-map {
+  grid-template-columns: clamp(340px, 24vw, 420px) minmax(0, 1fr) auto;
+}
+
+.with-map > .step-main {
+  padding: 0 16px 16px;
+  gap: 16px;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+}
+
+.with-map .step-sticky {
+  margin: 0 -16px;
+  padding: 8px 16px;
+  background: var(--surface);
+}
+
+.with-map .step-bar {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.with-map .step-bar-views {
+  flex: 1 1 auto;
+  padding-left: 0;
+  border-left: 0;
+}
+
+/* 다음 단계 단추는 칸 아래에 붙어 늘 보임 */
+.with-map .panel-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  margin: auto -16px 0;
+  padding: 12px 16px;
+  background: var(--surface);
+}
+
+/* 칸의 아래 여백이 남으면 단추 밑으로 목록이 비쳐 보임 */
+@media (min-width: 761px) {
+  .with-map > .step-main:has(> .panel-foot) {
+    padding-bottom: 0;
+  }
+}
+
+/* 안내가 없으면 빈 칸이 간격만 차지하지 않게 */
+.step-main > .no-print:empty {
+  display: none;
 }
 
 /* 안내의 위 여백은 틀 간격이 맡음 */
@@ -593,6 +622,15 @@
   gap: 8px;
 }
 
+/* 판 안 한 줄 설정: 이름은 왼쪽, 고르는 것은 오른쪽 */
+.set-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
 /* 판 안의 접는 묶음 */
 .side-group {
   border-bottom: 1px solid var(--line);
@@ -660,6 +698,23 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 16px 20px;
+}
+
+/* 단계 틀 안의 적는 칸 (① 과제 · ② 첫 질문): 넓은 화면에선 여러 줄로 나란히, 글줄이 너무 길어지지 않게 */
+.step-form {
+  width: 100%;
+  max-width: 1280px;
+}
+
+.step-form.form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+}
+
+.question-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  align-items: start;
+  gap: 24px 32px;
 }
 
 .field {
@@ -800,22 +855,6 @@
     overflow: visible;
   }
 
-  .split {
-    grid-template-columns: 1fr;
-    grid-template-rows: 55vh auto;
-    height: auto;
-  }
-
-  .split-map {
-    grid-row: 1;
-  }
-
-  .split-panel {
-    grid-row: 2;
-    border-right: 0;
-    overflow: visible;
-  }
-
   .step-page {
     display: block;
     height: auto;
@@ -824,6 +863,27 @@
   .step-main {
     overflow: visible;
     padding: 0 16px 40px;
+  }
+
+  /* 휴대폰: 지도가 위, 칸이 아래 */
+  .step-page.with-map {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 55vh auto;
+  }
+
+  .with-map > .split-map {
+    grid-row: 1;
+  }
+
+  .with-map > .step-main {
+    grid-row: 2;
+    border-right: 0;
+  }
+
+  .with-map .panel-foot {
+    position: static;
+    margin-bottom: 0;
   }
 
   .step-sticky {
@@ -849,9 +909,15 @@
   }
 }
 
+@media (min-width: 761px) and (max-width: 960px) {
+  .step-page.with-map {
+    grid-template-columns: 340px minmax(0, 1fr);
+  }
+}
+
 /* 본문 옆에 판을 나란히 둘 자리가 없으면 아래에서 올라온 판으로 (휴대폰·좁은 창) */
 @media (max-width: 960px) {
-  .step-page {
+  .step-page:not(.with-map) {
     grid-template-columns: minmax(0, 1fr);
   }
 

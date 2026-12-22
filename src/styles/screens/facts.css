@@ -1,15 +1,44 @@
 /* ⑤ 사실 카드: 요약 숫자 · 주제별 카드 · 출처 칩 · 사실 직접 추가 · 정성 조사 */
 
-.fact-summary {
+/* 작업 막대: 상태 거르기 + 카드 수 한 줄 */
+.fact-bar {
   display: flex;
-  gap: 12px;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+
+.fact-counts {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.fact-counts strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.fact-counts strong.done {
+  color: var(--ok);
+}
+
+/* 카드가 하나뿐인 주제는 옆 주제와 나란히, 여럿이면 한 줄을 다 씀 */
+.topic-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  align-items: start;
+  gap: 16px 8px;
 }
 
 .topic-group {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+}
+
+.topic-group.many {
+  grid-column: 1 / -1;
 }
 
 .topic-group h3 {
@@ -18,9 +47,11 @@
   color: var(--text-2);
 }
 
+/* 넓은 화면에선 카드를 여러 줄로 나란히 */
 .card-list {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  align-items: start;
   gap: 8px;
 }
 
@@ -142,14 +173,10 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface);
 }
 
-.add-fact h3 {
-  font-size: var(--fs-lg);
+.add-fact .form-grid {
+  grid-template-columns: 1fr;
 }
 
 .plan-list {

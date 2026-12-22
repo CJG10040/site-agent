@@ -1,3 +1,4 @@
+import StepPage from '../components/StepPage'
 import type { Brief, Project } from '../model/types'
 
 interface Props {
@@ -38,14 +39,8 @@ export default function BriefStep({ project, update, onNext }: Props) {
     })
 
   return (
-    <div className="form-page">
-      <header className="form-head">
-        <p className="eyebrow">01 과제</p>
-        <h2>어떤 과제로 이 대지를 보나요?</h2>
-        <p className="muted">모두 채우지 않아도 됩니다. 나중에 챗봇에게 보낼 프롬프트의 맥락이 됩니다.</p>
-      </header>
-
-      <div className="form-grid">
+    <StepPage num="01 과제" title="어떤 과제로 이 대지를 보나요?" notices={<p className="muted">모두 채우지 않아도 됩니다. 나중에 챗봇에게 보낼 명령어의 맥락이 됩니다.</p>}>
+      <div className="form-grid step-form">
         {FIELDS.map((f) => (
           <label key={f.key} className={`field${f.multiline ? ' wide' : ''}`}>
             <span className="label">{f.label}</span>
@@ -79,11 +74,11 @@ export default function BriefStep({ project, update, onNext }: Props) {
         </fieldset>
       </div>
 
-      <div className="form-foot">
+      <div className="form-foot step-form">
         <button type="button" className="btn primary" onClick={onNext}>
           다음: 첫 질문
         </button>
       </div>
-    </div>
+    </StepPage>
   )
 }
