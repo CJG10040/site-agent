@@ -73,6 +73,31 @@ describe('다리 밑 도로', () => {
   })
 })
 
+describe('나란한 다리 둘 밑의 한 길', () => {
+  // 유촌2교·유촌3교처럼 다리 둘이 12m 떨어져 나란하고, 그 사이 땅은 제방 높이로 남아 있음
+  test('사이 틈에서 솟거나 다리마다 따로 골라 턱이 지지 않음', async () => {
+    const d = buildDiagramData(fakeSiteProject()) as DiagramData
+    const n = fakeNgii({ contours: [10, 11, 12].map((z, i) => ({ pts: circle(420 - i * 120).map(([x, y]): XY => [x + 60, y + 60]), z })) })
+    const at = [50, 74]
+    n.roads = [...at.map((x) => rect(x - 6, -300, x + 6, 300)), rect(-220, -95, 220, -89)]
+    n.centers = [
+      ...at.map((x) => ({ geom: line([[x, -300], [x, -104], [x, -16], [x, 300]]), width: 12, lanes: 4, name: '' })),
+      { geom: line([[-220, -92], [220, -92]]), width: 6, lanes: 2, name: '' },
+    ]
+    n.water = [
+      { geom: rect(-300, -65, 300, -40), kind: 'water' },
+      { geom: rect(-300, -85, 300, -25), kind: 'bank' },
+    ]
+    n.bridges = at.map((x, i) => ({ geom: rect(x - 6, -104, x + 6, -16), name: `시험${i + 1}교`, kind: '도로교', length: 88, width: 12, height: null, deck: 'bridge' as const, river: '시험천' }))
+    const m = await buildSiteModel(modelDataOf({ ...d, ngii: n } as DiagramData), HALF, { grid: fineTerrain(n, CENTER, HALF + 20) })
+    const decks = m.decks.filter((k) => /시험/.test(k.name))
+    expect(decks.length).toBe(2)
+    for (const k of decks) expect(k.under?.length, k.name).toBeGreaterThan(0)
+    for (let x = -40; x < 160; x += 2) expect(Math.abs(m.zAt(x + 2, -92) - m.zAt(x, -92)) / 2, `x ${x}`).toBeLessThan(0.18)
+    for (const k of decks) for (let x = k.bbox[0] + 1; x < k.bbox[2]; x += 2) expect(k.zTop(x, -92) - k.thick - m.zAt(x, -92), `${k.name} ${x}`).toBeGreaterThan(2.2)
+  })
+})
+
 describe('끊긴 고가', () => {
   test('중심선이 잇는 4m 틈은 좁은 쪽 폭으로 메우고, 잇는 선이 없으면 그대로', () => {
     const [a, b] = [box(-6, 0, 6, 50), box(-4, 54, 4, 100)]

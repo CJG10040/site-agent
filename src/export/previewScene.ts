@@ -10,6 +10,7 @@ import { WALK_EDGE } from './streetDetail'
 import { SHAPE_LABEL, treeShapeTris, type TreeShape } from './trees'
 import { belowAtFn, deckZ, lineZ, markZ, pieceZ, underRoadZ } from './bridges'
 import { deckTris } from './bridgeMesh'
+import { BANK_LIFT, gridTris } from './drape'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import type { PreviewItem, PreviewMat, PreviewSpec } from './previewMesh'
 
@@ -32,6 +33,11 @@ const COLORS = {
   garage: '#3b3b3e',
   river: '#82b4d8',
   bank: '#a9c98f',
+  /** 고수부지 잔디 · 제방 비탈 · 천변 산책로 · 옹벽 */
+  berm: '#b7d197',
+  levee: '#8fb274',
+  trail: '#d9cfbd',
+  wallFace: '#a8a39a',
   // 상판 옆·밑면과 교각은 도로보다 어둡게 (2026-12-03 — 동운고가처럼 겹친 고가가 땅 위 도로와 한 색이라 구분이 어려웠음), 난간은 밝게
   deck: '#8f8b84',
   rail: '#e4e1da',
@@ -153,7 +159,22 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   layer(m.parks.flatMap((a) => a.polys), COLORS.park, 0.05, '공원·녹지')
   // 지하주차장 출입구: 경사로 자리를 어두운 면으로 (땅은 매끈하게 — 2026-12-03)
   layer(m.garages, COLORS.garage, 0.07, '지하주차장 출입구', 3)
-  layer(m.banks.flatMap((a) => a.polys), COLORS.bank, 0.04, '하천 둔치', Math.min(edge, 3))
+  // 둔치·고수부지·제방·산책로는 지형 칸대로 잘라 꼭 맞게 (2026-12-23, drape.ts)
+  const fit = (polys: Poly[], color: string, lift: number, name: string) => {
+    if (!t) return layer(polys, color, lift, name, Math.min(edge, 3))
+    const out: number[] = []
+    for (const p of polys) {
+      const { pts, tris } = gridTris(p, t)
+      for (const k of tris) out.push(pts[k][0], pts[k][1], z(pts[k][0], pts[k][1]) + lift)
+    }
+    addMesh(out, color, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name)
+  }
+  const bankOf = (kind?: string) => m.banks.filter((a) => a.kind === kind).flatMap((a) => a.polys)
+  fit(bankOf('berm'), COLORS.berm, BANK_LIFT.berm, '고수부지 잔디')
+  fit(bankOf(), COLORS.bank, BANK_LIFT.bank, '하천 둔치')
+  fit(bankOf('levee'), COLORS.levee, BANK_LIFT.levee, '제방 비탈')
+  fit(m.trails, COLORS.trail, BANK_LIFT.trail, '천변 산책로')
+  addMesh(m.wallFaces.flatMap((w) => w.tris), COLORS.wallFace, { side: DOUBLE }, '옹벽·석축 벽체')
   Z = (x, y) => m.waterAt(x, y) ?? m.zAt(x, y)
   layer(m.rivers.flatMap((a) => a.polys), COLORS.river, 0, '하천 물', Math.min(edge, 4))
   Z = m.zAt

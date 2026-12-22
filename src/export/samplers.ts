@@ -13,6 +13,54 @@ export interface GroundData {
   z0: number
   /** 평평하게 고른 대지 (siteGround.ts) — 경계 1cm 안쪽부터 높이 0. 없으면 지형 그대로 */
   flat?: Poly[]
+  /** 옹벽 윗면 (wallFaces.ts): 벽 뒤 한 칸은 지형 칸의 비탈 대신 벽 위 땅 높이 — 도로·인도 가장자리가 벽 앞에서 꺼지지 않게 */
+  caps?: WallCap[]
+}
+
+/** 벽 선 a→b와 위쪽 땅으로 d m까지의 띠. za·zb = 벽 위 땅 높이 (모형 높이) */
+export interface WallCap {
+  a: [number, number]
+  b: [number, number]
+  /** 위쪽 방향 (단위) */
+  up: [number, number]
+  d: number
+  za: number
+  zb: number
+}
+
+/** 띠 안이면 벽 위 높이, 아니면 null */
+function capZ(caps: WallCap[]): (x: number, y: number) => number | null {
+  const S = 4
+  const cells = new Map<number, WallCap[]>()
+  const key = (i: number, j: number) => (i + 5000) * 10000 + (j + 5000)
+  for (const c of caps) {
+    const xs = [c.a[0], c.b[0], c.a[0] + c.up[0] * c.d, c.b[0] + c.up[0] * c.d]
+    const ys = [c.a[1], c.b[1], c.a[1] + c.up[1] * c.d, c.b[1] + c.up[1] * c.d]
+    for (let i = Math.floor(Math.min(...xs) / S); i <= Math.floor(Math.max(...xs) / S); i++)
+      for (let j = Math.floor(Math.min(...ys) / S); j <= Math.floor(Math.max(...ys) / S); j++) {
+        const k = key(i, j)
+        const o = cells.get(k)
+        if (o) o.push(c)
+        else cells.set(k, [c])
+      }
+  }
+  return (x, y) => {
+    const o = cells.get(key(Math.floor(x / S), Math.floor(y / S)))
+    if (!o) return null
+    let best: number | null = null
+    for (const c of o) {
+      const [sx, sy] = [c.b[0] - c.a[0], c.b[1] - c.a[1]]
+      const L = Math.hypot(sx, sy)
+      if (L < 1e-6) continue
+      const t = ((x - c.a[0]) * sx + (y - c.a[1]) * sy) / L
+      if (t < -0.3 || t > L + 0.3) continue
+      const u = (x - c.a[0]) * c.up[0] + (y - c.a[1]) * c.up[1]
+      if (u < -0.05 || u > c.d) continue
+      const z = c.za + ((c.zb - c.za) * Math.max(0, Math.min(L, t))) / L
+      if (best === null || z > best) best = z
+    }
+    return best
+  }
 }
 
 /** 물 높이 격자 (해발): 땅 다듬기(groundShape)에서 고른 물 면 */
@@ -44,6 +92,15 @@ export function groundZ(d: GroundData | null): (x: number, y: number) => number 
     return (x, y) => {
       for (const { p, b } of lots) if (x > b[0] && x < b[2] && y > b[1] && y < b[3] && inPoly([x, y], p) && !onEdge(x, y, p.outer) && !p.holes.some((h) => onEdge(x, y, h))) return 0
       return base(x, y)
+    }
+  }
+  if (d.caps?.length) {
+    const base = groundZ({ ...d, caps: undefined })
+    const cap = capZ(d.caps)
+    return (x, y) => {
+      const z = base(x, y)
+      const c = cap(x, y)
+      return c !== null && c > z ? c : z
     }
   }
   const { g, X0, Y0, z0 } = d

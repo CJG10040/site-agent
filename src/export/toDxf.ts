@@ -20,6 +20,9 @@ export const DXF_LAYERS: { name: string; color: number; label: string }[] = [
   { name: 'PARK', color: 3, label: '공원·녹지' },
   { name: 'RIVER', color: 4, label: '하천 물 면' },
   { name: 'RIVER-BANK', color: 94, label: '하천 둔치 (하천경계)' },
+  { name: 'RIVER-BERM', color: 84, label: '고수부지 잔디 (제방·옹벽 안쪽, 어림)' },
+  { name: 'LEVEE', color: 96, label: '제방 비탈' },
+  { name: 'TRAIL', color: 43, label: '천변 산책로' },
   { name: 'BRIDGE', color: 9, label: '다리·고가 (수치지도 교량·고가차도)' },
   { name: 'RAIL', color: 8, label: '철도 선로 (수치지도, 선로 가운데)' },
   { name: 'PLATFORM', color: 9, label: '승강장' },
@@ -220,7 +223,8 @@ export function siteModelToDxf(m: SiteModel, meta: { title: string; address: str
   polys('BLDG-MINOR', m.minor)
   for (const a of m.parks) polys('PARK', a.polys)
   for (const a of m.rivers) polys('RIVER', a.polys)
-  for (const a of m.banks) polys('RIVER-BANK', a.polys)
+  for (const a of m.banks) polys(a.kind === 'berm' ? 'RIVER-BERM' : a.kind === 'levee' ? 'LEVEE' : 'RIVER-BANK', a.polys)
+  polys('TRAIL', m.trails)
   for (const d of m.decks) polys('BRIDGE', d.polys)
   polys('ROAD-EDGE', [...m.roads, ...m.roadsOnDeck.map((o) => o.poly)])
   for (const r of m.roadCenters) polyline('ROAD-CENTER', r.pts, false)

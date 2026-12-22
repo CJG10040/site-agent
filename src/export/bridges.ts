@@ -178,6 +178,10 @@ export interface DeckOpts {
   hdDeck?: { x: number; y: number; z: number }[]
   /** 물 높이 */
   waterAt?: (x: number, y: number) => number | null
+  /** 다리 밑 땅 높이를 믿을 수 있는 자리 (단으로 세운 하천 둘레) — 밑길이 지날 높이를 땅을 파지 않고 상판을 올려 냄 */
+  known?: (x: number, y: number) => boolean
+  /** 보도 중심선 (모형 좌표) — 다리 밑 산책로 알아보기 */
+  walks?: XY[][]
   /** 모형 범위 반쪽 (잘린 끝 알아보기) */
   half?: number
   /** 어림 치수 (없으면 기본값) */
@@ -1037,6 +1041,11 @@ function skirtOf(dk: Deck, overs: Deck[], onRoad: (x: number, y: number) => bool
   return out
 }
 
+/** 밑길 위로 비울 높이 (m) — 천변 도로·산책로 */
+const ROOM = { road: 3.5, walk: 2.5 }
+/** 밑길을 비우려고 상판을 들 때 이어지는 도로에서 올라가는 경사 */
+const LIFT = 0.06
+
 /**
  * @param zAt 다듬은 땅 높이 (도로는 매끈한 면)
  */
@@ -1232,6 +1241,19 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
             const w = opts.waterAt(x, y)
             if (w !== null) wet.push({ x, y, z: w + dm.clearance + d.thick })
           }
+      }
+      // 밑길 여유 (2026-12-23 제2광천교 사진: 천변 도로가 둔치와 같은 높이로 다리 밑을 지남): 둔치 높이를 아는 곳에서는
+      // 이어지는 도로에서 6%로 올라갈 수 있는 데까지 상판을 들어 밑길 위를 비움 — 모자란 만큼만 땅을 낮춤(underGround)
+      if (opts.known && conn.length) {
+        const known = opts.known
+        const lift = (x: number, y: number, room: number) => {
+          const cap = conn.reduce((h, q) => Math.min(h, q.z + LIFT * Math.hypot(q.x - x, q.y - y)), Infinity)
+          wet.push({ x, y, z: Math.min(cap, zAt(x, y) + room + d.thick) })
+        }
+        for (const q of s.under ?? []) q.pts.forEach(([x, y], i) => i % 3 === 0 && inside(x, y) && known(x, y) && lift(x, y, ROOM.road))
+        const est = deckZFn({ t: 'idw', conn: [...conn], wet: [] }, zAt)
+        for (const l of opts.walks ?? [])
+          for (const { p } of alongLine(l, 3)) if (inside(p[0], p[1]) && known(p[0], p[1]) && est(p[0], p[1]) - d.thick - zAt(p[0], p[1]) > 1) lift(p[0], p[1], ROOM.walk)
       }
       zSpec = evenDeck({ t: 'idw', conn, wet }, s.polys, bboxOf(s.polys), zAt)
     } else if (s.slope) {

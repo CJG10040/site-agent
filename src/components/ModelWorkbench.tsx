@@ -8,7 +8,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { DiagramData } from '../diagrams/data'
 import type { AerialTex } from '../export/aerialTexture'
 import { buildModelFor, modelStats } from '../export/modelBuild'
-import { filterModel, itemCounts, itemsOfLevel, LEVELS } from '../export/modelItems'
+import { filterModel, itemCounts, itemsOfLevel, LEVELS, upgradeItems } from '../export/modelItems'
 import { isCancelled, previewSpecInWorker } from '../export/modelJob'
 import type { PreviewSpec } from '../export/previewMesh'
 import { LAYER_MAT, materialSet, RENDER_HELP, texturesOf, type MaterialStyle, type MatId } from '../export/renderMaterials'
@@ -114,9 +114,9 @@ export default function ModelWorkbench({ page, views, data, baseName, meta, half
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
   // 15-C 단계·항목: 끈 항목을 비운 모형으로 물체 수·미리보기·내려받기
-  const [rs, setRs] = useState<RenderModelSettings>(() => render ?? { level: 'detail', items: itemsOfLevel('detail') })
+  const [rs, setRs] = useState<RenderModelSettings>(() => (render ? upgradeItems(render) : { level: 'detail', items: itemsOfLevel('detail'), itemsVer: 2 }))
   useEffect(() => {
-    if (render) setRs(render)
+    if (render) setRs(upgradeItems(render))
   }, [render])
   const setRender = (next: RenderModelSettings) => {
     setRs(next)

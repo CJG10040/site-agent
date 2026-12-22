@@ -15,6 +15,8 @@ const CLEAR = { road: 2.5, walk: 2.2 }
 const DIP = 0.1
 /** 밑길을 다리 밖에서 늘 고르는 거리 (m) */
 const NEAR = 30
+/** 나란한 다리 사이가 이보다 좁으면 그 틈도 다리 밑으로 보고 곧게 이음 (m) — 틈에 남은 높은 땅 때문에 밑길이 솟지 않게 */
+const GAP = 25
 
 type Box = [number, number, number, number]
 const boxOf = (polys: Poly[]): Box => {
@@ -194,120 +196,142 @@ export function underGround(
   waterAt: (x: number, y: number) => number | null,
   onRoad: (x: number, y: number) => boolean,
   faces: (u: UnderRoad) => Poly[],
+  /** 높이를 아는 하천 둔치 — 밑길을 낮출 때 옆 둔치도 같이 완만하게 낮춰 도랑이 생기지 않게 */
+  berm: (x: number, y: number) => boolean = () => false,
 ): void {
   /** 위쪽 길과 그 옆 인도 자리 (밑길 비탈에 끌려 내려가지 않게) */
   const upper = (x: number, y: number) => onRoad(x, y) || [0, 1, 2, 3, 4, 5, 6, 7].some((k) => onRoad(x + 3 * Math.cos((k * Math.PI) / 4), y + 3 * Math.sin((k * Math.PI) / 4)))
   // 밑길이 나란한 다리 여럿 밑을 지날 수 있어, 덮는 다리를 모두 봄
   const bridges = decks.filter((q) => q.kind === 'bridge')
   const cover = (x: number, y: number) => deckAt(bridges, x, y)
-  for (const dk of bridges) {
-    for (const u of dk.under ?? []) {
-      if (u.pts.length < 3) continue
-      const need = u.walk ? CLEAR.walk : CLEAR.road
-      const ceil = u.pts.map(([x, y]) => {
-        const q = cover(x, y)
-        return q ? q.zTop(x, y) - q.thick - need : Infinity
+  // 같은 길이 나란한 다리 둘의 밑길로 두 번 들어 있으면 긴 쪽으로 한 번만 고름 (짧은 쪽이 끝나는 데서 턱이 지지 않게)
+  const jobs = bridges.flatMap((dk) => (dk.under ?? []).map((u) => ({ dk, u }))).sort((a, b) => b.u.pts.length - a.u.pts.length)
+  const done: { pts: XY[]; w: number }[] = []
+  for (const { dk, u } of jobs) {
+    if (u.pts.length < 3) continue
+    const need = u.walk ? CLEAR.walk : CLEAR.road
+    const ceil = u.pts.map(([x, y]) => {
+      const q = cover(x, y)
+      return q ? q.zTop(x, y) - q.thick - need : Infinity
+    })
+    for (let i = 1; i < ceil.length; i++) ceil[i] = Math.min(ceil[i], ceil[i - 1] + DIP)
+    for (let i = ceil.length - 2; i >= 0; i--) ceil[i] = Math.min(ceil[i], ceil[i + 1] + DIP)
+    // 다리 밖 30m까지만 고르고, 더 멀리는 아직 땅을 낮춰야 하는 데까지만 (이미 낮은 길은 먼 땅을 건드리지 않게 — 무진교)
+    const mine = u.pts.map((p) => holds(dk.polys, p))
+    const low = (i: number) => ceil[i] < zAt(u.pts[i][0], u.pts[i][1])
+    let from = Math.max(0, mine.indexOf(true) - NEAR)
+    let to = Math.min(u.pts.length - 1, mine.lastIndexOf(true) + NEAR)
+    // (낮춘 데서 원래 땅으로 넘어갈 10m 더)
+    if (low(from)) {
+      while (from > 0 && low(from)) from--
+      from = Math.max(0, from - 10)
+    }
+    if (low(to)) {
+      while (to < u.pts.length - 1 && low(to)) to++
+      to = Math.min(u.pts.length - 1, to + 10)
+    }
+    u.pts = u.pts.slice(from, to + 1)
+    const { pts } = u
+    const cap = ceil.slice(from, to + 1)
+    const n = pts.length
+    if (n < 3) continue
+    const inside = pts.filter((p) => holds(dk.polys, p))
+    if (done.some((o) => Math.abs(o.w - u.w) < 1 && inside.every((p) => nearPath(o.pts, p[0], p[1]).d < 1))) continue
+    done.push({ pts, w: u.w })
+    const lids = pts.map(([x, y]) => cover(x, y))
+    const inn = lids.map((q) => !!q)
+    const was = pts.map(([x, y]) => zAt(x, y))
+    const z = [...was]
+    const under = [...inn]
+    for (let i = 0; i < n; i++) {
+      if (under[i] || i === 0 || !under[i - 1]) continue
+      const j = inn.indexOf(true, i)
+      if (j > 0 && j - i <= GAP) for (let k = i; k < j; k++) under[k] = true
+    }
+    // 다리 밑: 드나드는 자리(3m 밖) 땅 높이를 곧게 이음
+    for (let i = 0; i < n; i++) {
+      if (!under[i]) continue
+      let j = i
+      while (j + 1 < n && under[j + 1]) j++
+      const a = i > 0 ? was[Math.max(0, i - 3)] : j + 1 < n ? was[Math.min(n - 1, j + 3)] : was[i]
+      const b = j + 1 < n ? was[Math.min(n - 1, j + 3)] : a
+      for (let k = i; k <= j; k++) z[k] = a + ((b - a) * (k - i + 1)) / (j - i + 2)
+      i = j
+    }
+    for (let i = 0; i < n; i++) z[i] = Math.min(z[i], cap[i])
+    // 솟은 데는 다리 밖까지 10%를 넘지 않게 깎음
+    for (let i = 1; i < n; i++) z[i] = Math.min(z[i], z[i - 1] + DIP)
+    for (let i = n - 2; i >= 0; i--) z[i] = Math.min(z[i], z[i + 1] + DIP)
+    for (let t = 0; t < 4; t++) {
+      const q = [...z]
+      for (let i = 0; i < n; i++) {
+        let s = 0
+        let m = 0
+        for (let k = Math.max(0, i - 4); k <= Math.min(n - 1, i + 4); k++) {
+          s += q[k]
+          m++
+        }
+        z[i] = Math.min(s / m, cap[i])
+      }
+    }
+    // 양 끝 10m는 원래 땅으로
+    for (let i = 0; i < n; i++) {
+      if (under[i]) continue
+      const t = Math.min(1, Math.min(i, n - 1 - i) / 10)
+      z[i] = was[i] + (z[i] - was[i]) * t * t * (3 - 2 * t)
+    }
+    const flat = u.w / 2 + 1
+    const own = faces(u).map((p) => ({ p, b: boxOf([p]) }))
+    /** 밑길 면에서 떨어진 거리 (면이 폭보다 넓게 벌어진 곳까지 평평하게) */
+    const off = (x: number, y: number, d: number) => {
+      let e = Math.max(0, d - flat)
+      for (const { p, b } of own) {
+        if (!e) break
+        if (x < b[0] - e || x > b[2] + e || y < b[1] - e || y > b[3] + e) continue
+        e = inPoly([x, y], p) ? 0 : Math.min(e, Math.max(0, edgeDist(p.outer, x, y) - 1))
+      }
+      return e
+    }
+    /** 비탈이 닿는 거리: 길 밖 땅은 1:1, 옆에서 만나는 길은 20% */
+    const side = u.walk ? 8 : 20
+    const [bx0, by0, bx1, by1] = boxOf([{ outer: pts, holes: [] }])
+    const r = flat + side
+    const c0 = Math.max(0, Math.floor((bx0 - r + X0 - sg.x0) / sg.cell))
+    const c1 = Math.min(sg.nx - 1, Math.ceil((bx1 + r + X0 - sg.x0) / sg.cell))
+    const r0 = Math.max(0, Math.floor((sg.y0 - (by1 + r + Y0)) / sg.cell))
+    const r1 = Math.min(sg.ny - 1, Math.ceil((sg.y0 - (by0 - r + Y0)) / sg.cell))
+    const bank: number[] = []
+    for (let row = r0; row <= r1; row++)
+      for (let c = c0; c <= c1; c++) {
+        const k = row * sg.nx + c
+        if (!Number.isFinite(sg.z[k])) continue
+        const x = sg.x0 + (c + 0.5) * sg.cell - X0
+        const y = sg.y0 - (row + 0.5) * sg.cell - Y0
+        const { d, i } = nearPath(pts, x, y)
+        if (d > r || waterAt(x, y) !== null) continue
+        // 길 끝 너머는 그대로 (끝은 이미 원래 높이 — 비탈진 길의 앞쪽이 끝 높이로 끌려가 턱이 지지 않게)
+        const past = i === 0 ? 1 : i === n - 1 ? n - 2 : -1
+        if (past >= 0 && !holds(dk.polys, pts[i]) && (x - pts[i][0]) * (pts[i][0] - pts[past][0]) + (y - pts[i][1]) * (pts[i][1] - pts[past][1]) > 0) continue
+        const old = sg.z[k] - z0
+        const e = off(x, y, d)
+        const lid = cover(x, y)
+        const open = !lid
+        if (e > 0 && open && old > dk.zTop(x, y) - 1.2 && upper(x, y)) continue
+        // 단으로 세운 하천 둘레: 옹벽·제방 너머의 다른 단(다른 길)은 그대로
+        const far = Math.abs(old - z[i]) > 1.5
+        if (e > 0 && open && berm(x, y) && ((far && e > 3) || (u.walk && onRoad(x, y)))) continue
+        const soft = berm(x, y) && !far
+        const s = e * (soft ? 0.06 : open && onRoad(x, y) ? 0.2 : 1)
+        if (e > 0 && open && !upper(x, y) && Math.abs(old - z[i]) > s) bank.push(k)
+        sg.z[k] = z0 + Math.min(Math.max(z[i] - s, Math.min(z[i] + s, old)), lid ? Math.max(old, lid.zTop(x, y) - lid.thick - 1) : Infinity)
+      }
+    // 비탈의 모난 칸을 고르게
+    for (let t = 0; t < 4; t++) {
+      const q = bank.map((k) => {
+        const nb = [k - 1, k + 1, k - sg.nx, k + sg.nx].map((j) => sg.z[j]).filter(Number.isFinite)
+        return nb.length ? (sg.z[k] + nb.reduce((a, b) => a + b, 0) / nb.length) / 2 : sg.z[k]
       })
-      for (let i = 1; i < ceil.length; i++) ceil[i] = Math.min(ceil[i], ceil[i - 1] + DIP)
-      for (let i = ceil.length - 2; i >= 0; i--) ceil[i] = Math.min(ceil[i], ceil[i + 1] + DIP)
-      // 다리 밖 30m까지만 고르고, 더 멀리는 아직 땅을 낮춰야 하는 데까지만 (이미 낮은 길은 먼 땅을 건드리지 않게 — 무진교)
-      const mine = u.pts.map((p) => holds(dk.polys, p))
-      const low = (i: number) => ceil[i] < zAt(u.pts[i][0], u.pts[i][1])
-      let from = Math.max(0, mine.indexOf(true) - NEAR)
-      let to = Math.min(u.pts.length - 1, mine.lastIndexOf(true) + NEAR)
-      // (낮춘 데서 원래 땅으로 넘어갈 10m 더)
-      if (low(from)) {
-        while (from > 0 && low(from)) from--
-        from = Math.max(0, from - 10)
-      }
-      if (low(to)) {
-        while (to < u.pts.length - 1 && low(to)) to++
-        to = Math.min(u.pts.length - 1, to + 10)
-      }
-      u.pts = u.pts.slice(from, to + 1)
-      const { pts } = u
-      const cap = ceil.slice(from, to + 1)
-      const n = pts.length
-      if (n < 3) continue
-      const lids = pts.map(([x, y]) => cover(x, y))
-      const inn = lids.map((q) => !!q)
-      const was = pts.map(([x, y]) => zAt(x, y))
-      const z = [...was]
-      // 다리 밑: 드나드는 자리(3m 밖) 땅 높이를 곧게 이음
-      for (let i = 0; i < n; i++) {
-        if (!inn[i]) continue
-        let j = i
-        while (j + 1 < n && inn[j + 1]) j++
-        const a = i > 0 ? was[Math.max(0, i - 3)] : j + 1 < n ? was[Math.min(n - 1, j + 3)] : was[i]
-        const b = j + 1 < n ? was[Math.min(n - 1, j + 3)] : a
-        for (let k = i; k <= j; k++) z[k] = a + ((b - a) * (k - i + 1)) / (j - i + 2)
-        i = j
-      }
-      for (let i = 0; i < n; i++) z[i] = Math.min(z[i], cap[i])
-      for (let t = 0; t < 4; t++) {
-        const q = [...z]
-        for (let i = 0; i < n; i++) {
-          let s = 0
-          let m = 0
-          for (let k = Math.max(0, i - 4); k <= Math.min(n - 1, i + 4); k++) {
-            s += q[k]
-            m++
-          }
-          z[i] = Math.min(s / m, cap[i])
-        }
-      }
-      // 양 끝 10m는 원래 땅으로
-      for (let i = 0; i < n; i++) {
-        if (inn[i]) continue
-        const t = Math.min(1, Math.min(i, n - 1 - i) / 10)
-        z[i] = was[i] + (z[i] - was[i]) * t * t * (3 - 2 * t)
-      }
-      const flat = u.w / 2 + 1
-      const own = faces(u).map((p) => ({ p, b: boxOf([p]) }))
-      /** 밑길 면에서 떨어진 거리 (면이 폭보다 넓게 벌어진 곳까지 평평하게) */
-      const off = (x: number, y: number, d: number) => {
-        let e = Math.max(0, d - flat)
-        for (const { p, b } of own) {
-          if (!e) break
-          if (x < b[0] - e || x > b[2] + e || y < b[1] - e || y > b[3] + e) continue
-          e = inPoly([x, y], p) ? 0 : Math.min(e, Math.max(0, edgeDist(p.outer, x, y) - 1))
-        }
-        return e
-      }
-      /** 비탈이 닿는 거리: 길 밖 땅은 1:1, 옆에서 만나는 길은 20% */
-      const side = u.walk ? 3 : 20
-      const [bx0, by0, bx1, by1] = boxOf([{ outer: pts, holes: [] }])
-      const r = flat + side
-      const c0 = Math.max(0, Math.floor((bx0 - r + X0 - sg.x0) / sg.cell))
-      const c1 = Math.min(sg.nx - 1, Math.ceil((bx1 + r + X0 - sg.x0) / sg.cell))
-      const r0 = Math.max(0, Math.floor((sg.y0 - (by1 + r + Y0)) / sg.cell))
-      const r1 = Math.min(sg.ny - 1, Math.ceil((sg.y0 - (by0 - r + Y0)) / sg.cell))
-      const bank: number[] = []
-      for (let row = r0; row <= r1; row++)
-        for (let c = c0; c <= c1; c++) {
-          const k = row * sg.nx + c
-          if (!Number.isFinite(sg.z[k])) continue
-          const x = sg.x0 + (c + 0.5) * sg.cell - X0
-          const y = sg.y0 - (row + 0.5) * sg.cell - Y0
-          const { d, i } = nearPath(pts, x, y)
-          if (d > r || waterAt(x, y) !== null) continue
-          const old = sg.z[k] - z0
-          const e = off(x, y, d)
-          const lid = cover(x, y)
-          const open = !lid
-          if (e > 0 && open && old > dk.zTop(x, y) - 1.2 && upper(x, y)) continue
-          const s = e * (open && onRoad(x, y) ? 0.2 : 1)
-          if (e > 0 && open && !upper(x, y) && Math.abs(old - z[i]) > s) bank.push(k)
-          sg.z[k] = z0 + Math.min(Math.max(z[i] - s, Math.min(z[i] + s, old)), lid ? Math.max(old, lid.zTop(x, y) - lid.thick - 1) : Infinity)
-        }
-      // 비탈의 모난 칸을 고르게
-      for (let t = 0; t < 4; t++) {
-        const q = bank.map((k) => {
-          const nb = [k - 1, k + 1, k - sg.nx, k + sg.nx].map((j) => sg.z[j]).filter(Number.isFinite)
-          return nb.length ? (sg.z[k] + nb.reduce((a, b) => a + b, 0) / nb.length) / 2 : sg.z[k]
-        })
-        bank.forEach((k, j) => (sg.z[k] = q[j]))
-      }
+      bank.forEach((k, j) => (sg.z[k] = q[j]))
     }
   }
 }

@@ -85,7 +85,7 @@ const lenOf = (pts: [number, number][]) => pts.slice(1).reduce((s, q, i) => s + 
 export function modelStats(m: SiteModel, material: MaterialStyle = 'none'): ModelStats {
   const cell = m.terrain?.cell ?? 10
   const terrainCells = m.terrain ? m.terrain.cols * m.terrain.rows : 0
-  const draped = [m.roads, m.walks, m.crosswalks, m.marks, m.arrows, m.hdPaths, ...m.parks.map((a) => a.polys), ...m.rivers.map((a) => a.polys), ...m.banks.map((a) => a.polys), m.roadsOnDeck.map((o) => o.poly), m.walksOnDeck.map((o) => o.poly)]
+  const draped = [m.roads, m.walks, m.crosswalks, m.marks, m.arrows, m.hdPaths, ...m.parks.map((a) => a.polys), ...m.rivers.map((a) => a.polys), ...m.banks.map((a) => a.polys), m.trails, m.roadsOnDeck.map((o) => o.poly), m.walksOnDeck.map((o) => o.poly)]
   const drapedArea = draped.reduce((s, ps) => s + areaOf(ps), 0)
   const dashLen = m.lanes.filter((l) => l.dashed).reduce((s, l) => s + lenOf(l.pts) * (l.double ? 2 : 1), 0)
   const lanePieces = m.lanes.filter((l) => !l.dashed).reduce((s, l) => s + (l.double ? 2 : 1), 0) + Math.ceil(dashLen / 8)

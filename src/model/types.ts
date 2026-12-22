@@ -189,6 +189,8 @@ export type RenderLevel = 'light' | 'normal' | 'detail'
 export interface RenderModelSettings {
   level: RenderLevel
   items: string[]
+  /** 항목 목록의 판 (2 = 하천이 물·둔치 잔디·산책로로 나뉨 — modelItems.upgradeItems) */
+  itemsVer?: number
   /** 렌더 재질 (2026-11-16): 사실적 + 무늬 / 사실적 단색 / 흰 모형 / 없음 — 없으면 'tex' */
   material?: 'tex' | 'flat' | 'white' | 'none'
   /** 지형 면에 브이월드 항공사진 입히기 */
