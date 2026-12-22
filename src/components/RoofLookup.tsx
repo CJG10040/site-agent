@@ -4,7 +4,7 @@
 import { useMemo, useRef, useState } from 'react'
 import type { DiagramData } from '../diagrams/data'
 import { roofKindFor, ROOF_LABEL, type RoofKind } from '../export/roofs'
-import { applyRoofs, DEFAULT_ROOF_R, fetchRoofs, roofData, roofParcels, ROOF_RADII } from '../model/applyRoofs'
+import { applyRoofs, DEFAULT_ROOF_R, fetchRoofs, roofData, roofMessage, roofParcels, ROOF_RADII } from '../model/applyRoofs'
 import type { Project } from '../model/types'
 import type { ApiKeys } from '../sources/keys'
 
@@ -48,16 +48,7 @@ export default function RoofLookup({ project, update, keys, data }: Props) {
     const res = await fetchRoofs(keys, list, (done, total) => setBusy({ done, total }), () => stop.current)
     update((d) => applyRoofs(d, res, R))
     setBusy(null)
-    const err = res.filter((r) => r.error)
-    const none = res.filter((r) => !r.error && !r.titles.length).length
-    setMsg(
-      err.length === res.length
-        ? { kind: 'error', text: `받지 못했습니다: ${err[0]?.error ?? '오류'}` }
-        : {
-            kind: 'ok',
-            text: `필지 ${fmt(res.length - err.length)}개의 지붕 구조를 받아 저장했습니다${none ? ` (대장이 없는 필지 ${fmt(none)}개 — 규칙으로)` : ''}${err.length ? `, ${fmt(err.length)}개는 오류라 다음에 다시` : ''}${stop.current ? ' — 멈춤' : ''}.`,
-          },
-    )
+    setMsg(roofMessage(list.length, res, stop.current))
   }
 
   return (
@@ -104,7 +95,7 @@ export default function RoofLookup({ project, update, keys, data }: Props) {
             ) : (
               <>
                 <button type="button" className="btn small primary" disabled={noKey || !todo.length} onClick={() => void run(false)}>
-                  {todo.length ? `지붕 구조 받기 (필지 ${fmt(todo.length)}개, 약 ${Math.max(1, Math.ceil(todo.length / 8))}초)` : '반경 안 필지를 모두 받음'}
+                  {todo.length ? `지붕 구조 받기 (필지 ${fmt(todo.length)}개, 약 ${Math.max(1, Math.ceil(todo.length / 12))}초)` : '반경 안 필지를 모두 받음'}
                 </button>
                 {inRange.length > 0 && (
                   <button type="button" className="btn small ghost" disabled={noKey} onClick={() => void run(true)}>

@@ -3,7 +3,7 @@
 
 import { areaToAreaDistanceM, centerOf, expandedBoxFilter, queryPolygonWkt, radiusSquare, intersects, SQUARE_AREA_RATIO, type Areal } from '../lib/geo'
 import type { ParcelRef } from '../model/types'
-import { registerForParcel, type RegisterParcel } from './buildingRegister'
+import { hubRun, registerForParcel, type RegisterParcel } from './buildingRegister'
 import type { DataCategory } from './categories'
 import type { ApiKeys } from './keys'
 import { toParcel } from './parcels'
@@ -369,8 +369,9 @@ export async function collectSiteData(input: CollectInput, onProgress: (p: Colle
     } catch (e) {
       out.adjacentError = errorText(e)
     }
+    const run = hubRun()
     await runPool(targets, 4, async (t) => {
-      out.parcels.push(await registerForParcel(keys, t.pnu, t.addr, t.role))
+      out.parcels.push(await registerForParcel(keys, t.pnu, t.addr, t.role, run))
     })
     const errors = out.parcels.filter((p) => p.error)
     const buildings = out.parcels.reduce((n, p) => n + p.titles.length, 0)

@@ -5,10 +5,11 @@
 import type { DiagramData } from '../diagrams/data'
 import { centroidOf } from '../diagrams/frame'
 import { parcelFinder } from '../lib/parcelFind'
-import { pnuToParams, publicHubUrl, roofTitlesForParcel, type RoofTitle } from '../sources/buildingRegister'
+import { hubDown, hubRun, pnuToParams, publicHubUrl, roofTitlesForParcel, type RoofTitle } from '../sources/buildingRegister'
 import type { ApiKeys } from '../sources/keys'
 import { apiSource } from './applyNearby'
 import { nextNumber, nowIso, siteKey } from './project'
+import { fmt } from './textUtil'
 import type { Project } from './types'
 
 export const ROOF_LAYER = 'hub:roofs'
@@ -40,7 +41,7 @@ export function roofData(project: Project): Record<string, RoofTitle[]> {
   return out
 }
 
-/** 필지들을 차례로 조회 (동시에 4개씩). cancelled()가 true면 멈춤 */
+/** 필지들을 차례로 조회 (동시에 4개씩, 간격·다시 묻기는 buildingRegister). cancelled()가 true이거나 서버가 아예 답하지 않으면 그만둠 — 묻지 않은 필지는 결과에 없음 */
 export async function fetchRoofs(
   keys: ApiKeys,
   pnus: string[],
@@ -50,16 +51,31 @@ export async function fetchRoofs(
   const out: { pnu: string; titles: RoofTitle[]; error: string | null }[] = []
   let next = 0
   let done = 0
+  const run = hubRun(cancelled)
   const worker = async () => {
-    while (next < pnus.length && !cancelled()) {
+    while (next < pnus.length && !cancelled() && !hubDown(run)) {
       const pnu = pnus[next++]
-      out.push(await roofTitlesForParcel(keys, pnu))
+      out.push(await roofTitlesForParcel(keys, pnu, run))
       done++
       onProgress(done, pnus.length)
     }
   }
   await Promise.all(Array.from({ length: Math.min(4, pnus.length) }, worker))
   return out
+}
+
+/** 조회가 끝난 뒤 한 줄 — 받은 수 · 못 받은 수와 까닭. 못 받은 필지는 저장하지 않아 다시 누르면 그것만 받음 */
+export function roofMessage(asked: number, res: { titles: RoofTitle[]; error: string | null }[], stopped: boolean): { kind: 'ok' | 'error'; text: string } {
+  const got = res.filter((r) => !r.error)
+  const none = got.filter((r) => !r.titles.length).length
+  const left = asked - got.length
+  const saved = `필지 ${fmt(got.length)}개의 지붕 구조를 받아 저장했습니다${none ? ` (대장이 없는 필지 ${fmt(none)}개 — 규칙으로)` : ''}.`
+  if (!left) return { kind: 'ok', text: saved }
+  if (stopped) return { kind: 'ok', text: `${got.length ? `${saved} ` : ''}멈췄습니다 — 남은 ${fmt(left)}개는 다시 누르면 이어서 받습니다.` }
+  const why = res.find((r) => r.error)?.error ?? '서버가 답하지 않았습니다'
+  return got.length
+    ? { kind: 'ok', text: `${saved} ${fmt(left)}개는 받지 못했습니다: ${why}. 다시 누르면 못 받은 것만 받습니다.` }
+    : { kind: 'error', text: `받지 못했습니다: ${why}.` }
 }
 
 /** 조회 결과를 프로젝트에 저장 (같은 필지는 새 결과로, 오류 난 필지는 저장하지 않아 다음에 다시 조회) */

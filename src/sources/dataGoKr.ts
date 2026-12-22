@@ -3,25 +3,24 @@
 // 응답의 item은 1건이면 객체, 여러 건이면 배열, 없으면 빈 문자열/배열로 오는 경우가 많다.
 
 import { normalizeDataGoKrKey, type ApiKeys } from './keys'
+import { portalError } from './portalError'
 
 export class DataGoKrError extends Error {
   readonly code: string
-  constructor(code: string, message: string) {
+  /** 조금 뒤 다시 물어볼 만한 오류 (portalError가 알아본 것) */
+  readonly retry: boolean
+  constructor(code: string, message: string, retry = false) {
     super(message)
     this.name = 'DataGoKrError'
     this.code = code
+    this.retry = retry
   }
-}
-
-function xmlError(text: string): string {
-  const m = text.match(/<(returnAuthMsg|errMsg|resultMsg)>([^<]+)</)
-  return m ? m[2] : text.replace(/\s+/g, ' ').slice(0, 120)
 }
 
 /** 서버가 잠깐 바쁠 때 나는 오류 (예: TAGO "가용한 세션이 존재하지 않습니다 (30/30)") */
 function isTransient(e: unknown): boolean {
   if (!(e instanceof DataGoKrError)) return false
-  return /세션|LIMITED|초과|일시|timeout|TIMEOUT/i.test(e.message) || /^5\d\d$/.test(e.code) || e.code === 'NETWORK'
+  return e.retry || /세션|LIMITED|초과|일시|timeout|TIMEOUT/i.test(e.message) || /^5\d\d$/.test(e.code) || e.code === 'NETWORK'
 }
 
 /**
@@ -61,11 +60,12 @@ async function dataGoKrGetOnce(keys: ApiKeys, base: string, params: Record<strin
   const text = await res.text()
   const trimmed = text.trim()
   if (!res.ok || trimmed.startsWith('<') || /^(Unauthorized|Forbidden|API not found)/i.test(trimmed)) {
-    const msg = trimmed.startsWith('<') ? xmlError(trimmed) : trimmed.slice(0, 120) || `HTTP ${res.status}`
-    const authLike = /SERVICE_KEY|SERVICE KEY|등록되지|not registered|Unauthorized|Forbidden|인증/i.test(msg) || res.status === 401 || res.status === 403
+    const p = portalError(trimmed, res.status)
+    const authLike = /SERVICE_KEY|SERVICE KEY|등록되지|not registered|Unauthorized|Forbidden|인증/i.test(p.raw) || res.status === 401 || res.status === 403
     throw new DataGoKrError(
       String(res.status),
-      `${msg}${authLike ? ` — 공공데이터포털에서 '${serviceName}' 활용신청이 승인됐는지 확인하세요. 승인 직후에는 1~2시간 걸릴 수 있습니다.` : ''}`,
+      `${p.text}${authLike ? ` — 공공데이터포털에서 '${serviceName}' 활용신청이 승인됐는지 확인하세요. 승인 직후에는 1~2시간 걸릴 수 있습니다.` : ''}`,
+      p.retry !== null,
     )
   }
   try {

@@ -3,17 +3,44 @@
 // 응답의 item은 1건이면 객체, 여러 건이면 배열, 없으면 빈 문자열/배열로 온다.
 
 import { normalizeDataGoKrKey, type ApiKeys } from './keys'
+import { createPacer, sleep } from './pacer'
+import { portalError, type PortalError } from './portalError'
 
 const BASE = 'https://apis.data.go.kr/1613000/BldRgstHubService'
 
 export class HubError extends Error {
   readonly code: string
-  constructor(code: string, message: string) {
+  /** 다시 물어볼 만한 오류인지 (portalError) */
+  readonly retry: PortalError['retry']
+  constructor(code: string, message: string, retry: PortalError['retry'] = null) {
     super(message)
     this.name = 'HubError'
     this.code = code
+    this.retry = retry
   }
 }
+
+// 2026-12-23 실제 키로 잼: 1초에 30번쯤 넘으면 429(23번)로 바로 거절하고, 형편이 나쁠 때는 속도와 상관없이 셋에 하나꼴로 5초 뒤 503(05번).
+// → 1초에 14번쯤으로 고르게 묻고(④ 수집과 ⑩ 지붕 조회가 같은 줄), 거절되면 모두 쉬고, 503은 조금 뒤 다시 묻는다.
+const hubPacer = createPacer(70)
+const RATE_REST_MS = 1500
+/** 잇달아 이만큼 실패하면 서버가 아예 답하지 않는 것으로 봄 */
+const DOWN_AFTER = 12
+
+/** 여러 필지를 이어 묻는 일 하나 (④ 맞닿은 필지, ⑩ 지붕 조회) — 서버가 멎었는지를 필지끼리 같이 앎 */
+export interface HubRun {
+  /** 요청 하나를 몇 번까지 물을지 */
+  tries: number
+  /** 잇달아 실패한 수 (하나라도 답이 오면 0) */
+  fails: number
+  cancelled: () => boolean
+}
+
+export function hubRun(cancelled: () => boolean = () => false): HubRun {
+  return { tries: 4, fails: 0, cancelled }
+}
+
+export const hubDown = (run: HubRun) => run.fails >= DOWN_AFTER
 
 export interface ParcelAddressParams {
   sigunguCd: string
@@ -34,12 +61,26 @@ export function pnuToParams(pnu: string): ParcelAddressParams {
   }
 }
 
-function xmlError(text: string): string {
-  const m = text.match(/<(returnAuthMsg|errMsg|resultMsg)>([^<]+)</)
-  return m ? m[2] : text.slice(0, 120)
+/** 간격을 두고 묻고, 서버가 바쁘면 조금 뒤 다시 물음 */
+async function hubGet(keys: ApiKeys, op: string, params: ParcelAddressParams, run: HubRun): Promise<Record<string, unknown>[]> {
+  for (let n = 1; ; n++) {
+    await hubPacer.turn()
+    try {
+      const items = await hubGetOnce(keys, op, params)
+      run.fails = 0
+      return items
+    } catch (e) {
+      const retry = e instanceof HubError ? e.retry : null
+      if (retry === 'rate') hubPacer.hold(RATE_REST_MS)
+      else if (retry === 'busy') run.fails++
+      if (!retry || n >= run.tries || hubDown(run) || run.cancelled()) throw e
+      if (retry === 'busy') await sleep(1000 * n)
+      if (run.cancelled()) throw e
+    }
+  }
 }
 
-async function hubGet(keys: ApiKeys, op: string, params: ParcelAddressParams): Promise<Record<string, unknown>[]> {
+async function hubGetOnce(keys: ApiKeys, op: string, params: ParcelAddressParams): Promise<Record<string, unknown>[]> {
   const key = normalizeDataGoKrKey(keys.dataGoKr)
   if (!key) throw new HubError('NO_KEY', '공공데이터포털 인증키가 입력되지 않았습니다. 설정에서 입력하세요.')
   const url = `${BASE}/${op}?${new URLSearchParams({ serviceKey: key, _type: 'json', numOfRows: '100', pageNo: '1', ...params })}`
@@ -47,15 +88,15 @@ async function hubGet(keys: ApiKeys, op: string, params: ParcelAddressParams): P
   try {
     res = await fetch(url)
   } catch {
-    throw new HubError('NETWORK', '공공데이터포털 서버에 연결하지 못했습니다.')
+    throw new HubError('NETWORK', '공공데이터포털 서버에 연결하지 못했습니다 — 조금 뒤 다시 받으세요', 'busy')
   }
   const text = await res.text()
-  if (!res.ok || text.trim().startsWith('<')) {
-    const msg = xmlError(text)
-    const hint = /SERVICE_KEY|등록되지|not registered/i.test(msg)
+  if (!res.ok || text.trim().startsWith('<') || text.includes('OpenAPI_ServiceResponse')) {
+    const p = portalError(text, res.status)
+    const hint = /SERVICE_KEY|등록되지|not registered/i.test(p.raw)
       ? ' — 인증키가 맞는지, 건축물대장 서비스 활용신청이 승인됐는지 확인하세요.'
       : ''
-    throw new HubError(String(res.status), `${msg}${hint}`)
+    throw new HubError(p.code, `${p.text}${hint}`, p.retry)
   }
   let data: { response?: { header?: { resultCode?: string; resultMsg?: string }; body?: { items?: { item?: unknown } | string } } }
   try {
@@ -121,10 +162,10 @@ function pick(item: Record<string, unknown>, fields: string[]): Record<string, u
   return out
 }
 
-export async function registerForParcel(keys: ApiKeys, pnu: string, addr: string, role: RegisterParcel['role']): Promise<RegisterParcel> {
+export async function registerForParcel(keys: ApiKeys, pnu: string, addr: string, role: RegisterParcel['role'], run: HubRun = { ...hubRun(), tries: 2 }): Promise<RegisterParcel> {
   const params = pnuToParams(pnu)
   try {
-    const [titles, floors] = await Promise.all([hubGet(keys, 'getBrTitleInfo', params), hubGet(keys, 'getBrFlrOulnInfo', params)])
+    const [titles, floors] = await Promise.all([hubGet(keys, 'getBrTitleInfo', params, run), hubGet(keys, 'getBrFlrOulnInfo', params, run)])
     return {
       pnu,
       addr,
@@ -161,9 +202,9 @@ const numOrNull = (v: unknown) => {
 }
 
 /** 필지 하나의 표제부 → 지붕 구조 (표제부만 조회) */
-export async function roofTitlesForParcel(keys: ApiKeys, pnu: string): Promise<{ pnu: string; titles: RoofTitle[]; error: string | null }> {
+export async function roofTitlesForParcel(keys: ApiKeys, pnu: string, run: HubRun): Promise<{ pnu: string; titles: RoofTitle[]; error: string | null }> {
   try {
-    const items = await hubGet(keys, 'getBrTitleInfo', pnuToParams(pnu))
+    const items = await hubGet(keys, 'getBrTitleInfo', pnuToParams(pnu), run)
     return {
       pnu,
       titles: items.map((t) => ({
