@@ -28,7 +28,7 @@ import { drawsOnMain, PanelWorker } from './panelJob'
 import { isCancelled } from '../lib/jobCancel'
 import { panelRulesKey, rulesFor } from './panelRules'
 import { fontStyleBlob, svgBlobWithFont } from '../lib/fonts'
-import { lawCtxOf } from '../law/envelopeData'
+import { lawCtxAlways } from '../law/envelopeData'
 import { getPanelImage, listPanelImageIds, putPanelImage } from '../model/db'
 import { idle, makeThumb } from './thumb'
 import { useLocalData } from '../lib/localData'
@@ -358,9 +358,9 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
       ? cmpIds.map((id) => ({ id, name: designs.find((x) => x.id === id)?.name ?? '현황', d: buildDiagramData({ ...project, scenario: id || null })!, envStale: envStaleOf(id) })).filter((s) => !!s.d)
       : []
   // 건축 가능 영역 도판 (2026-11-21 묶음 E6): ⑪ 입력·주용도·주소(조례 지역)·필지 면적이 바뀌면 그 도판만 다시
-  const lawSig = JSON.stringify(lawCtxOf(project))
+  const lawSig = JSON.stringify(lawCtxAlways(project))
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const law = useMemo(() => lawCtxOf(project), [lawSig])
+  const law = useMemo(() => lawCtxAlways(project), [lawSig])
 
   // 도판마다 지금 자료·설정의 열쇠 (계산만 — 그리지 않음)
   const jobs = useMemo(() => {
