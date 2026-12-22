@@ -2,7 +2,7 @@
 // 라이노 .3dm을 올려 매스로 쓸 레이어를 고르고 이름을 붙여 안으로 저장한다. 안마다 이름 바꾸기·지우기.
 // 앱이 내보낸 .3dm(대지 중심 = 원점, 미터) 위에 그렸으면 위치가 그대로 맞는다.
 // '주변 변경' 레이어(자료에 없는 새 건물 등)는 안이 아니라 '학생이 더한 건물'로 넣는다 (C5) — 모든 안에 공통.
-// 2026-12-19 필지 바닥 파일: 위에서 받은 파일이면 앱이 넣은 바닥·참고 레이어는 읽지 않고, 주변 필지 레이어는 그 필지의 자료 건물을 빼고 바꿈.
+// 2026-12-19 필지 바닥 파일: 아래에서 받은 파일이면 앱이 넣은 바닥·참고 레이어는 읽지 않고, 주변 필지 레이어는 그 필지의 자료 건물을 빼고 바꿈.
 
 import { useMemo, useState } from 'react'
 import type { DiagramData } from '../diagrams/data'
@@ -16,6 +16,7 @@ import { editsOf, newEditId } from '../model/edits'
 import { applyNeighborChanges, neighborChanges } from '../model/starterApply'
 import DesignPlacement, { anchorOffset, meshCenter } from './DesignPlacement'
 import ParcelStarter from './ParcelStarter'
+import { SideGroup } from './StepPage'
 import { newId, nowIso } from '../model/project'
 import type { AddEdit, DesignScheme, Project } from '../model/types'
 
@@ -186,9 +187,8 @@ export default function DesignSchemes({ project, update, data }: Props) {
   return (
     <section className="block design-schemes">
       <h3>설계안</h3>
-      <ParcelStarter data={data} modelDims={projectDims(project)} title={project.brief.projectName || '대지'} baseName={(project.brief.projectName || '대지').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 30)} />
       <p className="help">
-        <strong>2. 그린 파일 올리기</strong> — 위에서 받은 바닥 파일이나 아래 작업대에서 받은 <strong>.3dm</strong>(대지 중심 = 원점, 미터)을 라이노에서 열고, 그 위에 매스를 그려 저장한 뒤 올리세요. 메시·돌출·폴리서피스를 읽고, 굽은 면은 라이노에서 <code>Mesh</code>로 바꾸거나 음영 보기로 한 번 본 뒤 저장해야 읽힙니다. 안을 여러 개 올려 위의 '보는 안'에서 고르면 도판과 3D 모형이 그 안으로 바뀝니다(⑥ 도판 위에도 같은 고르기가 있음).
+        <strong>그린 파일 올리기</strong> — 아래 작업대나 '필지 바닥 파일'에서 받은 <strong>.3dm</strong>(대지 중심 = 원점, 미터)을 라이노에서 열고, 그 위에 매스를 그려 저장한 뒤 올리세요. 메시·돌출·폴리서피스를 읽고, 굽은 면은 라이노에서 <code>Mesh</code>로 바꾸거나 음영 보기로 한 번 본 뒤 저장해야 읽힙니다. 안을 여러 개 올려 위의 '보는 안'에서 고르면 도판과 3D 모형이 그 안으로 바뀝니다(⑥ 도판 위에도 같은 고르기가 있음).
       </p>
 
       {designs.length > 0 && (
@@ -219,6 +219,11 @@ export default function DesignSchemes({ project, update, data }: Props) {
       )}
       {error && <p className="notice error small">{error}</p>}
       {pending && <PendingView pending={pending} setPending={setPending} data={data} onSave={save} />}
+      <SideGroup id="model:starter" title="필지 바닥 파일 받기" note="빈 파일 대신 — 필지 바닥이 제 위치에 놓인 .3dm">
+        {() => (
+          <ParcelStarter data={data} modelDims={projectDims(project)} title={project.brief.projectName || '대지'} baseName={(project.brief.projectName || '대지').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 30)} />
+        )}
+      </SideGroup>
     </section>
   )
 }

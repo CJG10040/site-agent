@@ -12,6 +12,7 @@ import type { OrdinanceTable, RegionTable } from '../law/ordinances'
 import type { XY } from '../lib/network'
 import { siteKey } from '../model/project'
 import { panelNumber } from '../diagrams/panels'
+import { OpenSide } from './StepPage'
 import type { EnvelopeState, LawState, Project } from '../model/types'
 
 interface Props {
@@ -132,7 +133,7 @@ export default function EnvelopePanel({ project, update, data, zones, siteArea, 
     else if (used.height !== null) applied.push(`최고 높이 ${Math.round(used.height * 10) / 10}m (경관지구 조례 — ${height.answers.map((a) => a.article).join(', ')})`)
     else unknown.push(`높이 제한(고도·경관지구, 가로구역별 최고높이, 지구단위계획)을 넣지 않음${cap ? ` — 그림은 ${fmt(cap, 1)}m(검토서의 층수 × 층고 — 층수를 넣지 않았으면 가정한 층수)에서 자름` : ''}`)
     if (overlays.some((n) => /지구단위계획/.test(n))) unknown.push('지구단위계획구역 — 건축한계선·높이·배치가 따로 정해질 수 있음')
-    unknown.push('도로 모퉁이 가각 건축선(건축법 시행령 제31조)은 넣지 않음', '공동주택 채광·동 사이 거리(시행령 제86조 ③)는 배치할 때 — 위 검토서', '건폐율·용적률은 덩어리와 따로 — 오른쪽 숫자')
+    unknown.push('도로 모퉁이 가각 건축선(건축법 시행령 제31조)은 넣지 않음', '공동주택 채광·동 사이 거리(시행령 제86조 ③)는 배치할 때 — 위 검토서', '건폐율·용적률은 덩어리와 따로 — 옆 숫자')
   }
 
   return (
@@ -140,45 +141,8 @@ export default function EnvelopePanel({ project, update, data, zones, siteArea, 
       <div className="law-envelope-head">
         <h3>건축 가능 영역</h3>
         <span className="muted small">참고용 — 띄울 거리·정북 일조·최고 높이로 깎은 덩어리 (건폐율·용적률은 따로) · ⑥ 도판 {panelNumber('envelope')}(3D)과 ⑩ .3dm '법규_가능영역' 레이어에도 같은 덩어리</span>
+        <OpenSide id="envelope">띄울 거리·높이 넣기</OpenSide>
       </div>
-      <div className="law-envelope-inputs">
-        <Num label="건축선에서" unit="m" value={env.setbackRoad} onChange={(v) => patch((e) => ({ ...e, setbackRoad: v }))} placeholder={`조례 ${auto.road}`} />
-        <Num label="인접 대지에서" unit="m" value={env.setbackSide} onChange={(v) => patch((e) => ({ ...e, setbackSide: v }))} placeholder={`조례 ${auto.side}`} />
-        <Num label="최고 높이" unit="m" value={env.maxHeight} onChange={(v) => patch((e) => ({ ...e, maxHeight: v }))} step={1} max={1000} placeholder={height.m !== null ? `조례 ${Math.round(height.m * 10) / 10}` : '모르면 비움'} />
-        <div className="seg-field">
-          <span className="label">계단</span>
-          <div className="segmented small" role="radiogroup" aria-label="계단">
-            {(
-              [
-                ['floor', '층고 단위'],
-                ['meter', '1m 단위'],
-              ] as const
-            ).map(([v, l]) => {
-              const on = (env.step ?? 'floor') === v
-              return (
-                <button key={v} type="button" role="radio" aria-checked={on} className={on ? 'on' : ''} onClick={() => patch((e) => ({ ...e, step: v }))}>
-                  {l}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-        {(env.step ?? 'floor') === 'floor' && <Num label="층고" unit="m" value={env.floorH ?? 3.5} onChange={(v) => patch((e) => ({ ...e, floorH: v ?? 3.5 }))} step={0.1} min={2} max={10} />}
-      </div>
-      <p className="muted small law-envelope-auto">
-        띄울 거리 칸을 비우면 조례 값: 건축선에서 <strong>{auto.road}m</strong> · 인접 대지에서 <strong>{auto.side}m</strong>
-        {auto.source === 'ordinance' ? (auto.roadPick || auto.sidePick ? ` (${[auto.roadPick && `건축선 ${auto.roadPick.item}`, auto.sidePick && `인접 ${auto.sidePick.item}`].filter(Boolean).join(' · ')})` : ' (조례가 이 용도·규모에 정하지 않음)') : ` — 가정: ${auto.assumed.join(', ')}`}
-        {(used.roadFrom === 'input' || used.sideFrom === 'input') && ' · 지금은 넣은 값으로 계산'}
-        {height.answers.length > 0 && (
-          <>
-            {' · '}최고 높이 칸을 비우면 경관지구 조례:{' '}
-            {height.answers.map((a) => `${a.district} ${[a.maxFloors && `${a.maxFloors}층`, a.maxM && `${a.maxM}m`].filter(Boolean).join('·') || '최고 높이 없음'}${a.minFloors ? `(${a.minFloors}층 이상)` : ''}`).join(', ')}
-            {height.m !== null && <strong> → {Math.round(height.m * 10) / 10}m</strong>}
-          </>
-        )}
-      </p>
-      {overlays.length > 0 && <p className="muted small">걸친 지구·구역: {overlays.join(', ')} — 높이 제한이 있으면 '최고 높이'에</p>}
-
       {r && view ? (
         <div className="law-envelope-body">
           <figure className="law-envelope-plan">
@@ -243,6 +207,8 @@ export default function EnvelopePanel({ project, update, data, zones, siteArea, 
                 </div>
               )}
             </dl>
+          </div>
+          <div className="law-envelope-notes">
             <h4>반영한 것</h4>
             <ul className="small">
               {applied.map((a) => (
@@ -261,5 +227,70 @@ export default function EnvelopePanel({ project, update, data, zones, siteArea, 
         <p className="muted small">대지 경계를 정하고 공간정보를 수집하면 계산합니다.</p>
       )}
     </section>
+  )
+}
+
+/** 기본(조례 값·층고 단위)과 다르게 넣은 칸 이름 — 판 단추 표시 */
+export function envelopeChanged(env: EnvelopeState | undefined): string[] {
+  const e = env ?? {}
+  return [
+    e.setbackRoad !== undefined && '건축선에서',
+    e.setbackSide !== undefined && '인접 대지에서',
+    e.maxHeight !== undefined && '최고 높이',
+    (e.step ?? 'floor') !== 'floor' && '계단',
+    (e.floorH ?? 3.5) !== 3.5 && '층고',
+  ].filter((x): x is string => !!x)
+}
+
+/** 판에 여는 가능 영역 값: 띄울 거리·최고 높이·계단 (비우면 조례 값) */
+export function EnvelopeInputs({ project, update, overlays, run }: Pick<Props, 'project' | 'update' | 'overlays' | 'run'>) {
+  const env: EnvelopeState = project.law?.envelope ?? {}
+  const { auto, used, height } = run
+  const patch = (fn: (e: EnvelopeState) => EnvelopeState) =>
+    update((dr) => {
+      const law: LawState = dr.law ?? {}
+      dr.law = { ...law, envelope: fn(law.envelope ?? {}) }
+    })
+  return (
+    <>
+      <p className="help">비운 칸은 조례 값으로 계산합니다. 넣으면 넣은 값으로 바로 다시 계산합니다.</p>
+      <div className="law-envelope-inputs">
+        <Num label="건축선에서" unit="m" value={env.setbackRoad} onChange={(v) => patch((e) => ({ ...e, setbackRoad: v }))} placeholder={`조례 ${auto.road}`} />
+        <Num label="인접 대지에서" unit="m" value={env.setbackSide} onChange={(v) => patch((e) => ({ ...e, setbackSide: v }))} placeholder={`조례 ${auto.side}`} />
+        <Num label="최고 높이" unit="m" value={env.maxHeight} onChange={(v) => patch((e) => ({ ...e, maxHeight: v }))} step={1} max={1000} placeholder={height.m !== null ? `조례 ${Math.round(height.m * 10) / 10}` : '모르면 비움'} />
+        <div className="seg-field">
+          <span className="label">계단</span>
+          <div className="segmented small" role="radiogroup" aria-label="계단">
+            {(
+              [
+                ['floor', '층고 단위'],
+                ['meter', '1m 단위'],
+              ] as const
+            ).map(([v, l]) => {
+              const on = (env.step ?? 'floor') === v
+              return (
+                <button key={v} type="button" role="radio" aria-checked={on} className={on ? 'on' : ''} onClick={() => patch((e) => ({ ...e, step: v }))}>
+                  {l}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+        {(env.step ?? 'floor') === 'floor' && <Num label="층고" unit="m" value={env.floorH ?? 3.5} onChange={(v) => patch((e) => ({ ...e, floorH: v ?? 3.5 }))} step={0.1} min={2} max={10} />}
+      </div>
+      <p className="muted small law-envelope-auto">
+        띄울 거리 칸을 비우면 조례 값: 건축선에서 <strong>{auto.road}m</strong> · 인접 대지에서 <strong>{auto.side}m</strong>
+        {auto.source === 'ordinance' ? (auto.roadPick || auto.sidePick ? ` (${[auto.roadPick && `건축선 ${auto.roadPick.item}`, auto.sidePick && `인접 ${auto.sidePick.item}`].filter(Boolean).join(' · ')})` : ' (조례가 이 용도·규모에 정하지 않음)') : ` — 가정: ${auto.assumed.join(', ')}`}
+        {(used.roadFrom === 'input' || used.sideFrom === 'input') && ' · 지금은 넣은 값으로 계산'}
+        {height.answers.length > 0 && (
+          <>
+            {' · '}최고 높이 칸을 비우면 경관지구 조례:{' '}
+            {height.answers.map((a) => `${a.district} ${[a.maxFloors && `${a.maxFloors}층`, a.maxM && `${a.maxM}m`].filter(Boolean).join('·') || '최고 높이 없음'}${a.minFloors ? `(${a.minFloors}층 이상)` : ''}`).join(', ')}
+            {height.m !== null && <strong> → {Math.round(height.m * 10) / 10}m</strong>}
+          </>
+        )}
+      </p>
+      {overlays.length > 0 && <p className="muted small">걸친 지구·구역: {overlays.join(', ')} — 높이 제한이 있으면 '최고 높이'에</p>}
+    </>
   )
 }

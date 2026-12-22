@@ -1,17 +1,52 @@
 /* ⑥ 도판: 대지 개요 · 설정 · 도판 카드(그림은 흰 종이) · 도판 고치기 · 도판 색 · 겹쳐 보기 · 분해 · 생성 막대
    빨강은 '바뀐 도판'·'학생이 고친 색'처럼 고친 흔적에만 */
-.diagrams-page .form-head {
-  margin-bottom: 4px;
+
+/* 대지 개요: 평소엔 한 줄(칸에 안 들어가는 항목은 통째로 숨음), 누르면 표 (2026-12-22) */
+.overview-strip {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.overview-strip > summary {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  cursor: pointer;
+}
+
+.overview-strip > summary::before {
+  flex: none;
+}
+
+.overview-brief {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  height: 34px;
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 34px;
+  font-variant-numeric: tabular-nums;
+}
+
+.overview-brief > span {
+  white-space: nowrap;
+}
+
+.overview-brief .muted {
+  font-weight: 400;
 }
 
 .overview-card {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px 32px;
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface);
+  padding: 16px 20px;
+  border-top: 1px solid var(--line);
 }
 
 .overview-card h3 {
@@ -92,10 +127,79 @@
   font-size: var(--fs-sm);
 }
 
-.diagram-export {
-  display: flex;
-  gap: 8px;
-  margin-left: auto;
+/* 옆 판 안에서는 묶음이 테두리를 대신함 (2026-12-22) */
+.side-body .diagram-settings {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* 칸 이름은 왼쪽, 고르는 것은 오른쪽 — 한 줄에 하나 */
+.side-body .diagram-settings .seg-field,
+.side-body > .seg-field {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.side-body .diagram-settings .num-field .label {
+  flex: 1 1 auto;
+}
+
+.side-body .diagram-settings .num-field input[type='range'] {
+  flex: 0 1 180px;
+  min-width: 0;
+  height: 20px;
+}
+
+.side-body .style-target {
+  flex: 1;
+  min-width: 0;
+}
+
+.side-body .style-target .label {
+  flex: none;
+}
+
+.side-body .style-target select {
+  flex: 1;
+  min-width: 0;
+}
+
+.side-body .style-head h3,
+.side-body .panel-rules-sub h3 {
+  font-size: var(--fs-md);
+}
+
+/* 묶음 머리에 이미 '도판 색' */
+.side-body .style-head h3 {
+  display: none;
+}
+
+.side-body .pal-group-label {
+  flex-basis: 100%;
+}
+
+.side-body .pal-note {
+  padding-left: 0;
+}
+
+.side-body .panel-rules {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.side-body .segmented {
+  flex-wrap: wrap;
+}
+
+.side-body .steps-list {
+  margin-top: 0;
 }
 
 /* ── 보기(보통 도판·패널 모드) + 패널 규칙 (2026-11-21 묶음 D2) */
@@ -287,10 +391,6 @@
   overflow-wrap: anywhere;
 }
 
-.chat-box summary {
-  cursor: pointer;
-}
-
 .steps-list {
   margin: 12px 0 0;
   padding-left: 20px;
@@ -313,8 +413,21 @@
   max-width: 260px;
 }
 
+/* 묶음 탭: 칸이 모자라면 두 줄로 */
+.segmented.group-tabs {
+  flex-wrap: wrap;
+}
+
+.gen-status {
+  font-size: var(--fs-md);
+}
+
+.diagram-group + .diagram-group h3 {
+  margin-top: 24px;
+}
+
 .diagram-group h3 {
-  margin: 24px 0 12px;
+  margin: 0 0 12px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--line);
   font-size: var(--fs-lg);
@@ -549,10 +662,6 @@
 
   .overview-card dl > div {
     grid-template-columns: 8em 1fr;
-  }
-
-  .diagram-export {
-    margin-left: 0;
   }
 
   .diagram-grid {

@@ -4,6 +4,7 @@ import MapView, { type MapFit, type MapFocus, type MapMode } from '../components
 import MapToolbar from '../components/MapToolbar'
 import { SunLegend } from '../components/Legends'
 import SearchPanel from '../components/SearchPanel'
+import StepPage from '../components/StepPage'
 import RangeSlider, { fmtDist } from '../components/RangeSlider'
 import { areaM2, centerOf, radiusCircle, siteBoundary } from '../lib/geo'
 import { sunPathFeatures } from '../lib/sun'
@@ -158,139 +159,28 @@ export default function SiteStep({ project, update, config, baseMap, onBaseMap, 
   const editable = tool === 'modify' && site.boundaryMode === 'drawn' ? site.drawn : null
 
   return (
-    <div className="split">
-      <aside className="split-panel">
-        <header className="panel-head">
-          <p className="eyebrow">03 대지</p>
-          <h2>대지 경계 정하기</h2>
-        </header>
-
-        <SearchPanel
-          config={config}
-          hint={tool === 'select' ? '결과를 누르면 그 위치로 이동하고 해당 필지를 대지에 넣습니다.' : '결과를 누르면 그 위치로 이동합니다.'}
-          onPick={(hit) => {
-            setFocus({ lon: hit.lon, lat: hit.lat, zoom: 18, seq: Date.now() })
-            if (tool === 'select') void toggleParcelAt(hit.lon, hit.lat, true)
-          }}
-        />
-
-        <section className="block">
-          <h3>경계 지정 방법</h3>
-          <div className="segmented" role="radiogroup" aria-label="경계 지정 방법">
-            <button type="button" role="radio" aria-checked={tool === 'select'} className={tool === 'select' ? 'on' : ''} onClick={() => setTool('select')}>
-              필지 선택
-            </button>
-            <button type="button" role="radio" aria-checked={tool === 'draw'} className={tool === 'draw' ? 'on' : ''} onClick={() => setTool('draw')}>
-              직접 그리기
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={tool === 'modify'}
-              className={tool === 'modify' ? 'on' : ''}
-              onClick={startModify}
-              disabled={!boundary}
-            >
-              경계 수정
-            </button>
-          </div>
-          <p className="help">
-            {tool === 'select' && '지도에서 필지를 누르면 대지에 넣고, 다시 누르면 뺍니다. 여러 필지를 이어서 고를 수 있습니다.'}
-            {tool === 'draw' && '지도를 눌러 꼭짓점을 찍고, 마지막 점을 두 번 눌러 마칩니다. 경계에 걸친 필지는 자동으로 찾습니다.'}
-            {tool === 'modify' && '경계선의 꼭짓점을 끌어 옮기거나, 선 위를 끌어 새 꼭짓점을 만듭니다.'}
+    <StepPage
+      num="03 대지"
+      title="대지 경계 정하기"
+      className="site-step"
+      help={
+        <>
+          <p>주소를 찾거나 지도를 눌러 대지를 정합니다.</p>
+          <p>
+            <strong>필지 선택</strong> — 지도에서 필지를 누르면 대지에 넣고, 다시 누르면 뺍니다. 여러 필지를 이어서 고를 수 있습니다.
           </p>
-          {tool === 'modify' && site.drawn && (
-            <button type="button" className="btn small" onClick={() => site.drawn && void findParcelsIn(site.drawn)}>
-              경계에 걸친 필지 다시 찾기
-            </button>
-          )}
-        </section>
-
-        {busy && <p className="loading">{busy}</p>}
-        {msg && <p className={`notice ${msg.kind === 'error' ? 'error' : ''}`}>{msg.text}</p>}
-
-        <section className="block">
-          <h3>
-            {site.boundaryMode === 'drawn' ? '경계에 걸친 필지' : '선택한 필지'}{' '}
-            <span className="count">{site.parcels.length}</span>
-          </h3>
-          {boundary && (
-            <p className="stat-line">
-              대지 면적 약 <strong>{fmt(boundaryArea)}㎡</strong> ({fmt(boundaryArea / 3.3058)}평)
-              <span className="muted"> · {site.boundaryMode === 'drawn' ? '직접 그린 경계' : '필지 합계'} 기준 계산값</span>
-            </p>
-          )}
-          {site.parcels.length === 0 ? (
-            <p className="muted">아직 없습니다.</p>
-          ) : (
-            <ul className="parcel-list">
-              {site.parcels.map((p) => (
-                <li key={p.pnu}>
-                  <div>
-                    <p className="parcel-addr">{p.addr}</p>
-                    <p className="muted small">
-                      {jimokName(p.jimok)} · {fmt(p.areaM2)}㎡{p.jiga ? ` · 공시지가 ${p.jiga.toLocaleString('ko-KR')}원/㎡` : ''}
-                    </p>
-                  </div>
-                  {site.boundaryMode === 'parcels' && (
-                    <button
-                      type="button"
-                      className="btn ghost small"
-                      aria-label={`${p.addr} 빼기`}
-                      onClick={() =>
-                        update((d) => {
-                          d.site.parcels = d.site.parcels.filter((x) => x.pnu !== p.pnu)
-                        })
-                      }
-                    >
-                      빼기
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className="block">
-          <h3>주변 조사 반경</h3>
-          <RangeSlider
-            label="반경"
-            value={site.radiusM}
-            min={R_MIN}
-            max={R_MAX}
-            step={50}
-            ticks={R_TICKS}
-            format={fmtDist}
-            sub={(r) => `걸어서 약 ${Math.round(r / 67)}분`}
-            onCommit={(r) =>
-              update((d) => {
-                d.site.radiusM = r
-              })
-            }
-          />
-          <p className="help">
-            대지 중심에서 이 거리 안의 건물·도로·시설을 모읍니다(사각 틀 도판 모서리까지 차도록 반경을 감싼 정사각형, 가로·세로 {(site.radiusM * 2).toLocaleString('ko-KR')}m로 받음 — '반경 안' 숫자는 원 기준). 슬라이더를 끌거나 눈금을 누르세요 ({R_MIN}m~{R_MAX / 1000}km, 50m 단위). 3D 모형 범위도 이 반경까지 고를 수 있습니다.
+          <p>
+            <strong>직접 그리기</strong> — 지도를 눌러 꼭짓점을 찍고, 마지막 점을 두 번 눌러 마칩니다. 경계에 걸친 필지는 자동으로 찾습니다.
           </p>
-          {site.radiusM > 1000 && (
-            <p className="help">
-              1km보다 넓으면 자료 모으기·도판 그리기가 느려집니다(넓이 {Math.round((site.radiusM / 1000) ** 2 * 10) / 10}배).
-            </p>
-          )}
-        </section>
-
-        <div className="panel-foot">
-          <button type="button" className="btn ghost danger" onClick={clearSite} disabled={!boundary}>
-            대지 지우기
-          </button>
-          <span className="spacer" />
-          <button type="button" className="btn primary" onClick={onNext} disabled={!boundary}>
-            다음: 공간정보
-          </button>
-        </div>
-      </aside>
-
-      <section className="split-map">
+          <p>
+            <strong>경계 수정</strong> — 경계선의 꼭짓점을 끌어 옮기거나, 선 위를 끌어 새 꼭짓점을 만듭니다.
+          </p>
+          <p>
+            <strong>주변 조사 반경</strong> — 대지 중심에서 이 거리 안의 건물·도로·시설을 모읍니다. 사각 틀 도판 모서리까지 차도록 반경을 감싼 정사각형(지금은 가로·세로 {(site.radiusM * 2).toLocaleString('ko-KR')}m)으로 받고, '반경 안' 숫자는 원 기준입니다. {R_MIN}m~{R_MAX / 1000}km를 50m 단위로 고를 수 있고, 3D 모형 범위도 이 반경까지 고를 수 있습니다.
+          </p>
+        </>
+      }
+      map={
         <MapView
           vworldKey={config.key}
           vworldDomain={effectiveDomain(config)}
@@ -327,7 +217,128 @@ export default function SiteStep({ project, update, config, baseMap, onBaseMap, 
             </div>
           )}
         </MapView>
+      }
+    >
+      <SearchPanel
+        config={config}
+        hint={tool === 'select' ? '결과를 누르면 그 위치로 이동하고 해당 필지를 대지에 넣습니다.' : '결과를 누르면 그 위치로 이동합니다.'}
+        onPick={(hit) => {
+          setFocus({ lon: hit.lon, lat: hit.lat, zoom: 18, seq: Date.now() })
+          if (tool === 'select') void toggleParcelAt(hit.lon, hit.lat, true)
+        }}
+      />
+
+      <section className="block">
+        <h3>경계 지정 방법</h3>
+        <div className="segmented" role="radiogroup" aria-label="경계 지정 방법">
+          <button type="button" role="radio" aria-checked={tool === 'select'} className={tool === 'select' ? 'on' : ''} onClick={() => setTool('select')}>
+            필지 선택
+          </button>
+          <button type="button" role="radio" aria-checked={tool === 'draw'} className={tool === 'draw' ? 'on' : ''} onClick={() => setTool('draw')}>
+            직접 그리기
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={tool === 'modify'}
+            className={tool === 'modify' ? 'on' : ''}
+            onClick={startModify}
+            disabled={!boundary}
+          >
+            경계 수정
+          </button>
+        </div>
+        <p className="help">
+          {tool === 'select' && '지도에서 필지를 누르면 대지에 넣고, 다시 누르면 뺍니다. 여러 필지를 이어서 고를 수 있습니다.'}
+          {tool === 'draw' && '지도를 눌러 꼭짓점을 찍고, 마지막 점을 두 번 눌러 마칩니다. 경계에 걸친 필지는 자동으로 찾습니다.'}
+          {tool === 'modify' && '경계선의 꼭짓점을 끌어 옮기거나, 선 위를 끌어 새 꼭짓점을 만듭니다.'}
+        </p>
+        {tool === 'modify' && site.drawn && (
+          <button type="button" className="btn small" onClick={() => site.drawn && void findParcelsIn(site.drawn)}>
+            경계에 걸친 필지 다시 찾기
+          </button>
+        )}
       </section>
-    </div>
+
+      {busy && <p className="loading">{busy}</p>}
+      {msg && <p className={`notice ${msg.kind === 'error' ? 'error' : ''}`}>{msg.text}</p>}
+
+      <section className="block">
+        <h3>
+          {site.boundaryMode === 'drawn' ? '경계에 걸친 필지' : '선택한 필지'}{' '}
+          <span className="count">{site.parcels.length}</span>
+        </h3>
+        {boundary && (
+          <p className="stat-line">
+            대지 면적 약 <strong>{fmt(boundaryArea)}㎡</strong> ({fmt(boundaryArea / 3.3058)}평)
+            <span className="muted"> · {site.boundaryMode === 'drawn' ? '직접 그린 경계' : '필지 합계'} 기준 계산값</span>
+          </p>
+        )}
+        {site.parcels.length === 0 ? (
+          <p className="muted">아직 없습니다.</p>
+        ) : (
+          <ul className="parcel-list">
+            {site.parcels.map((p) => (
+              <li key={p.pnu}>
+                <div>
+                  <p className="parcel-addr">{p.addr}</p>
+                  <p className="muted small">
+                    {jimokName(p.jimok)} · {fmt(p.areaM2)}㎡{p.jiga ? ` · 공시지가 ${p.jiga.toLocaleString('ko-KR')}원/㎡` : ''}
+                  </p>
+                </div>
+                {site.boundaryMode === 'parcels' && (
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    aria-label={`${p.addr} 빼기`}
+                    onClick={() =>
+                      update((d) => {
+                        d.site.parcels = d.site.parcels.filter((x) => x.pnu !== p.pnu)
+                      })
+                    }
+                  >
+                    빼기
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="block">
+        <h3>주변 조사 반경</h3>
+        <RangeSlider
+          label="반경"
+          value={site.radiusM}
+          min={R_MIN}
+          max={R_MAX}
+          step={50}
+          ticks={R_TICKS}
+          format={fmtDist}
+          sub={(r) => `걸어서 약 ${Math.round(r / 67)}분`}
+          onCommit={(r) =>
+            update((d) => {
+              d.site.radiusM = r
+            })
+          }
+        />
+        {site.radiusM > 1000 && (
+          <p className="help">
+            1km보다 넓으면 자료 모으기·도판 그리기가 느려집니다(넓이 {Math.round((site.radiusM / 1000) ** 2 * 10) / 10}배).
+          </p>
+        )}
+      </section>
+
+      <div className="panel-foot">
+        <button type="button" className="btn ghost danger" onClick={clearSite} disabled={!boundary}>
+          대지 지우기
+        </button>
+        <span className="spacer" />
+        <button type="button" className="btn primary" onClick={onNext} disabled={!boundary}>
+          다음: 공간정보
+        </button>
+      </div>
+    </StepPage>
   )
 }

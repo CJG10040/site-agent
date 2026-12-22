@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import ResearchPanel from '../components/ResearchPanel'
+import StepPage, { type SideView } from '../components/StepPage'
 import { linksByFact } from '../model/observations'
 import { isResearchCard } from '../model/research'
 import { makeCard, nextNumber, nowIso } from '../model/project'
@@ -257,18 +258,13 @@ function FactCard({
 }
 
 function AddFactForm({ topics, onAdd }: { topics: string[]; onAdd: (v: NewFact) => void }) {
-  const [open, setOpen] = useState(false)
+  const [done, setDone] = useState(false)
   const [v, setV] = useState<NewFact>({ text: '', topic: '', sourceName: '', url: '', date: '', limitations: '' })
-  const set = (k: keyof NewFact, value: string) => setV((x) => ({ ...x, [k]: value }))
-  const valid = v.text.trim() && v.sourceName.trim()
-
-  if (!open) {
-    return (
-      <button type="button" className="btn" onClick={() => setOpen(true)}>
-        사실 직접 추가
-      </button>
-    )
+  const set = (k: keyof NewFact, value: string) => {
+    setDone(false)
+    setV((x) => ({ ...x, [k]: value }))
   }
+  const valid = v.text.trim() && v.sourceName.trim()
 
   return (
     <form
@@ -278,11 +274,10 @@ function AddFactForm({ topics, onAdd }: { topics: string[]; onAdd: (v: NewFact) 
         if (!valid) return
         onAdd(v)
         setV({ text: '', topic: '', sourceName: '', url: '', date: '', limitations: '' })
-        setOpen(false)
+        setDone(true)
       }}
     >
-      <h3>사실 직접 추가</h3>
-      <p className="help">문헌·통계·도면 등에서 확인한 사실을 넣습니다. 사실에는 반드시 출처를 남깁니다. (현장에서 본 것은 Phase 3의 '현장 관찰'에 넣습니다.)</p>
+      <p className="help">문헌·통계·도면 등에서 확인한 사실을 넣습니다. 사실에는 반드시 출처를 남깁니다. 현장에서 본 것은 ⑦ 현장 관찰에 넣습니다.</p>
       <label className="field">
         <span className="label">사실 *</span>
         <textarea rows={2} value={v.text} onChange={(e) => set('text', e.target.value)} placeholder="예: 충장로 상점가는 1970~90년대 광주 최대의 상업가로였다." />
@@ -292,7 +287,7 @@ function AddFactForm({ topics, onAdd }: { topics: string[]; onAdd: (v: NewFact) 
           <span className="label">주제</span>
           <input list="fact-topics" type="text" value={v.topic} onChange={(e) => set('topic', e.target.value)} placeholder="예: 역사" />
           <datalist id="fact-topics">
-            {topics.map((t) => (
+          {topics.map((t) => (
               <option key={t} value={t} />
             ))}
           </datalist>
@@ -318,10 +313,13 @@ function AddFactForm({ topics, onAdd }: { topics: string[]; onAdd: (v: NewFact) 
         <button type="submit" className="btn primary" disabled={!valid}>
           추가
         </button>
-        <button type="button" className="btn ghost" onClick={() => setOpen(false)}>
-          취소
-        </button>
+        {!valid && <span className="muted small">사실과 출처 이름은 꼭 적습니다</span>}
       </div>
+      {done && (
+        <p className="notice ok" role="status">
+          사실 카드로 추가했습니다.
+        </p>
+      )}
     </form>
   )
 }
@@ -409,35 +407,71 @@ export default function FactsStep({ project, update, onGoData }: Props) {
       )
     })
 
+  const researchN = cards.filter((c) => isResearchCard(c) && c.status !== 'rejected').length
+  const views: SideView[] = [
+    {
+      id: 'research',
+      label: '정성 조사',
+      title: '정성 조사 (챗봇)',
+      badge: researchN ? `카드 ${researchN}` : null,
+      tip: '통계에 없는 이슈·역사·지역 문화를 챗봇에게 조사시켜 카드로 넣기',
+      body: () => <ResearchPanel project={project} update={update} onImported={() => setFilter('all')} />,
+    },
+    {
+      id: 'add',
+      label: '직접 추가',
+      title: '사실 직접 추가',
+      tip: '문헌·통계·도면에서 확인한 사실을 출처와 함께 넣기',
+      body: () => (
+        <AddFactForm
+          topics={allTopics}
+          onAdd={(v) => {
+            addFact(v)
+            setFilter('all')
+          }}
+        />
+      ),
+    },
+  ]
+
   return (
-    <div className="form-page wide">
-      <header className="form-head">
-        <p className="eyebrow">05 사실 카드</p>
-        <h2>데이터에서 나온 사실을 확인하기</h2>
-        <p className="muted">
-          프로그램이 만든 문장은 <strong>처음부터 확인됨</strong>으로 들어옵니다. 출처를 열어 보면서 틀리거나 중요하지 않은 것은
-          <strong> 제외</strong>, 표현이 어색하면 <strong>수정</strong>하세요. 제외하지 않은 사실이 다음 단계(해석·가설)의 근거로 쓰입니다.
-          <strong> 사람 확인 필요</strong> 표시가 붙은 카드는 특히 출처를 확인하세요.
-        </p>
-      </header>
-
-      <ResearchPanel project={project} update={update} onImported={() => setFilter('all')} />
-
-      <div className="fact-summary">
-        <div className={`meter${confirmedFacts >= 5 ? ' done' : ''}`}>
-          <span className="meter-value">{confirmedFacts}</span>
-          <span className="meter-label">확인된 사실 (MVP 기준 5개 이상)</span>
-        </div>
-        <div className="meter">
-          <span className="meter-value">{rejectedFacts}</span>
-          <span className="meter-label">제외한 사실</span>
-        </div>
-        <div className="meter">
-          <span className="meter-value">{unknownOpen}</span>
-          <span className="meter-label">미확인 (추가조사 필요)</span>
-        </div>
-      </div>
-
+    <StepPage
+      num="05 사실 카드"
+      title="데이터에서 나온 사실을 확인하기"
+      className="facts-step"
+      help={
+        <>
+          <p>
+            프로그램이 만든 문장은 <strong>처음부터 확인됨</strong>으로 들어옵니다. 출처를 열어 보면서 틀리거나 중요하지 않은 것은 <strong>제외</strong>, 표현이 어색하면 <strong>수정</strong>하세요.
+          </p>
+          <p>제외하지 않은 사실이 다음 단계(해석·가설)의 근거로 쓰입니다. 확인된 사실은 5개 이상을 목표로 합니다.</p>
+          <p>
+            <strong>사람 확인 필요</strong> 표시가 붙은 카드는 특히 출처를 확인하세요. <strong>미확인</strong>은 자료로 알 수 없어 추가로 조사할 것입니다.
+          </p>
+          <p>
+            통계에 없는 이슈·역사는 <strong>정성 조사</strong>에서 챗봇에게 물어 넣고, 문헌에서 찾은 것은 <strong>직접 추가</strong>합니다.
+          </p>
+        </>
+      }
+      bar={
+        cards.length > 0 && (
+          <div className="fact-bar">
+            <div className="segmented" role="tablist" aria-label="카드 상태">
+              {FILTERS.filter((f) => f.id !== 'draft' || counts.draft > 0).map((f) => (
+                <button key={f.id} type="button" role="tab" aria-selected={filter === f.id} className={filter === f.id ? 'on' : ''} onClick={() => setFilter(f.id)}>
+                  {f.label} <span className="count">{counts[f.id]}</span>
+                </button>
+              ))}
+            </div>
+            <span className="fact-counts">
+              확인된 사실 <strong className={confirmedFacts >= 5 ? 'done' : ''}>{confirmedFacts}</strong>
+              {confirmedFacts < 5 && <span className="muted"> / 5개 이상</span>} · 제외 <strong>{rejectedFacts}</strong> · 더 조사할 것 <strong>{unknownOpen}</strong>
+            </span>
+          </div>
+        )
+      }
+      views={views}
+    >
       {cards.length === 0 ? (
         <div className="notice">
           <p>아직 사실 카드가 없습니다. 공간정보를 수집하면 사실 카드가 만들어집니다.</p>
@@ -469,46 +503,38 @@ export default function FactsStep({ project, update, onGoData }: Props) {
               </button>
             </div>
           )}
-          <div className="segmented" role="tablist" aria-label="카드 상태">
-            {FILTERS.filter((f) => f.id !== 'draft' || counts.draft > 0).map((f) => (
-              <button key={f.id} type="button" role="tab" aria-selected={filter === f.id} className={filter === f.id ? 'on' : ''} onClick={() => setFilter(f.id)}>
-                {f.label} <span className="count">{counts[f.id]}</span>
-              </button>
-            ))}
-          </div>
-
           {shown.length === 0 && <p className="empty">이 상태의 카드가 없습니다.</p>}
 
-          {topics.map((t) => (
-            <section key={t} className="topic-group">
-              <h3>{t}</h3>
-              <div className="card-list">
-                {shown
-                  .filter((c) => c.topic === t)
-                  .map((c) => (
-                    <FactCard
-                      key={c.id}
-                      card={c}
-                      sources={sources}
-                      observed={observedBy.get(c.id) ?? []}
-                      onStatus={(status) => patch(c.id, (x) => void (x.status = status))}
-                      onEdit={(text) =>
-                        patch(c.id, (x) => {
-                          x.history.push({ at: nowIso(), text: x.text })
-                          x.text = text
-                          x.edited = true
-                        })
-                      }
-                      onNote={(note) => patch(c.id, (x) => void (x.user_note = note))}
-                    />
-                  ))}
-              </div>
-            </section>
-          ))}
+          <div className="topic-grid">
+            {topics.map((t) => (
+              <section key={t} className={`topic-group${shown.filter((c) => c.topic === t).length > 1 ? ' many' : ''}`}>
+                <h3>{t}</h3>
+                <div className="card-list">
+                  {shown
+                    .filter((c) => c.topic === t)
+                    .map((c) => (
+                      <FactCard
+                        key={c.id}
+                        card={c}
+                        sources={sources}
+                        observed={observedBy.get(c.id) ?? []}
+                        onStatus={(status) => patch(c.id, (x) => void (x.status = status))}
+                        onEdit={(text) =>
+                          patch(c.id, (x) => {
+                            x.history.push({ at: nowIso(), text: x.text })
+                            x.text = text
+                            x.edited = true
+                          })
+                        }
+                        onNote={(note) => patch(c.id, (x) => void (x.user_note = note))}
+                      />
+                    ))}
+                </div>
+              </section>
+            ))}
+          </div>
         </>
       )}
-
-      <AddFactForm topics={allTopics} onAdd={addFact} />
-    </div>
+    </StepPage>
   )
 }

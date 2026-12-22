@@ -340,22 +340,6 @@
 }
 
 /* ── 지도 + 왼쪽 패널 (③ 대지 · ④ 공간정보 · ⑦ 현장 관찰) ── */
-.split {
-  display: grid;
-  grid-template-columns: 380px 1fr;
-  height: 100%;
-}
-
-.split-panel {
-  overflow: auto;
-  padding: 20px 16px;
-  background: var(--surface);
-  border-right: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
 .split-map {
   position: relative;
   min-height: 0;
@@ -369,8 +353,7 @@
   margin-bottom: 4px;
 }
 
-.form-head,
-.panel-head {
+.form-head {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -383,16 +366,10 @@
   line-height: 1.3;
 }
 
-.form-head > p:not(.eyebrow),
-.panel-head > p:not(.eyebrow) {
+.form-head > p:not(.eyebrow) {
   color: var(--text-2);
 }
 
-.panel-head h2 {
-  font-size: var(--fs-xl);
-}
-
-.panel-head .eyebrow,
 .form-head .eyebrow {
   margin-bottom: -4px;
 }
@@ -417,6 +394,292 @@
   font-weight: 500;
 }
 
+/* ── 단계 화면 공통 틀 (StepPage, 2026-12-22 화면 정리) ──
+   왼쪽 본문은 가로를 다 쓰고, 가끔 쓰는 것은 오른쪽 판에. 본문과 판은 따로 구름 */
+.step-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  height: 100%;
+}
+
+.step-main {
+  position: relative;
+  min-width: 0;
+  overflow: auto;
+  /* 위 여백은 제목 줄이 가짐 — 붙어 있는 막대가 맨 위에 딱 붙게 */
+  padding: 0 24px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 지도가 주인공인 단계 (③ 대지 · ④ 공간정보 · ⑦ 현장 관찰): 왼쪽 좁은 칸 + 지도 + 판 */
+.step-page.with-map {
+  grid-template-columns: clamp(340px, 24vw, 420px) minmax(0, 1fr) auto;
+}
+
+.with-map > .step-main {
+  padding: 0 16px 16px;
+  gap: 16px;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+}
+
+.with-map .step-sticky {
+  margin: 0 -16px;
+  padding: 8px 16px;
+  background: var(--surface);
+}
+
+.with-map .step-bar {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.with-map .step-bar-views {
+  flex: 1 1 auto;
+  padding-left: 0;
+  border-left: 0;
+}
+
+/* 다음 단계 단추는 칸 아래에 붙어 늘 보임 */
+.with-map .panel-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  margin: auto -16px 0;
+  padding: 12px 16px;
+  background: var(--surface);
+}
+
+/* 칸의 아래 여백이 남으면 단추 밑으로 목록이 비쳐 보임 */
+@media (min-width: 761px) {
+  .with-map > .step-main:has(> .panel-foot) {
+    padding-bottom: 0;
+  }
+}
+
+/* 안내가 없으면 빈 칸이 간격만 차지하지 않게 */
+.step-main > .no-print:empty {
+  display: none;
+}
+
+/* 안내의 위 여백은 틀 간격이 맡음 */
+.step-main > .notice {
+  margin: 0;
+}
+
+.step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 16px 0 10px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.step-head .eyebrow {
+  margin: 0;
+}
+
+.step-head h2 {
+  font-size: var(--fs-xl);
+}
+
+.step-head .btn.icon-only {
+  margin-left: -8px;
+}
+
+.step-aside {
+  margin-left: auto;
+}
+
+.step-aside .scenario-picker {
+  margin: 0;
+}
+
+/* 작업 막대 + 묶음 탭: 본문을 내려도 위에 붙어 있음 */
+.step-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 -24px;
+  padding: 8px 24px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+.step-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+/* 바꾼 설정이 아직 반영 안 됨: 레드라인 테두리 */
+.step-bar.dirty {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+}
+
+.step-bar-main {
+  flex: 1 1 320px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.step-bar-main > :first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.step-bar-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+
+.step-bar-views .btn.on {
+  background: var(--raised);
+  border-color: var(--text);
+}
+
+.view-badge {
+  padding: 0 5px;
+  border-radius: var(--r-xs);
+  background: var(--raised);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+}
+
+/* 숨은 칸에 기본값과 다르게 바꾼 것이 있음 */
+.view-badge.changed {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* 오른쪽 판 */
+.side-panel {
+  width: 380px;
+  overflow: auto;
+  background: var(--surface);
+  border-left: 1px solid var(--line-2);
+}
+
+.side-panel[hidden],
+.side-body[hidden] {
+  display: none;
+}
+
+.side-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 12px 12px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+}
+
+.side-head h3 {
+  font-size: var(--fs-lg);
+}
+
+.side-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 32px;
+}
+
+.side-help {
+  display: grid;
+  gap: 12px;
+  line-height: 1.6;
+}
+
+.side-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 판 안 한 줄 설정: 이름은 왼쪽, 고르는 것은 오른쪽 */
+.set-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+/* 판 안의 접는 묶음 */
+.side-group {
+  border-bottom: 1px solid var(--line);
+}
+
+.side-group + .side-group {
+  margin-top: -12px;
+}
+
+.side-group > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+
+.side-group-title {
+  flex: none;
+  font-weight: 500;
+}
+
+.side-group-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.side-group-note.changed {
+  color: var(--accent-text);
+}
+
+.side-group-body {
+  padding: 4px 0 16px;
+}
+
+/* 작업 막대 아래 결과·오류 한 줄 */
+.notice.row-notice {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px 6px 12px;
+}
+
 /* ── 폼 페이지 (① 과제 · ② 첫 질문 · ⑤ 사실 카드 …) ── */
 .form-page {
   max-width: 840px;
@@ -435,6 +698,23 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 16px 20px;
+}
+
+/* 단계 틀 안의 적는 칸 (① 과제 · ② 첫 질문): 넓은 화면에선 여러 줄로 나란히, 글줄이 너무 길어지지 않게 */
+.step-form {
+  width: 100%;
+  max-width: 1280px;
+}
+
+.step-form.form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+}
+
+.question-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  align-items: start;
+  gap: 24px 32px;
 }
 
 .field {
@@ -575,20 +855,45 @@
     overflow: visible;
   }
 
-  .split {
-    grid-template-columns: 1fr;
-    grid-template-rows: 55vh auto;
+  .step-page {
+    display: block;
     height: auto;
   }
 
-  .split-map {
+  .step-main {
+    overflow: visible;
+    padding: 0 16px 40px;
+  }
+
+  /* 휴대폰: 지도가 위, 칸이 아래 */
+  .step-page.with-map {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 55vh auto;
+  }
+
+  .with-map > .split-map {
     grid-row: 1;
   }
 
-  .split-panel {
+  .with-map > .step-main {
     grid-row: 2;
     border-right: 0;
-    overflow: visible;
+  }
+
+  .with-map .panel-foot {
+    position: static;
+    margin-bottom: 0;
+  }
+
+  .step-sticky {
+    margin: 0 -16px;
+    padding: 8px 16px;
+  }
+
+  .step-bar-views {
+    padding-left: 0;
+    border-left: 0;
   }
 
   .form-page {
@@ -601,5 +906,29 @@
 
   .form-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (min-width: 761px) and (max-width: 960px) {
+  .step-page.with-map {
+    grid-template-columns: 340px minmax(0, 1fr);
+  }
+}
+
+/* 본문 옆에 판을 나란히 둘 자리가 없으면 아래에서 올라온 판으로 (휴대폰·좁은 창) */
+@media (max-width: 960px) {
+  .step-page:not(.with-map) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .side-panel {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 30;
+    width: auto;
+    max-height: 60vh;
+    border-left: 0;
+    border-top: 1px solid var(--rule);
+    box-shadow: var(--shadow);
   }
 }

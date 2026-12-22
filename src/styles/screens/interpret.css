@@ -1,28 +1,6 @@
 /* ⑧ 해석·가설: 진행 표 · 챗봇 왕복 · 카드 보드(흐름도) · 카드 상세 · 긴장·기회 · 가설 비교
    카드 종류 색(--tc)은 components.css의 .type-* 에서 옴 */
 
-.interpret {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  padding: 24px 32px 48px;
-  min-height: 100%;
-}
-
-.interpret-head {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--rule);
-}
-
-.interpret-head h2 {
-  font-size: var(--fs-2xl);
-}
-
 /* 진행 표: 도면 표제란 칸처럼 가는 선으로 나눈 칸 (줄이 바뀌어도 선이 맞게 칸 사이 1px 틈으로 그림) */
 .mvp-strip {
   list-style: none;
@@ -41,7 +19,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 8px 12px;
+  padding: 4px 12px;
   background: var(--surface);
 }
 
@@ -629,9 +607,6 @@
 }
 
 @media (max-width: 760px) {
-  .interpret {
-    padding: 16px;
-  }
   .rounds {
     grid-template-columns: 1fr;
   }

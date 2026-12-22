@@ -8,7 +8,7 @@ import { siteBoundary } from '../lib/geo'
 import { CHANGE_DZ, type ChangeAreas } from '../lib/sourceChange'
 import { applyEnv } from '../model/applyEnv'
 import { refreshNgiiFacts } from '../model/applyNgii'
-import { autoAvailable, defaultPick, NEW5000, PICK_GROUPS, PICK_KEYS, PICK_LABEL, pickState, repPoint, selectNgii, sourcesFor, subKeys, supplementPlatforms, supplementSpots, type PickKey } from '../model/sourcePick'
+import { autoAvailable, defaultPick, NEW5000, PICK_GROUPS, PICK_KEYS, PICK_LABEL, pickCtx, pickState, repPoint, selectNgii, sourcesFor, subKeys, supplementPlatforms, supplementSpots, type PickKey } from '../model/sourcePick'
 import type { Project, SourceId } from '../model/types'
 import { computeEnv } from '../sources/env'
 import { ngiiLayer } from '../sources/ngiiMap'
@@ -27,6 +27,12 @@ const same = (a: Draft, b: Draft) => {
   const ka = Object.keys(a).filter((k) => a[k])
   const kb = Object.keys(b).filter((k) => b[k])
   return ka.length === kb.length && ka.every((k) => a[k] === b[k])
+}
+
+/** 고를 것이 있는지 (1:1,000 도엽과 겹치는 다른 자료가 있을 때만) */
+export function canPickSource(project: Project): boolean {
+  const ctx = pickCtx(project)
+  return ctx.cover1000.length > 0 && (ctx.cover5000.length > 0 || ctx.hasHd)
 }
 
 export default function SourcePicker({ project, update, config }: Props) {
@@ -135,7 +141,6 @@ export default function SourcePicker({ project, update, config }: Props) {
 
   return (
     <section className="block source-pick">
-      <h3>항목별로 쓸 자료</h3>
       <p className="help">
         1:1,000 도엽 안에서 항목마다 어느 자료를 쓸지 고릅니다. 1:1,000은 {y1}년, 1:5,000은 {y5}년 자료라 그사이 바뀐 곳이 있습니다. 고른 자료는 도판·단면·환경 계산·3D 모형에 모두 쓰입니다. 숫자는 올린 범위 안
         1:1,000 도엽과 겹치는 개수입니다. 지형을 '안 씀'으로 하면 그 범위는 10m 격자로 그립니다.

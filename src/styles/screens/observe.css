@@ -263,19 +263,9 @@
   display: block;
 }
 
-.transfer-help {
-  font-size: var(--fs-sm);
-  border-top: 1px solid var(--line);
-  padding-top: 12px;
-}
-
-.transfer-help summary {
-  cursor: pointer;
-  font-weight: 500;
-}
-
 .transfer-help ol {
-  padding-left: 16px;
+  margin: 0 0 12px;
+  padding-left: 20px;
   display: flex;
   flex-direction: column;
   gap: 4px;
