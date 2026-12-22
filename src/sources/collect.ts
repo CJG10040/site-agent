@@ -29,7 +29,7 @@ import { poisAround, type PoiCategoryResult } from './kakao'
 import { storesAround, type StoresResult } from './stores'
 import { busStopsAround, type TransitResult } from './transit'
 import { ALL_LAYERS, layerCategory, type CollectLayer } from './vworldLayers'
-import { LAND_DATASETS, nedByDong, nedForParcel } from './vworldLand'
+import { LAND_CHAR_PATH, LAND_DATASETS, nedByDong, nedForParcel } from './vworldLand'
 import { PARCEL_LAYER, queryFeatures, queryFeaturesInArea, reverseGeocode, VWorldError, type GeoFeature, type VWorldConfig } from './vworld'
 import { terrainSourceLabel } from '../lib/terrain'
 
@@ -311,9 +311,14 @@ export async function collectSiteData(input: CollectInput, onProgress: (p: Colle
     }
     out.dongs = dongs.size
     const errors: string[] = []
+    let cut = 0
+    // 올해 조사부터, 아직 안 나왔으면(1~4월) 지난해
+    const thisYear = new Date().getFullYear()
+    const years = [String(thisYear), String(thisYear - 1)]
     await runPool([...dongs.entries()], 3, async ([prefix, addr]) => {
       try {
-        const r = await nedByDong(config, '/ned/data/getLandCharacteristics', prefix, addr)
+        const r = await nedByDong(config, LAND_CHAR_PATH, prefix, addr, { years })
+        cut += r.cut
         out.url = out.url || r.url
         for (const it of r.items) {
           const pnu = String(it.pnu ?? '')
@@ -337,7 +342,7 @@ export async function collectSiteData(input: CollectInput, onProgress: (p: Colle
     set('ned:landCharArea', {
       state: out.error ? 'error' : n > 0 ? 'ok' : 'empty',
       count: n,
-      message: [`법정동 ${dongs.size}곳`, errors.length ? `${errors.length}곳 오류: ${errors[0]}` : ''].filter(Boolean).join(' · '),
+      message: [`법정동 ${dongs.size}곳`, cut ? `${cut.toLocaleString('ko-KR')}줄은 너무 많아 못 받음` : '', errors.length ? `${errors.length}곳 오류: ${errors[0]}` : ''].filter(Boolean).join(' · '),
     })
     return out
   })()

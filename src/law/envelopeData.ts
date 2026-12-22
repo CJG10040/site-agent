@@ -48,10 +48,16 @@ export function boundaryArea(d: DiagramData | null): number {
   }
 }
 
+/** ⑪에서 띄울 거리나 주용도를 정했을 때만 (⑩ 모형의 '법규_가능영역' 레이어) */
 export function lawCtxOf(project: Project): LawCtx | null {
   // ⑪에서 무엇이든 정했으면 (띄울 거리는 비워도 조례 값으로 — 묶음 F1)
   if (!project.law || (!project.law.envelope && !project.law.use)) return null
-  const env = project.law.envelope ?? {}
+  return lawCtxAlways(project)
+}
+
+/** ⑪에서 아무것도 안 넣었어도 조례 값과 가정으로 — ⑪ 화면이 그렇게 그리므로 ⑥ 10 도판도 같게 (2026-12-23) */
+export function lawCtxAlways(project: Project): LawCtx {
+  const env = project.law?.envelope ?? {}
   return {
     env,
     apartment: project.law?.use?.no === '2',

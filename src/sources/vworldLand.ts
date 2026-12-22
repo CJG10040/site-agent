@@ -5,9 +5,12 @@
 // 사용자 결정(2026-11-09): 토지 소유 정보는 다루지 않는다 → 소유 관련 필드는 저장 전에 지운다.
 
 import { jsonp, JsonpError } from '../lib/jsonp'
+import { fillLandCharNames } from './landCharCodes'
 import { effectiveDomain, publicUrl, VWorldError, type VWorldConfig } from './vworld'
 
 const API = 'https://api.vworld.kr'
+
+export const LAND_CHAR_PATH = '/ned/data/getLandCharacteristics'
 
 // 2026년 통합 이전 광주광역시·전라남도 시군구 코드 (이름 → 옛 5자리 코드)
 const OLD_SIGUNGU_JEONNAM_GWANGJU: Record<string, string> = {
@@ -91,42 +94,49 @@ async function nedPage(config: VWorldConfig, path: string, params: Record<string
     throw new VWorldError(code, String(body.resultMsg ?? '오류'))
   }
   const items = Array.isArray(list) ? (list as Record<string, unknown>[]) : list && typeof list === 'object' ? [list as Record<string, unknown>] : []
-  return { items, total: Number(body.totalCount ?? items.length) || items.length }
+  return { items: path === LAND_CHAR_PATH ? items.map(fillLandCharNames) : items, total: Number(body.totalCount ?? items.length) || items.length }
 }
 
 /**
  * 법정동 단위(PNU 앞 10자리)로 동 안의 모든 필지를 한 번에 조회한다 (2026-11-10 확인: 충장로3가 312건).
  * 통합 전 옛 코드로만 나오는 자료가 있어, 결과가 없으면 옛 코드로 다시 조회하고
  * 돌려받은 PNU의 앞 10자리를 요청한 새 코드로 바꿔 돌려준다.
+ * 해마다 줄이 따로 있는 지역은 여러 해가 섞여 줄 제한에 걸리므로 years(최근 해부터)로 한 해씩 묻고, 다 없으면 해를 정하지 않고 묻는다.
  */
 export async function nedByDong(
   config: VWorldConfig,
   path: string,
   dongPrefix: string,
   sampleAddr: string,
-  maxRows = 5000,
-): Promise<{ items: Record<string, unknown>[]; usedPrefix: string; url: string }> {
+  { years = [], maxRows = 15000 }: { years?: string[]; maxRows?: number } = {},
+): Promise<{ items: Record<string, unknown>[]; usedPrefix: string; url: string; /** 줄 제한에 걸려 못 받은 줄 수 */ cut: number }> {
   const candidates = [dongPrefix, ...alternatePnus(`${dongPrefix}000000000`, sampleAddr).map((p) => p.slice(0, 10))]
-  for (const prefix of candidates) {
-    const items: Record<string, unknown>[] = []
-    for (let page = 1; page <= Math.ceil(maxRows / 1000); page++) {
-      const r = await nedPage(config, path, { numOfRows: '1000', pageNo: String(page), pnu: prefix })
-      items.push(...r.items)
-      if (items.length >= r.total || r.items.length < 1000) break
-    }
-    if (items.length > 0) {
-      return {
-        items: items.map((it) => {
-          const clean = stripOwnership(it)
-          const p = String(clean.pnu ?? '')
-          return p.startsWith(prefix) ? { ...clean, pnu: dongPrefix + p.slice(10) } : clean
-        }),
-        usedPrefix: prefix,
-        url: publicUrl(path, { numOfRows: '1000', pageNo: '1', pnu: prefix, format: 'json' }),
+  for (const year of [...years, '']) {
+    const byYear: Record<string, string> = year ? { stdrYear: year } : {}
+    for (const prefix of candidates) {
+      const items: Record<string, unknown>[] = []
+      let total = 0
+      for (let page = 1; page <= Math.ceil(maxRows / 1000); page++) {
+        const r = await nedPage(config, path, { numOfRows: '1000', pageNo: String(page), pnu: prefix, ...byYear })
+        items.push(...r.items)
+        total = r.total
+        if (items.length >= r.total || r.items.length < 1000) break
+      }
+      if (items.length > 0) {
+        return {
+          items: items.map((it) => {
+            const clean = stripOwnership(it)
+            const p = String(clean.pnu ?? '')
+            return p.startsWith(prefix) ? { ...clean, pnu: dongPrefix + p.slice(10) } : clean
+          }),
+          usedPrefix: prefix,
+          url: publicUrl(path, { numOfRows: '1000', pageNo: '1', pnu: prefix, ...byYear, format: 'json' }),
+          cut: items.length >= maxRows ? Math.max(0, total - items.length) : 0,
+        }
       }
     }
   }
-  return { items: [], usedPrefix: dongPrefix, url: publicUrl(path, { numOfRows: '1000', pageNo: '1', pnu: dongPrefix, format: 'json' }) }
+  return { items: [], usedPrefix: dongPrefix, url: publicUrl(path, { numOfRows: '1000', pageNo: '1', pnu: dongPrefix, format: 'json' }), cut: 0 }
 }
 
 /** 필지 하나에 대해 NED API를 부르고, 결과가 없으면 옛 PNU로 다시 부른다. */
@@ -175,7 +185,7 @@ export const LAND_DATASETS: LandDataset[] = [
   {
     id: 'ned:landChar',
     label: '토지특성 (지형·형상·도로접면·이용상황)',
-    path: '/ned/data/getLandCharacteristics',
+    path: LAND_CHAR_PATH,
     limitations: '개별공시지가 산정용 토지특성 조사 자료로, 조사 연도마다 값이 다를 수 있음.',
   },
   {

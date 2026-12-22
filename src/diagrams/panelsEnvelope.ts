@@ -26,14 +26,14 @@ export const ENVELOPE_PANEL: PanelDef = {
   id: ENVELOPE_ID,
   title: '건축 가능 영역 (참고)',
   group: '땅의 조건',
-  needs: "⑪ 법규 검토의 '건축 가능 영역'에서 띄울 거리·최고 높이를 정하세요.",
+  needs: "⑪ 법규 검토의 '건축 가능 영역'에서 띄울 거리·도로에 접한 변을 확인하세요.",
   // 대지가 가운데 크게, 덩어리가 높아도 둘레 건물이 조금 보이게 (대지 끝 × 2 + 40m, 100m 이상)
   frameR: (d) => Math.min(d.R, Math.max(100, Math.ceil((siteFar(d) * 2 + 40) / 10) * 10)),
   render: async (c): Promise<PanelOutput> => {
     const law = c.law
-    if (!law) return empty("⑪ 법규 검토의 '건축 가능 영역'에서 띄울 거리·최고 높이를 정하면 그립니다")
+    if (!law) return empty('법규 자료를 받지 못했습니다')
     const table = await loadOrdinances()
-    const { result: r, cap, region, zones, siteArea, used } = envelopeOf(c.d, law, table)
+    const { result: r, cap, region, zones, siteArea, used, auto } = envelopeOf(c.d, law, table)
     if (!r) return empty('대지 경계가 없습니다')
     const slabs = simplifiedSlabs(r)
     if (!slabs.length) return empty('띄울 거리를 빼고 나면 지을 수 있는 곳이 없습니다 — ⑪에서 띄울 거리를 확인하세요')
@@ -82,7 +82,11 @@ export const ENVELOPE_PANEL: PanelDef = {
           .filter(Boolean)
           .join(' · ') + (region ? ` (${region.org} 조례 표)` : ' (법 상한 — 조례로 더 낮을 수 있음)'),
       )
-    summary.push(`띄울 거리: 건축선에서 ${used.road}m(${used.roadFrom === 'input' ? '넣은 값' : '조례'}) · 인접 대지에서 ${used.side}m(${used.sideFrom === 'input' ? '넣은 값' : '조례'}) · 최고 높이 ${used.height ? `${fmt(used.height, 1)}m(${used.heightFrom === 'input' ? '넣은 값' : '경관지구 조례'})` : '넣지 않음'}${law.apartment ? ' · 공동주택(정북 일조는 북쪽 도로·공원의 가운데 선부터)' : ''}`)
+    const from = (f: 'input' | 'auto') => (f === 'input' ? '넣은 값' : auto.source === 'ordinance' ? '조례' : '가정')
+    summary.push(`띄울 거리: 건축선에서 ${used.road}m(${from(used.roadFrom)}) · 인접 대지에서 ${used.side}m(${from(used.sideFrom)}) · 최고 높이 ${used.height ? `${fmt(used.height, 1)}m(${used.heightFrom === 'input' ? '넣은 값' : '경관지구 조례'})` : '넣지 않음'}${law.apartment ? ' · 공동주택(정북 일조는 북쪽 도로·공원의 가운데 선부터)' : ''}`)
+    // 고르지 않은 것은 무엇으로 봤는지 (답을 내되 가정을 밝힘)
+    const assumed = [law.plan.use ? '' : '주용도를 고르지 않음', ...(used.roadFrom === 'auto' || used.sideFrom === 'auto' ? auto.assumed : [])].filter(Boolean)
+    if (assumed.length) summary.push(`가정: ${assumed.join(' · ')} — ⑪ 법규 검토에서 정하면 다시 계산`)
     if (!law.edgesValid) summary.push('대지 경계가 바뀌어 ⑪에서 손으로 고친 도로변을 쓰지 않음 — ⑪에서 다시 확인')
     if (r.unknownWidthRoads) summary.push(`너비를 모르는 도로에 접한 변 ${r.unknownWidthRoads}곳 — 4m 미만이면 건축선이 물러남`)
     if (r.sunUnknownNeighbor) summary.push('북쪽 대지의 용도지역을 자료로 알 수 없는 곳은 주거지역으로 보고 깎음')
@@ -97,7 +101,7 @@ export const ENVELOPE_PANEL: PanelDef = {
       ],
       legendTitle: '건축 가능 영역 (참고용)',
       summary,
-      caption: `참고용·확인 필요 — 법적 판정이 아님 · ⑪ 법규 검토에서 넣은 대지 안의 공지(조례 별표, 건축법 제58조)·좁은 도로 건축선(제46조)·정북 일조(제61조 ①, 시행령 제86조)·최고 높이로 깎은 덩어리 · 건폐율·용적률, 도로 모퉁이 건축선, 공동주택 채광·동 사이 거리, 지구단위계획은 반영 안 함 · ${out.caption}`,
+      caption: `참고용·확인 필요 — 법적 판정이 아님 · 대지 안의 공지(⑪ 법규 검토에서 넣은 값, 없으면 조례 별표 · 건축법 제58조)·좁은 도로 건축선(제46조)·정북 일조(제61조 ①, 시행령 제86조)·최고 높이로 깎은 덩어리 · 건폐율·용적률, 도로 모퉁이 건축선, 공동주택 채광·동 사이 거리, 지구단위계획은 반영 안 함 · ${out.caption}`,
     }
   },
 }
