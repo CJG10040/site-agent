@@ -5,6 +5,7 @@
 // 10m 타일 형식: EPSG:5179 2,560m(256칸), PNG RGB — v = R×256 + G, 높이 = v/10 − 1000 (m), B=0이면 자료 없음.
 // 사용자 결정(2026-11-10): 높이는 '대지 중심 = 0m' 상대 높이로만 보여 준다.
 
+import type { SurveyDone, SurveyInput } from './surveyFit'
 import { utmkToWgs84, wgs84ToUtmk } from './proj'
 
 /** 학생 PC 폴더의 10m 타일 읽기 (묶음 H2에서 폴더를 연결하면 넣음) — 'manifest.json'·'303_611.png' 같은 이름 → 파일 */
@@ -51,6 +52,10 @@ export interface TerrainGrid {
   roadFitShare?: number
   /** 도로 위 표고점끼리 이어 고친 칸의 몫(0~1, terrainFine 도로 위 표고점 잇기) */
   roadSpotShare?: number
+  /** 잰 높이에 맞춘 격자 (z = 맞춘 뒤, survey.raw = 지도 그대로) — lib/surveyFit.ts withSurvey */
+  survey?: SurveyDone
+  /** 아직 맞추지 않은 잰 높이 (칸 크기를 바꾼 격자 — 쓰는 쪽에서 withSurvey로 한 번만 맞춤) */
+  surveyIn?: SurveyInput
 }
 
 /** 도판·파일 출처 글 */

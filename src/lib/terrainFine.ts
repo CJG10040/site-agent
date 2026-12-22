@@ -1901,10 +1901,12 @@ export function fineHalfFor(R: number): number {
 /** 바탕 지형(10m·공개 지형)이 세밀 지형보다 얼마나 높은지의 반대: 세밀 − 바탕의 중앙값 (겹치는 곳이 적으면 0) */
 export function baseOffset(base: TerrainGrid, fine: TerrainGrid): number {
   const d: number[] = []
+  /** 잰 높이에 맞추기 전 */
+  const mapZ = fine.survey?.raw ?? fine.z
   const stride = Math.max(1, Math.floor(Math.sqrt((fine.nx * fine.ny) / 40000)))
   for (let j = 0; j < fine.ny; j += stride)
     for (let i = 0; i < fine.nx; i += stride) {
-      const f = fine.z[j * fine.nx + i]
+      const f = mapZ[j * fine.nx + i]
       if (!Number.isFinite(f)) continue
       const b = sampleAt(base, base.z, fine.x0 + (i + 0.5) * fine.cell, fine.y0 - (j + 0.5) * fine.cell)
       if (Number.isFinite(b)) d.push(f - b)
@@ -1917,7 +1919,10 @@ export function baseOffset(base: TerrainGrid, fine: TerrainGrid): number {
 /** 세밀 지형 가장자리에서 바탕 지형으로 넘어가는 폭(m) */
 const BLEND_W = 120
 
-/** 세밀 지형(있으면)과 10m 지형을 섞어 원하는 칸 크기의 격자로 (해발 높이) */
+/**
+ * 세밀 지형(있으면)과 10m 지형을 섞어 원하는 칸 크기의 격자로 (해발 높이).
+ * 잰 높이가 있으면 맞추기 전 지도 높이로 섞고 surveyIn을 붙여 돌려줌 — 쓰는 쪽이 그 칸 크기에서 withSurvey로 맞춤
+ */
 export function compositeGrid(base: TerrainGrid | null, fine: TerrainGrid | null, center: [number, number], half: number, cell: number): TerrainGrid | null {
   if (!fine) return base
   const [cx, cy] = wgs84ToUtmk(center[0], center[1])
@@ -1926,6 +1931,8 @@ export function compositeGrid(base: TerrainGrid | null, fine: TerrainGrid | null
   const nx = Math.ceil((cx + half - x0) / cell)
   const ny = Math.ceil((y0 - (cy - half)) / cell)
   const N = nx * ny
+  const mapZ = fine.survey?.raw ?? fine.z
+  const surveyIn = fine.survey?.inp ?? fine.surveyIn
   const z = new Float32Array(N).fill(NaN)
   const fz = new Float32Array(N)
   const bz = new Float32Array(N)
@@ -1933,7 +1940,7 @@ export function compositeGrid(base: TerrainGrid | null, fine: TerrainGrid | null
     for (let i = 0; i < nx; i++) {
       const X = x0 + (i + 0.5) * cell
       const Y = y0 - (j + 0.5) * cell
-      fz[j * nx + i] = sampleAt(fine, fine.z, X, Y)
+      fz[j * nx + i] = sampleAt(fine, mapZ, X, Y)
       bz[j * nx + i] = base ? sampleAt(base, base.z, X, Y) : NaN
     }
   // 2026-12-03 가장자리 턱 없애기: (1) 바탕 지형 전체를 세밀 지형 높이에 맞춤(중앙값 차이 — 공개 지형은 건물·나무가 섞여 평균 3m 높았음)
@@ -2008,5 +2015,6 @@ export function compositeGrid(base: TerrainGrid | null, fine: TerrainGrid | null
       z[k] = bz[k] + off + (Number.isFinite(dist[k]) ? val[k] * t * t * (3 - 2 * t) : 0)
     }
   }
-  return { x0, y0, cell, nx, ny, z, source: 'map', version: fine.version, smoothShare: fine.smoothShare, altShare: fine.altShare, roadFitShare: fine.roadFitShare, roadSpotShare: fine.roadSpotShare }
+  const g: TerrainGrid = { x0, y0, cell, nx, ny, z, source: fine.source, version: fine.version, smoothShare: fine.smoothShare, altShare: fine.altShare, roadFitShare: fine.roadFitShare, roadSpotShare: fine.roadSpotShare }
+  return surveyIn ? { ...g, surveyIn } : g
 }

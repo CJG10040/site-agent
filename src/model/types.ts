@@ -282,6 +282,32 @@ export interface Project {
   law?: LawState
   /** 보는 안: 설계안 id. 없으면 현황(대지 안 건물을 비운 빈 대지) */
   scenario?: string | null
+  /** 직접 잰 높이 (2026-12-23 실측 높이) — 지형·도판·단면·모형이 지도 높이보다 먼저 따름 */
+  survey?: SurveyState
+}
+
+// ───────────────────────── 실측 높이 (2026-12-23) ─────────────────────────
+// 사용자 결정: 재는 방식은 둘 다(기준점과의 높이 차 / 해발), 자리는 경계 모서리 + 지도 아무 곳이나, 단이 있는 점만 바깥 높이를 더 적음,
+// 안 잰 곳은 지도 그대로. 계산은 lib/surveyFit.ts, 고르고 고치는 규칙은 model/survey.ts.
+
+export interface SurveyPoint {
+  id: string
+  /** 번호가 아니라 좌표로 — 경계를 바꿔도 남음 */
+  lon: number
+  lat: number
+  /** 잰 값 (m): 방식에 따라 기준점과의 차이 / 해발. 아직 안 적었으면 null */
+  v: number | null
+  /** 경계의 단: 바깥(이웃·길 쪽) 높이. 칸을 열지 않았으면 없음 */
+  out?: number | null
+}
+
+export interface SurveyState {
+  mode: 'diff' | 'abs'
+  /** 높이 차 방식의 기준점 (잰 점 하나의 id) — 그 점이 0 */
+  base: string | null
+  /** 기준점의 해발을 알면 그 값, 모르면 null(기준점의 지도 높이에 맞춤) */
+  baseElev: number | null
+  points: SurveyPoint[]
 }
 
 // ───────────────────────── 설계안 (2026-11-21 묶음 C) ─────────────────────────
