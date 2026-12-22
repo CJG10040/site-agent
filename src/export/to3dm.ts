@@ -9,12 +9,13 @@ import { dashesOf, densify, modelNotes, offsetLine, triangulate, type Poly, type
 import { gableGeometry, parapetGeometry, ROOF_LABEL } from './roofs'
 import { WALK_EDGE } from './streetDetail'
 import { SHAPE_LABEL, SRC_LABEL, treeShapeTris, type TreeShape, type TreeSrc } from './trees'
-import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxes, poleBoxes, ribbon, shelterBoxes, signalBoxes, signPanels, type SignColor } from './streetDetail'
+import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxes, poleBoxes, ribbon, ringMid, ringParts, shelterBoxes, signalBoxes, signPanels, type SignColor } from './streetDetail'
 import type { AerialTex } from './aerialTexture'
 import { LAYER_MAT, MATERIAL_STYLES, materialSet, RENDER_HELP, TEX_FILE, texPath, texturesOf, type MaterialStyle, type MatId } from './renderMaterials'
 import { textureJpeg } from './textures'
-import { belowAtFn, deckZ, lineZ, markZ, underRoadZ } from './bridges'
+import { belowAtFn, deckZ, lineZ, markZ, pieceZ, underRoadZ } from './bridges'
 import { deckTris } from './bridgeMesh'
+import { BANK_LIFT, gridTris } from './drape'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import { RAIL_KIND_LABEL } from '../lib/rail'
 import { HEIGHT_GRADE_LABEL, type HeightGrade } from '../lib/heightRule'
@@ -40,6 +41,8 @@ interface LayerDef {
 export const LAYERS: LayerDef[] = [
   { key: 'info', name: '정보', color: [40, 40, 40] },
   { key: 'site', name: '대지 경계', color: [220, 38, 38] },
+  // 2026-12-23 내 대지 떼어 내기 (siteGround.ts)
+  { key: 'siteGround', name: '내 대지 땅 (주변 지형과 떨어진 덩어리)', color: [236, 220, 184] },
   { key: 'design', name: '설계안', color: [212, 42, 30] },
   { key: 'lawEnvelope', name: '법규_가능영역 (참고용 — 켜서 보기)', color: [230, 140, 40] },
   { key: 'bldg', name: '건물', color: [140, 140, 140] },
@@ -51,6 +54,7 @@ export const LAYERS: LayerDef[] = [
   { key: 'parapet', name: '파라펫 (평지붕 테두리, 높이 1m·두께 20cm 어림 — 건물과 같은 색·재질)', color: [150, 150, 150], parent: 'bldg' },
   { key: 'terrain', name: '지형', color: [150, 120, 90] },
   { key: 'mesh', name: '지형 면', color: [215, 205, 185], parent: 'terrain' },
+  { key: 'siteWall', name: '대지 둘레 벽 (평평한 대지와 주변 땅의 높이 차)', color: [185, 177, 163], parent: 'terrain' },
   { key: 'contour', name: '등고선', color: [176, 130, 90], parent: 'terrain' },
   { key: 'contourMajor', name: '계곡선 (굵은 등고선)', color: [130, 85, 50], parent: 'terrain' },
   { key: 'mapContour', name: '수치지도 등고선 (원본)', color: [150, 95, 60], parent: 'terrain' },
@@ -73,6 +77,10 @@ export const LAYERS: LayerDef[] = [
   { key: 'treeBlock', name: '나무 블록 정의 (수관·줄기)', color: [96, 150, 80], parent: 'treeGroup' },
   { key: 'river', name: '하천 물 (평평하게, 물 밑 땅은 0.6m 파냄)', color: [70, 140, 200] },
   { key: 'riverbank', name: '하천 둔치 (하천경계 — 물 면 아래)', color: [120, 165, 95] },
+  // 2026-12-23 하천 둘레 나눠 그리기 (riverGround.ts)
+  { key: 'berm', name: '고수부지 잔디 (제방·옹벽 안쪽, 어림)', color: [150, 190, 110] },
+  { key: 'levee', name: '제방 비탈 (풀)', color: [105, 150, 85] },
+  { key: 'trail', name: '천변 산책로', color: [217, 207, 189] },
   // 2026-11-16 다리·고가: 수치지도 교량(A007)·고가차도(A009), 높이는 양 끝 도로 높이·경사 6% 어림
   { key: 'bridgeGroup', name: '다리·고가 (수치지도 교량·고가차도, 높이 어림)', color: [150, 150, 150] },
   { key: 'bridgeDeck', name: '상판·교각', color: [175, 172, 165], parent: 'bridgeGroup' },
@@ -336,7 +344,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       return i
     }
     /** 레이어의 재질 (지형 면은 항공사진을 입히면 항공사진) */
-    const layerMat = (key: string): MatId | undefined => (key === 'mesh' && aerial ? 'aerial' : LAYER_MAT[key])
+    const layerMat = (key: string): MatId | undefined => ((key === 'mesh' || (key === 'siteGround' && !m.siteGround?.flat)) && aerial ? 'aerial' : LAYER_MAT[key])
 
     // 레이어 (부모를 먼저 넣고 id로 잇는다)
     const layerIndex = new Map<string, number>()
@@ -354,7 +362,9 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
         treeUser: m.trees.some((t) => t.src === 'user'),
       }
       if (def.key in treeHas && !treeHas[def.key]) continue
-      if (def.key === 'riverbank' && !m.banks.length) continue
+      if (def.key === 'riverbank' && !m.banks.some((a) => !a.kind)) continue
+      if ((def.key === 'berm' || def.key === 'levee') && !m.banks.some((a) => a.kind === def.key)) continue
+      if (def.key === 'trail' && !m.trails.length) continue
       if (def.key === 'garage' && !m.garages.length) continue
       if (def.key.startsWith('bridge') && !m.decks.length) continue
       const railHas: Record<string, boolean> = {
@@ -390,6 +400,8 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       if (def.key === 'detail' && !Object.values(detailHas).some(Boolean)) continue
       if (def.key === 'roofPitched' && !m.buildings.some((b) => b.roof && b.roof.kind !== 'flat')) continue
       if (def.key === 'design' && !m.design) continue
+      if (def.key === 'siteGround' && !m.siteGround) continue
+      if (def.key === 'siteWall' && !m.siteGround?.wall.length) continue
       if (def.key === 'lawEnvelope' && !m.envelope?.slabs.length) continue
       if (def.key === 'parapet' && !m.buildings.some((b) => b.roof)) continue
       if (def.key in detailHas && !detailHas[def.key]) continue
@@ -519,6 +531,20 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       free(at)
     }
 
+    /** 지형 칸대로 잘라 땅에 꼭 맞게 얹는 면 (drape.ts) — 지형 면을 껐으면 예전대로 3m 삼각형 */
+    const fitMesh = (polys: Poly[], key: string, name: string, lift: number) => {
+      const t = m.terrain
+      if (!t) return drapedMesh(polys, key, name, lift, Math.min(DRAPE_EDGE, 3))
+      const mb = newMesh()
+      for (const p of polys) {
+        const { pts, tris } = gridTris(p, t)
+        const base = mb.vs.count
+        for (const [x, y] of pts) mb.vs.add(x, y, Z(x, y) + lift)
+        for (let i = 0; i < tris.length; i += 3) mb.fs.addTriFace(base + tris[i], base + tris[i + 1], base + tris[i + 2])
+      }
+      addMeshObj(mb, key, name)
+    }
+
     // ── 거리 디테일 메시 도우미 (2026-11-13): 띠·옆면·상자를 메시 하나에 모음
     const R = m.dims.roadLift
     const H = m.dims.curbH
@@ -591,6 +617,21 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       free(at)
     }
 
+    /** 삼각형 목록을 넣되 같은 자리 꼭짓점은 하나로 */
+    const weldTris = (vs: MB['vs'], fs: MB['fs'], tris: number[]) => {
+      const at = new Map<string, number>()
+      const id = (i: number) => {
+        const k = `${Math.round(tris[i] * 1e4)},${Math.round(tris[i + 1] * 1e4)},${Math.round(tris[i + 2] * 1e4)}`
+        let v = at.get(k)
+        if (v === undefined) at.set(k, (v = vs.add(tris[i], tris[i + 1], tris[i + 2])))
+        return v
+      }
+      for (let i = 0; i + 8 < tris.length; i += 9) {
+        const [a, b, c] = [id(i), id(i + 3), id(i + 6)]
+        if (a !== b && b !== c && a !== c) fs.addTriFace(a, b, c)
+      }
+    }
+
     // ── 지형 면
     await step('지형 면', 0.06)
     const t = m.terrain
@@ -611,10 +652,12 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
           const tr = id[r * t.cols + c + 1]
           const bl = id[(r + 1) * t.cols + c]
           const br = id[(r + 1) * t.cols + c + 1]
-          // 북서–남동 대각선으로 나눔 (zAt과 같은 방식), 반시계 = 위를 향함
-          if (tl >= 0 && bl >= 0 && br >= 0) fs.addTriFace(tl, bl, br)
-          if (tl >= 0 && br >= 0 && tr >= 0) fs.addTriFace(tl, br, tr)
+          // 북서–남동 대각선으로 나눔 (zAt과 같은 방식), 반시계 = 위를 향함. 대지 자리는 빼고 따로 둠
+          const cut = m.siteGround ? m.siteGround.skip[r * t.cols + c] : 0
+          if (tl >= 0 && bl >= 0 && br >= 0 && !(cut & 1)) fs.addTriFace(tl, bl, br)
+          if (tl >= 0 && br >= 0 && tr >= 0 && !(cut & 2)) fs.addTriFace(tl, br, tr)
         }
+      if (m.siteGround) weldTris(vs, fs, m.siteGround.rim)
       mesh.normals().computeNormals()
       mesh.compact()
       addUV(mesh, 'mesh')
@@ -622,6 +665,34 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       objs.addMesh(mesh, at)
       free(mesh)
       free(at)
+      // 내 대지 땅: 평평하면 돌출 덩어리(라이노에서 바로 자르고 밀 수 있음), 아니면 지형 그대로 막힌 메시
+      const sgd = m.siteGround
+      if (sgd?.flat) {
+        for (const p of sgd.polys) {
+          const outer = new rhino.PolylineCurve([...p.outer, p.outer[0]].map(([x, y]) => [x, y, sgd.bottom]))
+          const ex = rhino.Extrusion.create(outer, -sgd.bottom, true)
+          free(outer)
+          if (!ex) continue
+          for (const h of p.holes) {
+            const hc = new rhino.PolylineCurve([...h, h[0]].map(([x, y]) => [x, y, sgd.bottom]))
+            ex.addInnerProfile(hc)
+            free(hc)
+          }
+          const at2 = attrs('siteGround', '내 대지 땅 (평평)', { '바닥 높이(m)': '0' })
+          objs.addExtrusion(ex, at2)
+          free(ex)
+          free(at2)
+        }
+        const wm = newMesh()
+        weldTris(wm.vs, wm.fs, sgd.wall)
+        addMeshObj(wm, 'siteWall', '대지 둘레 벽')
+      } else if (sgd) {
+        // 윗면과 옆면·밑면의 꼭짓점을 따로 두어 모서리가 또렷하게
+        const gm = newMesh()
+        weldTris(gm.vs, gm.fs, sgd.top)
+        weldTris(gm.vs, gm.fs, sgd.side)
+        addMeshObj(gm, 'siteGround', '내 대지 땅')
+      }
     }
     for (const c of m.contours)
       addPolyline(
@@ -732,44 +803,13 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     for (const w of m.walls) {
       const label = `${w.kind}${w.h ? ` 높이 ${w.h}m` : ''}${w.top ? '' : ' (하단)'}`
       const user = { 종류: w.kind, '높이(m)': w.h === null ? '모름' : String(w.h), 구분: w.top ? '상단' : '하단' }
-      const h = w.h ?? 0
-      if (w.top && h >= 0.2) {
-        // 벽 면: 지형 단차의 위·아래 (단차 가운데에서 ±h/2)
-        const pts = densify(w.pts, 2, false)
-        const mesh = new rhino.Mesh()
-        const vs = mesh.vertices()
-        const fs = mesh.faces()
-        // 벽 위·아래 = 선 양옆 3m의 지형 높이 (선 바로 위는 단차 한가운데라 2m 칸에서 들쭉날쭉함)
-        const off = Math.max(3, (m.terrain?.cell ?? 2) * 1.5)
-        const tops: number[] = []
-        pts.forEach(([x, y], i) => {
-          const [ax, ay] = pts[Math.max(0, i - 1)]
-          const [bx, by] = pts[Math.min(pts.length - 1, i + 1)]
-          const L = Math.hypot(bx - ax, by - ay) || 1
-          const nx = -(by - ay) / L
-          const ny = (bx - ax) / L
-          const za = m.zAt(x + nx * off, y + ny * off)
-          const zb = m.zAt(x - nx * off, y - ny * off)
-          const lo = Math.min(za, zb)
-          const hi = Math.max(lo + 0.2, Math.max(za, zb))
-          vs.add(x, y, lo - 0.1)
-          vs.add(x, y, hi)
-          tops.push(hi)
-        })
-        for (let i = 0; i + 1 < pts.length; i++) fs.addQuadFace(2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1)
-        mesh.normals().computeNormals()
-        addUV(mesh, 'wall')
-        const at = attrs('wall', label, user)
-        objs.addMesh(mesh, at)
-        free(mesh)
-        free(at)
-        addPolyline(
-          pts.map(([x, y], i) => [x, y, tops[i]]),
-          'wall',
-          label,
-          user,
-        )
-      } else addPolyline(draped(w.pts, false, 0.1), 'wall', label, user)
+      addPolyline(draped(w.pts, false, 0.1), 'wall', label, user)
+    }
+    // 옹벽·석축 벽체 (wallFaces.ts — 제방은 벽이 아니라 땅 비탈과 '제방 비탈' 레이어)
+    for (const w of m.wallFaces) {
+      const wm = newMesh()
+      addTris(wm, w.tris)
+      addMeshObj(wm, 'wall', `${w.kind}${w.h ? ` 높이 ${w.h}m` : ''} 벽체`, { 종류: w.kind, '높이(m)': w.h === null ? '모름' : String(w.h) })
     }
     for (const c of m.cutfill) addPolyline(draped(c.pts, false, 0.1), 'cutfill', `${c.kind}${c.top ? ' 상단' : ' 하단'}`)
     for (const p of m.minor) addPolyline(draped(p.outer, true, 0.05), 'bldgMinor', '지붕 구조물·가건물')
@@ -809,7 +849,8 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     drapedMesh(m.garages, 'garage', `지하주차장 출입구 ${m.garages.length}곳`, 0.07, 3)
     // 하천: 둔치(땅에 얹음) 위에 물(평평한 물 높이)
     // 둔치·물은 잘게(3m) 얹어 비탈에서 땅이 뚫고 나오지 않게
-    for (const a of m.banks) drapedMesh(a.polys, 'riverbank', a.name, 0.04, Math.min(DRAPE_EDGE, 3))
+    for (const a of m.banks) fitMesh(a.polys, a.kind ?? 'riverbank', a.name, BANK_LIFT[a.kind ?? 'bank'])
+    fitMesh(m.trails, 'trail', '천변 산책로', BANK_LIFT.trail)
     Z = (x, y) => m.waterAt(x, y) ?? m.zAt(x, y)
     for (const a of m.rivers) {
       drapedMesh(a.polys, 'river', a.name, 0, Math.min(DRAPE_EDGE, 4))
@@ -859,8 +900,10 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       addMeshObj(pm, 'platformRoof', `${p.name || '승강장'} 승강장 지붕`, { 역: p.name, '밑면 높이(m, 어림)': p.bottom.toFixed(2) })
     }
     for (const p of m.site) {
-      addPolyline(draped(p.outer, true, 0.15), 'site', '대지 경계')
-      for (const h of p.holes) addPolyline(draped(h, true, 0.15), 'site', '대지 경계 (구멍)')
+      // 평평한 대지는 높이 0의 닫힌 평면 선 (라이노에서 바로 돌출·띄우기)
+      const line = (r: XY[]) => (m.siteGround?.flat ? [...r, r[0]].map(([x, y]) => [x, y, 0]) : draped(r, true, 0.15))
+      addPolyline(line(p.outer), 'site', '대지 경계')
+      for (const h of p.holes) addPolyline(line(h), 'site', '대지 경계 (구멍)')
     }
 
     // ── 1:1,000 수치지도·정밀도로지도 디테일 (15-F)
@@ -879,7 +922,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       if (!polys.length) continue
       const mb = newMesh()
       for (const p of polys) {
-        Z = markZ(m.samp.decks, p, m.roadAt, below)
+        Z = markZ(m.samp.decks, p, m.roadAt, below, m.zAt)
         addDraped(mb, [p], R + 0.04, edge)
       }
       addMeshObj(mb, 'mark', name)
@@ -901,13 +944,27 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     Z = m.roadAt
     {
       const mb = newMesh()
-      addDraped(mb, m.hatch, R + 0.03, 3)
-      for (const s of m.safety) if (s.kind === 'painted') addRibbon(mb, s.poly.outer, m.dims.hatchEdge, R + 0.03, true)
+      // 상판 가장자리에 걸친 것은 조각(빗금 한 줄·테두리 한 토막)마다 상판이나 땅 한쪽에
+      for (const p of m.hatch) {
+        Z = pieceZ(m.samp.decks, ringMid(p.outer), m.zAt)
+        addDraped(mb, [p], R + 0.03, 3)
+      }
+      for (const s of m.safety)
+        if (s.kind === 'painted')
+          for (const [a, b] of ringParts(s.poly.outer)) {
+            Z = pieceZ(m.samp.decks, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], m.zAt)
+            addRibbon(mb, [a, b], m.dims.hatchEdge, R + 0.03)
+          }
+      Z = m.roadAt
       addMeshObj(mb, 'safetyPaint', '안전지대 표시 (노란 빗금)')
     }
     if (m.yellowMarks.length) {
       const mb = newMesh()
-      addDraped(mb, m.yellowMarks, R + 0.03, 3)
+      for (const p of m.yellowMarks) {
+        Z = pieceZ(m.samp.decks, ringMid(p.outer), m.zAt)
+        addDraped(mb, [p], R + 0.03, 3)
+      }
+      Z = m.roadAt
       addMeshObj(mb, 'safetyPaint', '정차금지지대 (노란 테두리·빗금)')
     }
     Z = below
@@ -923,6 +980,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     if (m.curbs.length) {
       const mb = newMesh()
       for (const c of m.curbs) {
+        Z = lineZ(m.samp.decks, c, m.roadAt, m.roadAt, m.zAt)
         addRibbon(mb, c, m.dims.curbW, R + H)
         const { left, right } = ribbon(densifyLine(c, 2), m.dims.curbW)
         addSides(mb, left, R, R + H, false)
@@ -936,7 +994,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       if (!ls.length) continue
       const mb = newMesh()
       for (const l of ls) {
-        Z = lineZ(m.samp.decks, l.pts, m.roadAt, below)
+        Z = lineZ(m.samp.decks, l.pts, m.roadAt, below, m.zAt)
         for (const line of l.double ? [offsetLine(l.pts, m.dims.laneDouble / 2), offsetLine(l.pts, -m.dims.laneDouble / 2)] : [l.pts])
           for (const seg of l.dashed ? dashesOf(line, m.dims.dashOn, m.dims.dashOff) : [line]) addRibbon(mb, seg, m.dims.laneW, R + 0.03)
       }

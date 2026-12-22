@@ -9,7 +9,9 @@
 //    발자국 둘레(외곽선 위 1m마다) 땅의 가운뎃값으로 발자국 안을 평평한 판으로, 밖 3m는 원래 땅으로 서서히 이음.
 //    발자국 둘레·안 땅 높이 차가 1.5m(반 층) 넘으면 반지하·단진 건물로 보고 그대로. 도로·물 칸은 안 건드림. 칸이 4m보다 크면(수치지도 없음) 안 함.
 
+import { contours } from 'd3-contour'
 import type { TerrainGrid } from '../lib/terrain'
+import { bermCells, chamfer, riverGround, WIDE, type RiverInput } from './riverGround'
 import { waterLevelFn, type WaterData } from './samplers'
 
 type XY = [number, number]
@@ -41,6 +43,10 @@ export interface ShapeInput {
   softR?: number
   /** 평평하게 할 건물 발자국 (모형 좌표) — 2026-12-10 사용자 결정 */
   pads?: Poly[][]
+  /** 보도 중심선·폭 (하천 둘레의 길을 고를 때) */
+  walks?: { pts: [number, number][]; w: number }[]
+  /** 하천 둘레를 단(둔치·제방·제방 도로)으로 세울 자료 — 2026-12-23 (riverGround.ts), 없으면 예전대로 */
+  river?: Pick<RiverInput, 'walls' | 'fills' | 'spots' | 'contours' | 'decks' | 'spans'>
 }
 
 export interface ShapeResult {
@@ -49,6 +55,10 @@ export interface ShapeResult {
   waterLevel: (x: number, y: number) => number | null
   /** 같은 물 높이의 자료 (일꾼에 넘길 때 — samplers.ts), 물이 없으면 null */
   water: WaterData | null
+  /** 하천 둘레를 단으로 다시 세워 높이를 믿을 수 있는 자리인지 (모형 좌표) */
+  stepped: (x: number, y: number) => boolean
+  /** 하천 둘레의 잔디(고수부지, 하천경계 밖) 자리와 제방 비탈 (모형 좌표) */
+  riverside: { berm: Poly[]; levee: Poly[] }
   stats: { roadCells: number; waterCells: number; hdCells: number; hdOffset: number | null; pads: number; padsSkipped: number }
 }
 
@@ -91,6 +101,16 @@ function boxBlur(src: Float32Array, W: number, H: number, rad: number): Float32A
 }
 
 /** 가로·세로 상자 안 최솟값(mode 1) 또는 최댓값(mode -1) */
+/** 칸 모양 고리의 계단을 고르게 (둘레 점과 세 번 평균) */
+function smoothRing(r: [number, number][]): [number, number][] {
+  for (let t = 0; t < 3; t++)
+    r = r.map((q, i) => {
+      const [a, b] = [r[(i + r.length - 1) % r.length], r[(i + 1) % r.length]]
+      return [(a[0] + 2 * q[0] + b[0]) / 4, (a[1] + 2 * q[1] + b[1]) / 4]
+    })
+  return r
+}
+
 function rankFilter(src: Float32Array, W: number, H: number, rad: number, mode: 1 | -1): Float32Array {
   const tmp = new Float32Array(W * H)
   const out = new Float32Array(W * H)
@@ -121,7 +141,7 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
   const W = c1 - c0 + 1
   const H = r1 - r0 + 1
   // 늘 사본 (모형 만들기에서 다리 밑을 파는 등 고쳐 써도 지형 캐시가 바뀌지 않게)
-  const none: ShapeResult = { grid: { ...g, z: g.z.slice() }, waterLevel: () => null, water: null, stats: { roadCells: 0, waterCells: 0, hdCells: 0, hdOffset: null, pads: 0, padsSkipped: 0 } }
+  const none: ShapeResult = { grid: { ...g, z: g.z.slice() }, waterLevel: () => null, water: null, stepped: () => false, riverside: { berm: [], levee: [] }, stats: { roadCells: 0, waterCells: 0, hdCells: 0, hdOffset: null, pads: 0, padsSkipped: 0 } }
   if (W < 3 || H < 3) return none
   const N = W * H
   // 칸 가운데 (모형 좌표)
@@ -166,6 +186,67 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
   // ── 물
   const mW = new Uint8Array(N)
   raster(inp.water, mW, 1)
+
+  // 정밀도로지도 노면 높이와 지형의 기준 차이 (도로 칸에서 잰 차이의 가운뎃값)
+  const mRoad = new Uint8Array(N)
+  raster(inp.roads, mRoad, 1)
+  raster(inp.noRoad, mRoad, 0)
+  let hdOffset: number | null = null
+  const hdCell = (p: { x: number; y: number }) => {
+    const c = Math.round(colOf(p.x))
+    const r = Math.round(rowOf(p.y))
+    if (c < 0 || r < 0 || c >= W || r >= H) return -1
+    const i = r * W + c
+    return mRoad[i] && !mW[i] && Number.isFinite(Z0[i]) ? i : -1
+  }
+  {
+    const diffs = inp.hd.flatMap((p) => {
+      const i = hdCell(p)
+      return i < 0 ? [] : [p.z - Z0[i]]
+    })
+    if (diffs.length >= 20) hdOffset = diffs.sort((a, b) => a - b)[Math.floor(diffs.length / 2)]
+  }
+
+  /** m 안 가장 높은 단 (제방 마루) */
+  const crown = (m: number) => {
+    const q = new Float32Array(N).fill(-Infinity)
+    for (let i = 0; i < N; i++) if (keep[i] > 0.5 && !mW[i]) q[i] = Z0[i]
+    return rankFilter(q, W, H, Math.max(1, Math.round(m / cell)), -1)
+  }
+  // ── 하천 둘레를 단으로 (riverGround.ts) — 고친 곳은 아래의 넓은 평균(둔치·도로)이 단을 뭉개지 않게 그 몫만큼 뺌
+  const keep = new Float32Array(N)
+  let levee: Poly[] = []
+  let walled: { tE: Float32Array; tS: Float32Array } | null = null
+  if (inp.river && cell <= 5) {
+    const mB = new Uint8Array(N)
+    if (inp.banks?.length) raster(inp.banks, mB, 1)
+    const off = hdOffset
+    const rg = riverGround({
+      W,
+      H,
+      cell,
+      ox: g.x0 - X0 + (c0 + 0.5) * cell,
+      oy: ly(0),
+      Z0,
+      water: mW,
+      banks: mB,
+      ...inp.river,
+      hd:
+        off === null
+          ? []
+          : inp.hd.flatMap((p) => {
+              const i = hdCell(p)
+              return i < 0 || Math.abs(p.z - off - Z0[i]) > 4 ? [] : [{ x: p.x, y: p.y, z: p.z - off }]
+            }),
+    })
+    if (rg) {
+      Z0.set(rg.Z)
+      Z.set(rg.Z)
+      keep.set(rg.w)
+      levee = rg.slopes
+      walled = rg
+    }
+  }
   let waterCells = 0
   for (let i = 0; i < N; i++) if (mW[i] && Number.isFinite(Z0[i])) waterCells++
   const level = new Float32Array(N).fill(NaN)
@@ -204,14 +285,23 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
     {
       const mB0 = new Uint8Array(N)
       if (inp.banks?.length) raster(inp.banks, mB0, 1)
+      const levees = crown(70)
       const crest = new Float32Array(N).fill(Infinity)
+      /** 단으로 다시 푼 곳의 둔치 높이 (하천경계 바로 밖) */
+      const shelfW = new Float32Array(N)
+      const shelfV = new Float32Array(N)
       let crestN = 0
       for (let r = 0; r < H; r++)
         for (let c = 0; c < W; c++) {
           const i = r * W + c
           if (mW[i] || mB0[i] || !Number.isFinite(Z0[i])) continue
           if ((c > 0 && mB0[i - 1]) || (c + 1 < W && mB0[i + 1]) || (r > 0 && mB0[i - W]) || (r + 1 < H && mB0[i + W])) {
-            crest[i] = Z0[i]
+            // 단으로 다시 푼 곳: 하천경계 바로 밖은 둔치라, 70m 안 가장 높은 단(제방 마루)에서 깊이를 잼
+            crest[i] = keep[i] > 0.5 ? levees[i] : Z0[i]
+            if (keep[i] > 0.5) {
+              shelfW[i] = 1
+              shelfV[i] = Z0[i]
+            }
             crestN++
           }
         }
@@ -230,6 +320,8 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
       const cbv = boxBlur(boxBlur(cv, W, H, cr), W, H, cr)
       const crestMin = new Float32Array(N).fill(Infinity)
       for (let i = 0; i < N; i++) if (cbw[i] > 1e-6) crestMin[i] = cbv[i] / cbw[i]
+      const sw = boxBlur(boxBlur(shelfW, W, H, cr), W, H, cr)
+      const sv = boxBlur(boxBlur(shelfV, W, H, cr), W, H, cr)
       // 물 폭: 물 칸에서 물가까지 거리(칸, 3-4 거리 근사) → 30m 안 가장 큰 값 × 2
       const dIn = new Float32Array(N)
       for (let i = 0; i < N; i++) dIn[i] = mW[i] ? 1e9 : 0
@@ -256,7 +348,9 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
         if (!mW[i] || !Number.isFinite(lo[i]) || !Number.isFinite(crestMin[i])) continue
         const width = 2 * halfW[i] * cell
         const depth = Math.min(4.5, 1.5 + 0.06 * width) * (hasBanks ? 1 : 0.5) * depthK
-        lo[i] = Math.max(lo[i] - 6 * depthK, Math.min(lo[i], crestMin[i] - depth))
+        // 둔치가 물에 잠겨 보이지 않게, 물은 둔치보다 깊이의 1/3쯤(물 폭 30m 1.1m · 50m 이상 1.5m)은 낮게
+        const shelf = sw[i] > 1e-6 ? sv[i] / sw[i] - depth / 3 : Infinity
+        lo[i] = Math.max(lo[i] - 6 * depthK, Math.min(lo[i], crestMin[i] - depth, shelf))
       }
     }
     // 하천을 따라 고르게 (물 칸끼리만 평균)
@@ -386,7 +480,37 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
       }
     const bw = boxBlur(boxBlur(w, W, H, rr), W, H, rr)
     const bv = boxBlur(boxBlur(v, W, H, rr), W, H, rr)
-    for (let i = 0; i < N; i++) if (mS[i] && !mW[i] && Number.isFinite(Z[i]) && bw[i] > 1e-6) Z[i] = bv[i] / bw[i]
+    for (let i = 0; i < N; i++) if (mS[i] && !mW[i] && Number.isFinite(Z[i]) && bw[i] > 1e-6) Z[i] = Z[i] * keep[i] + (bv[i] / bw[i]) * (1 - keep[i])
+  }
+
+  // ── 물가 (2026-12-23): 칸 단위로 파면 물가가 톱니가 됨 → 물 면 가장자리에서 잰 실제 거리로 두 칸 반 폭의 비탈을 만들어 물가 선이 곧게
+  //    (물가 바로 위가 2.5m 넘게 높은 곳 = 벽은 그대로)
+  if (waterCells) {
+    const reach = cell * 2.5
+    const d2 = new Float32Array(N).fill(Infinity)
+    const rc = Math.ceil(reach / cell)
+    for (const p of inp.water)
+      for (const ring of [p.outer, ...p.holes])
+        ring.forEach(([ax, ay], k) => {
+          const [bx, by] = ring[(k + 1) % ring.length]
+          const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (cell / 4)))
+          for (let t = 0; t < n; t++) {
+            const fc = colOf(ax + ((bx - ax) * t) / n)
+            const fr = rowOf(ay + ((by - ay) * t) / n)
+            for (let r = Math.max(0, Math.round(fr) - rc); r <= Math.min(H - 1, Math.round(fr) + rc); r++)
+              for (let c = Math.max(0, Math.round(fc) - rc); c <= Math.min(W - 1, Math.round(fc) + rc); c++) d2[r * W + c] = Math.min(d2[r * W + c], (r - fr) ** 2 + (c - fc) ** 2)
+          }
+        })
+    const deep = inp.waterCarve ?? WATER_DEPTH
+    const dry = new Float32Array(N).fill(-Infinity)
+    for (let i = 0; i < N; i++) if (!mW[i] && Number.isFinite(Z[i])) dry[i] = Z[i]
+    const shelf = rankFilter(dry, W, H, 2, -1)
+    for (let i = 0; i < N; i++) {
+      const s = Math.sqrt(d2[i]) * cell
+      if (s > reach || !Number.isFinite(level[i]) || !Number.isFinite(Z[i]) || (mRoad[i] && !mW[i])) continue
+      if (mW[i]) Z[i] = level[i] - Math.min(deep, 0.05 + s)
+      else if (shelf[i] - level[i] < 2.5) Z[i] = level[i] + 0.05 + (Math.max(shelf[i] - level[i], 0.2) - 0.05) * (s / reach)
+    }
   }
 
   // ── 도로
@@ -399,28 +523,18 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
     if (mR[i] && Number.isFinite(Z0[i])) roadCells++
   }
   let hdCells = 0
-  let hdOffset: number | null = null
   if (roadCells) {
-    // 정밀도로지도 노면 높이: 지형과의 기준 차이(중앙값)를 빼고 칸마다 평균
+    // 정밀도로지도 노면 높이: 지형과의 기준 차이를 빼고 칸마다 평균
     const hdSum = new Float32Array(N)
     const hdCnt = new Uint16Array(N)
-    const pts: { i: number; z: number }[] = []
-    for (const p of inp.hd) {
-      const c = Math.round(colOf(p.x))
-      const r = Math.round(rowOf(p.y))
-      if (c < 0 || r < 0 || c >= W || r >= H) continue
-      const i = r * W + c
-      if (!mR[i] || !Number.isFinite(Z0[i])) continue
-      pts.push({ i, z: p.z })
-    }
-    if (pts.length >= 20) {
-      const diffs = pts.map((p) => p.z - Z0[p.i]).sort((a, b) => a - b)
-      hdOffset = diffs[Math.floor(diffs.length / 2)]
-      for (const p of pts) {
+    if (hdOffset !== null) {
+      for (const p of inp.hd) {
+        const i = hdCell(p)
+        if (i < 0) continue
         const z = p.z - hdOffset
-        if (Math.abs(z - Z0[p.i]) > 2.5) continue
-        hdSum[p.i] += z
-        hdCnt[p.i]++
+        if (Math.abs(z - Z0[i]) > 2.5) continue
+        hdSum[i] += z
+        hdCnt[i]++
       }
       for (let i = 0; i < N; i++) if (hdCnt[i]) hdCells++
     }
@@ -462,7 +576,7 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
     const blend = Math.max(cell, BLEND)
     for (let i = 0; i < N; i++) {
       if (bw[i] < 1e-6 || !Number.isFinite(Z[i]) || mW[i]) continue
-      const S = bv[i] / bw[i]
+      const S = Z[i] * keep[i] + (bv[i] / bw[i]) * (1 - keep[i])
       if (mR[i]) {
         Z[i] = S
         continue
@@ -472,6 +586,92 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
       const t = d / blend
       const k = t * t * (3 - 2 * t)
       Z[i] = S + (Z[i] - S) * k
+    }
+  }
+
+  // ── 단으로 세운 하천 둘레의 길 (2026-12-23): 나란한 제방 도로와 천변 도로가 섞이지 않게, 길 면으로 이어진 칸끼리만 평균
+  //    (옹벽이 사이에 있으면 끊음 — 도로는 옹벽이 끝나는 데서도 차가 다닐 비탈로 이어지게)
+  if (walled) {
+    const { tE, tS } = walled as { tE: Float32Array; tS: Float32Array }
+    /** 이웃 칸 i → j 사이 벽 높이 */
+    const between = (i: number, j: number) => Math.abs(j === i + 1 ? tE[i] : j === i - 1 ? tE[j] : j > i ? tS[i] : tS[j])
+    const path = mRoad.slice()
+    for (const { pts, w } of inp.walks ?? [])
+      pts.forEach(([ax, ay], k) => {
+        const [bx, by] = pts[Math.min(k + 1, pts.length - 1)]
+        const L = Math.hypot(bx - ax, by - ay)
+        const n = Math.max(1, Math.ceil(L / (cell / 2)))
+        for (let t = 0; t <= n; t++)
+          for (const o of [-w / 2, 0, w / 2]) {
+            const c = Math.round(colOf(ax + ((bx - ax) * t) / n - ((by - ay) / (L || 1)) * o))
+            const r = Math.round(rowOf(ay + ((by - ay) * t) / n + ((bx - ax) / (L || 1)) * o))
+            if (c >= 0 && r >= 0 && c < W && r < H) path[r * W + c] = 1
+          }
+      })
+    const cells: number[] = []
+    for (let i = 0; i < N; i++) if (path[i] && keep[i] > 0 && !mW[i] && Number.isFinite(Z[i]) && i % W > 0 && i % W < W - 1 && i >= W && i < N - W) cells.push(i)
+    const was = Z.slice()
+    const next = new Float32Array(cells.length)
+    // 다리에 닿는 자리(8m)는 그대로 — 다리 끝 높이가 거기서 정해짐
+    const span = new Uint8Array(N)
+    raster(inp.river?.spans ?? [], span, 1)
+    const toSpan = chamfer(span, W, H)
+    const held = Uint8Array.from(cells, (i) => (toSpan[i] * cell < 8 ? 1 : 0))
+    for (let t = 0; t < Math.round((12 / cell) ** 2 * 4); t++) {
+      cells.forEach((i, k) => {
+        let s = Z[i]
+        let n = 1
+        for (const j of [i - 1, i + 1, i - W, i + W])
+          if (path[j] && !mW[j] && between(i, j) < 0.5 && ((mRoad[i] && mRoad[j]) || Math.abs(Z[j] - Z[i]) < 0.3 * cell)) {
+            s += Z[j]
+            n++
+          }
+        next[k] = held[k] ? Z[i] : s / n
+      })
+      cells.forEach((i, k) => (Z[i] = next[k]))
+    }
+    // 도로가 12%보다 가파르게 꺾인 데는 양쪽을 조금씩 옮겨 차가 다닐 비탈로 폄
+    const steep = 0.12 * cell
+    const lane = cells.flatMap((i) => [i + 1, i + W].flatMap((j) => (mRoad[i] && mRoad[j] && !mW[j] && keep[j] > 0 && between(i, j) < 0.5 ? [[i, j]] : [])))
+    const fixed = new Uint8Array(N)
+    cells.forEach((i, k) => (fixed[i] = held[k]))
+    for (let t = 0; t < 200; t++) {
+      let worst = 0
+      for (const [i, j] of lane) {
+        const d = Z[j] - Z[i]
+        const over = Math.abs(d) - steep
+        if (over <= 0) continue
+        worst = Math.max(worst, over)
+        const [a, b] = [fixed[i] ? 0 : fixed[j] ? 1 : 0.5, fixed[j] ? 0 : fixed[i] ? 1 : 0.5]
+        Z[i] += Math.sign(d) * over * a
+        Z[j] -= Math.sign(d) * over * b
+      }
+      if (worst < 0.02) break
+    }
+    // 길이 옮겨 간 만큼 길 옆 몇 m의 땅도 따라감
+    const move = new Float32Array(N)
+    const got = new Uint8Array(N)
+    for (const i of cells) {
+      Z[i] = was[i] + (Z[i] - was[i]) * keep[i]
+      move[i] = Z[i] - was[i]
+      got[i] = 1
+    }
+    let rim = cells
+    for (let t = Math.max(1, Math.round(6 / cell)), k = t; k > 0; k--) {
+      const add = new Map<number, { s: number; n: number }>()
+      for (const i of rim)
+        for (const j of [i - 1, i + 1, i - W, i + W]) {
+          if (j < 0 || j >= N || got[j] || path[j] || mW[j] || keep[j] <= 0 || !Number.isFinite(Z[j]) || between(i, j) >= 0.5) continue
+          const o = add.get(j) ?? { s: 0, n: 0 }
+          add.set(j, { s: o.s + move[i], n: o.n + 1 })
+        }
+      rim = []
+      for (const [j, o] of add) {
+        move[j] = ((o.s / o.n) * k) / (k + 1)
+        Z[j] += move[j]
+        got[j] = 1
+        rim.push(j)
+      }
     }
   }
 
@@ -586,5 +786,32 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
   for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) z[(r0 + r) * g.nx + c0 + c] = Z[r * W + c]
   // 물 높이: 자료로 두고 계산식은 samplers.ts (colOf·rowOf와 같은 칸 위치)
   const water: WaterData | null = waterCells ? { level, W, H, cell, ox: X0 - g.x0, oy: g.y0 - Y0, c0, r0 } : null
-  return { grid: { ...g, z }, waterLevel: waterLevelFn(water), water, stats: { roadCells, waterCells, hdCells, hdOffset, pads, padsSkipped } }
+  const berm: Poly[] = []
+  if (levee.length || keep.some((k) => k > 0.5)) {
+    const river = mW.slice()
+    if (inp.banks?.length) raster(inp.banks, river, 1)
+    const span = new Uint8Array(N)
+    raster(inp.river?.spans ?? [], span, 1)
+    // 도로는 모형 범위에서 잘려 있으므로 범위 밖도 막힌 것으로 (시가지가 가장자리로 돌아 하천과 이어지지 않게)
+    const wall = mRoad.slice()
+    for (let i = 0; i < N; i++) if (Math.abs(g.x0 - X0 + (c0 + (i % W) + 0.5) * cell) > half || Math.abs(ly(Math.floor(i / W))) > half) wall[i] = 1
+    const house = new Uint8Array(N)
+    for (const p of inp.pads ?? []) raster(p, house, 1)
+    const grass = bermCells({ W, H, cell, Z, keep, river, top: crown(WIDE), ridge: crown(70), stop: span, road: wall, house })
+    // 둔치·물과 맞닿은 데는 두 칸 겹쳐 틈이 없게 (둔치·물이 위에 놓임), 가장자리는 부드럽게
+    const near = chamfer(grass, W, H)
+    const v = new Array<number>(N)
+    for (let i = 0; i < N; i++) v[i] = grass[i] || ((river[i] || span[i]) && near[i] < 2.5) ? 1 : 0
+    for (const mp of contours().size([W, H]).thresholds([0.5])(v))
+      for (const rings of mp.coordinates) {
+        const [outer, ...holes] = rings.filter((r) => r.length > 8).map((r) => smoothRing(r.slice(0, -1).map(([gx, gy]): [number, number] => [g.x0 - X0 + (c0 + gx) * cell, ly(gy - 0.5)])))
+        if (outer) berm.push({ outer, holes })
+      }
+  }
+  const stepped = (x: number, y: number) => {
+    const c = Math.round(colOf(x))
+    const r = Math.round(rowOf(y))
+    return c >= 0 && r >= 0 && c < W && r < H && keep[r * W + c] > 0.5
+  }
+  return { grid: { ...g, z }, waterLevel: waterLevelFn(water), water, stepped, riverside: { berm, levee }, stats: { roadCells, waterCells, hdCells, hdOffset, pads, padsSkipped } }
 }

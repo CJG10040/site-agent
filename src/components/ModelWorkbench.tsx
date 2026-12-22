@@ -8,7 +8,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { DiagramData } from '../diagrams/data'
 import type { AerialTex } from '../export/aerialTexture'
 import { buildModelFor, modelStats } from '../export/modelBuild'
-import { filterModel, itemCounts, itemsOfLevel, LEVELS } from '../export/modelItems'
+import { filterModel, itemCounts, itemsOfLevel, LEVELS, upgradeItems } from '../export/modelItems'
 import { isCancelled, previewSpecInWorker } from '../export/modelJob'
 import type { PreviewSpec } from '../export/previewMesh'
 import { LAYER_MAT, materialSet, RENDER_HELP, texturesOf, type MaterialStyle, type MatId } from '../export/renderMaterials'
@@ -114,9 +114,9 @@ export default function ModelWorkbench({ page, views, data, baseName, meta, half
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
   // 15-C 단계·항목: 끈 항목을 비운 모형으로 물체 수·미리보기·내려받기
-  const [rs, setRs] = useState<RenderModelSettings>(() => render ?? { level: 'detail', items: itemsOfLevel('detail') })
+  const [rs, setRs] = useState<RenderModelSettings>(() => (render ? upgradeItems(render) : { level: 'detail', items: itemsOfLevel('detail'), itemsVer: 2 }))
   useEffect(() => {
-    if (render) setRs(render)
+    if (render) setRs(upgradeItems(render))
   }, [render])
   const setRender = (next: RenderModelSettings) => {
     setRs(next)
@@ -130,7 +130,7 @@ export default function ModelWorkbench({ page, views, data, baseName, meta, half
   // 재질·항공사진은 내려받을 때만 쓰여 생성과 상관없음.
   const dimsKey = JSON.stringify(modelDims ?? {})
   const lawKey = JSON.stringify(law)
-  const baseSig = `${half}|${dimsKey}|${lawKey}`
+  const baseSig = `${half}|${dimsKey}|${lawKey}|${rs.siteFlat ? 'flat' : ''}`
   /** 만든 모형이 어떤 자료·설정으로 만들어졌는지 (항목만 바뀌면 다시 만들지 않고 거르기만) */
   const [built, setBuilt] = useState<{ data: DiagramData; base: string; items: string[]; itemsKey: string; half: number; level: RenderLevel } | null>(null)
   const buildRun = useRef(0)
@@ -161,7 +161,7 @@ export default function ModelWorkbench({ page, views, data, baseName, meta, half
     try {
       // ⑪ 건축 가능 영역 (못 그려도 모형은 그대로)
       const envelope = law ? await envelopeForModel(data, law).catch(() => null) : null
-      const m = await buildModelFor(data, half, { dims: modelDims, envelope, signal: ac.signal, sizes: true, onStep: (s) => run === buildRun.current && setStage(s) })
+      const m = await buildModelFor(data, half, { dims: modelDims, siteFlat: !!rs.siteFlat, envelope, signal: ac.signal, sizes: true, onStep: (s) => run === buildRun.current && setStage(s) })
       if (run !== buildRun.current) return
       setModel(m)
       setBuilt(next)
@@ -350,7 +350,7 @@ export default function ModelWorkbench({ page, views, data, baseName, meta, half
     title: tab === 'render' ? '모형 설정 — 렌더링 모델' : '모형 설정 — 콘타 모형',
     badge: changedList.length || null,
     changed: true,
-    tip: changedList.length ? `바꾼 것: ${changedList.join(', ')}` : tab === 'render' ? '항목 켜고 끄기 · 렌더 재질 · 어림 치수' : '재료 판 크기 · 도로 표현 · 어림 치수',
+    tip: changedList.length ? `바꾼 것: ${changedList.join(', ')}` : tab === 'render' ? '내 대지 · 항목 켜고 끄기 · 렌더 재질 · 어림 치수' : '재료 판 크기 · 도로 표현 · 어림 치수',
     body: () =>
       tab === 'render' ? (
         <RenderSettings key="render" rs={rs} onChange={setRender} counts={counts} hasKey={hasKey} disabled={!!busy} onTextures={canGet && withTextures ? () => void downloadTextures() : null} dims={modelDims} onDims={setDims} />

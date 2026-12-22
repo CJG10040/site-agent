@@ -70,15 +70,16 @@ export function deckTris(d: Deck, zAt: (x: number, y: number) => number): DeckTr
   for (const pr of d.piers) {
     const { c, along: u, half, th } = pr
     const v: XY = [-u[1], u[0]]
-    const zb = zAt(c[0], c[1]) - 0.5
-    const zt = d.zTop(c[0], c[1]) - d.thick
-    if (zt - zb < 1) continue
+    if (d.zTop(c[0], c[1]) - d.thick - zAt(c[0], c[1]) < 0.5) continue
     const P = (a: number, b: number): XY => [c[0] + u[0] * a + v[0] * b, c[1] + u[1] * a + v[1] * b]
     const ring = [P(-th, -half), P(th, -half), P(th, half), P(-th, half)]
+    // 윗변은 그 자리 상판 밑면에 맞춤 (가운데 높이로 두면 상판이 낮아지는 쪽에서 위로 뚫고 나왔음)
+    const zb = Math.min(zAt(c[0], c[1]), ...ring.map((q) => zAt(q[0], q[1]))) - 0.5
+    const zt = ring.map((q) => d.zTop(q[0], q[1]) - d.thick)
     for (let i = 0; i < 4; i++) {
       const [x1, y1] = ring[i]
       const [x2, y2] = ring[(i + 1) % 4]
-      quad(piers, [x1, y1, zb], [x2, y2, zb], [x2, y2, zt], [x1, y1, zt])
+      quad(piers, [x1, y1, zb], [x2, y2, zb], [x2, y2, zt[(i + 1) % 4]], [x1, y1, zt[i]])
     }
   }
   return { slab, rail, piers }

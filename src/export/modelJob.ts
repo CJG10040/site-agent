@@ -65,9 +65,9 @@ export async function buildModelInWorker(
   data: ModelData,
   half: number,
   grid: TerrainGrid | null,
-  opts: { dims?: Partial<Record<string, number>> | null; envelope?: SiteModel['envelope']; signal?: AbortSignal; sizes?: boolean } = {},
+  opts: { dims?: Partial<Record<string, number>> | null; siteFlat?: boolean; envelope?: SiteModel['envelope']; signal?: AbortSignal; sizes?: boolean } = {},
 ): Promise<SiteModel> {
-  const r = await runJob({ type: 'build', data, half, grid, dims: opts.dims, envelope: opts.envelope, sizes: opts.sizes }, opts.signal)
+  const r = await runJob({ type: 'build', data, half, grid, dims: opts.dims, siteFlat: opts.siteFlat, envelope: opts.envelope, sizes: opts.sizes }, opts.signal)
   if (r.type !== 'built') throw new Error('모형 일꾼이 엉뚱한 답을 보냈습니다')
   return unpackModel(r.model)
 }

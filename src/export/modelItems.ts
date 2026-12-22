@@ -1,7 +1,7 @@
 // 15-C 렌더링 모델 단계·항목 (2026-11-12 인터뷰: "단계(가벼움·보통·자세히) + 항목별 켜고 끄기").
 // 대지 모형(SiteModel)에서 끈 항목을 비워 .3dm·DXF·미리보기·물체 수가 같은 것을 보게 한다.
 
-import type { RenderLevel } from '../model/types'
+import type { RenderLevel, RenderModelSettings } from '../model/types'
 import { railTieCount } from './railMesh'
 import type { SiteModel } from './siteModel'
 
@@ -21,6 +21,8 @@ export type ModelItem =
   | 'parcels'
   | 'parks'
   | 'rivers'
+  | 'banks'
+  | 'trails'
   | 'bridges'
   | 'rails'
   | 'railTies'
@@ -40,8 +42,8 @@ export type ModelItem =
   | 'curbs'
 
 export const LEVELS: { id: RenderLevel; label: string; note: string }[] = [
-  { id: 'light', label: '가벼움', note: '지형 면 + 건물 매스 + 대지 경계' },
-  { id: 'normal', label: '보통', note: '+ 도로·인도·다리·고가·철도·공원·하천·필지·등고선·옹벽' },
+  { id: 'light', label: '가벼움', note: '지형 면 + 대지 땅 + 건물 매스 + 대지 경계' },
+  { id: 'normal', label: '보통', note: '+ 도로·인도·다리·고가·철도·공원·하천(물·잔디·산책로)·필지·등고선·옹벽' },
   { id: 'detail', label: '자세히', note: '+ 가로수·정류장 쉘터·가로등·횡단보도 줄무늬·교통섬·담장·차선·노면표시·연석' },
 ]
 
@@ -60,7 +62,9 @@ export const MODEL_ITEMS: { id: ModelItem; label: string; level: RenderLevel; un
   { id: 'walks', label: '인도 (수치지도)', level: 'normal', unit: '' },
   { id: 'parcels', label: '필지', level: 'normal', unit: '필' },
   { id: 'parks', label: '공원·녹지', level: 'normal', unit: '곳' },
-  { id: 'rivers', label: '하천 (물·둔치)', level: 'normal', unit: '곳' },
+  { id: 'rivers', label: '하천 물', level: 'normal', unit: '곳' },
+  { id: 'banks', label: '하천 둔치 잔디·제방 비탈', level: 'normal', unit: '곳' },
+  { id: 'trails', label: '천변 산책로', level: 'normal', unit: '곳' },
   { id: 'bridges', label: '다리·고가 (상판·난간·교각)', level: 'normal', unit: '곳' },
   { id: 'rails', label: '철도 (자갈 둑·레일·승강장·지붕)', level: 'normal', unit: '줄' },
   { id: 'railTies', label: '철도 침목 (콘크리트, 많으면 무거움)', level: 'detail', unit: '개' },
@@ -88,6 +92,16 @@ export function itemsOfLevel(level: RenderLevel): ModelItem[] {
   return MODEL_ITEMS.filter((it) => RANK[it.level] <= RANK[level]).map((it) => it.id)
 }
 
+/** 예전 설정: '하천' 하나로 켜던 둔치 잔디와 '인도'에 섞여 있던 천변 산책로를 따로 나눈 항목으로 옮김 (2026-12-23) */
+export function upgradeItems(r: RenderModelSettings): RenderModelSettings {
+  if ((r.itemsVer ?? 1) >= 2) return r
+  const add = [
+    ['rivers', 'banks'],
+    ['walks', 'trails'],
+  ].flatMap(([old, id]) => (r.items.includes(old) && !r.items.includes(id) ? [id] : []))
+  return { ...r, itemsVer: 2, items: [...r.items, ...add] }
+}
+
 /** 항목마다 개수 (자료가 없으면 0 → 화면에서 고를 수 없게) */
 export function itemCounts(m: SiteModel): Record<ModelItem, number> {
   return {
@@ -105,7 +119,9 @@ export function itemCounts(m: SiteModel): Record<ModelItem, number> {
     walks: m.walks.length,
     parcels: m.parcels.length,
     parks: m.parks.length,
-    rivers: m.rivers.length + m.banks.length,
+    rivers: m.rivers.length,
+    banks: m.banks.length,
+    trails: m.trails.length,
     bridges: m.decks.filter((d) => !d.part).length,
     rails: m.rails.length + m.platforms.length + m.platformRoofs.length,
     railTies: m.rails.reduce((s, r) => s + railTieCount(r, m.dims.railTieGap), 0),
@@ -133,6 +149,7 @@ export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
   return {
     ...m,
     terrain: on.has('terrain') ? m.terrain : null,
+    siteGround: on.has('terrain') ? m.siteGround : null,
     // 지붕 모양을 끄면 평평한 매스 (파라펫 없음)
     buildings: keep('buildings', on.has('roofs') ? m.buildings : m.buildings.map((b) => ({ ...b, roof: null }))),
     site: keep('site', m.site),
@@ -140,6 +157,7 @@ export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
     mapContours: keep('contours', m.mapContours),
     spots: keep('spots', m.spots),
     walls: keep('walls', m.walls),
+    wallFaces: keep('walls', m.wallFaces),
     cutfill: keep('walls', m.cutfill),
     garages: keep('garages', m.garages),
     minor: keep('minor', m.minor),
@@ -151,7 +169,8 @@ export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
     parcels: keep('parcels', m.parcels),
     parks: keep('parks', m.parks),
     rivers: keep('rivers', m.rivers),
-    banks: keep('rivers', m.banks),
+    banks: keep('banks', m.banks),
+    trails: keep('trails', m.trails),
     // 다리·고가를 끄면 구조물만 빠지고 위 도로는 상판 높이 그대로 (roadAt)
     decks: keep('bridges', m.decks),
     rails: keep('rails', m.rails),

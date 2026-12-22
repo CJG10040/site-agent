@@ -20,6 +20,9 @@ export const DXF_LAYERS: { name: string; color: number; label: string }[] = [
   { name: 'PARK', color: 3, label: '공원·녹지' },
   { name: 'RIVER', color: 4, label: '하천 물 면' },
   { name: 'RIVER-BANK', color: 94, label: '하천 둔치 (하천경계)' },
+  { name: 'RIVER-BERM', color: 84, label: '고수부지 잔디 (제방·옹벽 안쪽, 어림)' },
+  { name: 'LEVEE', color: 96, label: '제방 비탈' },
+  { name: 'TRAIL', color: 43, label: '천변 산책로' },
   { name: 'BRIDGE', color: 9, label: '다리·고가 (수치지도 교량·고가차도)' },
   { name: 'RAIL', color: 8, label: '철도 선로 (수치지도, 선로 가운데)' },
   { name: 'PLATFORM', color: 9, label: '승강장' },
@@ -220,7 +223,8 @@ export function siteModelToDxf(m: SiteModel, meta: { title: string; address: str
   polys('BLDG-MINOR', m.minor)
   for (const a of m.parks) polys('PARK', a.polys)
   for (const a of m.rivers) polys('RIVER', a.polys)
-  for (const a of m.banks) polys('RIVER-BANK', a.polys)
+  for (const a of m.banks) polys(a.kind === 'berm' ? 'RIVER-BERM' : a.kind === 'levee' ? 'LEVEE' : 'RIVER-BANK', a.polys)
+  polys('TRAIL', m.trails)
   for (const d of m.decks) polys('BRIDGE', d.polys)
   polys('ROAD-EDGE', [...m.roads, ...m.roadsOnDeck.map((o) => o.poly)])
   for (const r of m.roadCenters) polyline('ROAD-CENTER', r.pts, false)
@@ -297,7 +301,7 @@ export function siteModelToDxf(m: SiteModel, meta: { title: string; address: str
     `ORIGIN EPSG:5186  X ${o.x5186.toFixed(2)}  Y ${o.y5186.toFixed(2)}`,
     `ORIGIN WGS84  lon ${o.lon.toFixed(7)}  lat ${o.lat.toFixed(7)}`,
     `TRUE NORTH: ${Math.abs(o.trueNorthDeg).toFixed(2)} deg ${o.trueNorthDeg >= 0 ? 'clockwise' : 'counterclockwise'} from +Y`,
-    `CONTOUR elevation 0 = ground at site center${o.elev !== null ? ` (approx. ${o.elev.toFixed(1)} m above sea level)` : ''}, interval ${m.contourStep} m, major ${m.contourStep * 5} m`,
+    `CONTOUR elevation 0 = ${m.siteGround?.flat ? 'flattened site ground (lowest level in site)' : 'ground at site center'}${o.elev !== null ? ` (approx. ${o.elev.toFixed(1)} m above sea level)` : ''}, interval ${m.contourStep} m, major ${m.contourStep * 5} m`,
     `TERRAIN: ${m.terrainSource === 'map' ? `NGII 1:5000 digital map${m.mapYear ? ` (${m.mapYear})` : ''} contours/spot heights + retaining walls -> 2 m near site, 10 m beyond` : m.terrainSource === 'ngii' ? 'NGII contours -> 10 m grid' : m.terrainSource === 'mapterhorn' ? 'Copernicus DEM GLO-30 via Mapterhorn (~30 m surface model, (c) DLR e.V., (c) Airbus, Copernicus/ESA)' : m.terrainSource === 'terrarium' ? 'AWS Terrarium (~30 m, low accuracy)' : 'none'}`,
     ...(m.spots.length ? ['SPOT text = elevation above sea level (m); MAP-CONTOUR/CONTOUR elevation = relative to site center ground'] : []),
     'BUILDINGS: VWorld GIS building data, height not drawn (floors as text)',

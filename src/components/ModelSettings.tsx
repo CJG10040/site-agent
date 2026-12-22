@@ -1,5 +1,5 @@
 // ⑩ 3D 모형 '모형 설정' 판 (2026-12-22 화면 정리, 사용자 결정: 가끔 쓰는 설정은 옆에서 열리는 판에).
-// 렌더링 모델: 항목 켜고 끄기 · 렌더 재질 · 어림 치수 / 콘타 모형: 재료 판 · 도로 · 어림 치수.
+// 렌더링 모델: 내 대지 · 항목 켜고 끄기 · 렌더 재질 · 어림 치수 / 콘타 모형: 재료 판 · 도로 · 어림 치수.
 // 늘 보는 범위·디테일 단계, 축척·두께·크기는 작업대 왼쪽 칸에 남아 있음.
 
 import { ROAD_MODE_LABEL, ROAD_MODE_NOTE } from '../export/contourJob'
@@ -44,8 +44,22 @@ export function RenderSettings({ rs, onChange, counts, hasKey, disabled, onTextu
   return (
     <>
       <p className="muted small">
-        항목·어림 치수는 <strong>'모형 생성'</strong>을 눌러야 모형에 들어가고, 재질은 내려받을 때 들어갑니다.
+        내 대지·항목·어림 치수는 <strong>'모형 생성'</strong>을 눌러야 모형에 들어가고, 재질은 내려받을 때 들어갑니다.
       </p>
+      <SideGroup id="model:site" title="내 대지" changed={ch.site} note="자료 높이 그대로">
+        {() => (
+          <>
+            <label className="check-row small">
+              <input type="checkbox" checked={!!rs.siteFlat} disabled={disabled} onChange={(e) => onChange({ ...rs, siteFlat: e.target.checked })} />
+              가장 낮은 높이로 평평하게
+            </label>
+            <p className="muted small">
+              대지에서 가장 낮은 땅이 높이 0이 되고, 더 높은 주변 땅과는 수직 벽으로 이어집니다. 도판·분석의 땅은 바뀌지 않습니다.
+            </p>
+            <p className="muted small">대지 땅은 늘 주변 지형과 따로 된 덩어리로 들어갑니다 — 라이노에서 '내 대지 땅' 레이어만 골라 고치면 됩니다.</p>
+          </>
+        )}
+      </SideGroup>
       <SideGroup id="model:items" title="항목 켜고 끄기" changed={ch.items} note={`${LEVELS.find((l) => l.id === rs.level)?.label ?? ''} 단계 그대로`}>
         {() => (
           <>

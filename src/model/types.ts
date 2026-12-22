@@ -189,10 +189,14 @@ export type RenderLevel = 'light' | 'normal' | 'detail'
 export interface RenderModelSettings {
   level: RenderLevel
   items: string[]
+  /** 항목 목록의 판 (2 = 하천이 물·둔치 잔디·산책로로 나뉨 — modelItems.upgradeItems) */
+  itemsVer?: number
   /** 렌더 재질 (2026-11-16): 사실적 + 무늬 / 사실적 단색 / 흰 모형 / 없음 — 없으면 'tex' */
   material?: 'tex' | 'flat' | 'white' | 'none'
   /** 지형 면에 브이월드 항공사진 입히기 */
   aerial?: boolean
+  /** 내 대지를 가장 낮은 땅 높이로 평평하게 (2026-12-23, 처음 꺼짐 — 바닥이 높이 0) */
+  siteFlat?: boolean
 }
 
 /** 15-B 콘타 모형 도로 처리: 새김선 / 따로 자른 조각(얇은 재료) / 파내기(한 판 내려앉힘) */

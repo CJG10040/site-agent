@@ -5,6 +5,7 @@
 // to3dm.ts에서 그리는 방식을 바꾸면 여기도 같이 고칠 것 — tests/modelSize.test.ts가 가짜 대지로 예상과 실제를 비교함.
 
 import { deckTris } from './bridgeMesh'
+import { gridTris } from './drape'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import { gableGeometry, parapetGeometry } from './roofs'
 import { barrierPosts, hatchStripes, lampBoxes, poleBoxes, shelterBoxes, signalBoxes, signPanels } from './streetDetail'
@@ -14,11 +15,25 @@ import { dashesOf, offsetLine, triangulate, type Poly, type SiteModel, type XY }
 /** 땅에 얹는 면 묶음마다 메시 하나씩 (꼭짓점·면 수) — 하천·공원·상판 위 조각처럼 물체마다 메시가 따로면 여럿 */
 export type DrapeCounts = Record<DrapeKey, { v: number; f: number }[]>
 
-const DRAPE_KEYS = ['roads', 'overpass', 'walks', 'roadsOnDeck', 'walksOnDeck', 'parks', 'garages', 'banks', 'rivers', 'hdPaths', 'zebra', 'crosswalks', 'marks', 'arrows', 'islands', 'hatch', 'yellowMarks', 'school', 'bumps', 'bumpStripes'] as const
+const DRAPE_KEYS = ['roads', 'overpass', 'walks', 'roadsOnDeck', 'walksOnDeck', 'parks', 'garages', 'banks', 'trails', 'rivers', 'hdPaths', 'zebra', 'crosswalks', 'marks', 'arrows', 'islands', 'hatch', 'yellowMarks', 'school', 'bumps', 'bumpStripes'] as const
 type DrapeKey = (typeof DRAPE_KEYS)[number]
 
 /** to3dm.ts의 DRAPE_EDGE와 같음 (지형 항목을 끄면 to3dm은 10m 칸으로 보고 더 크게 나눠 — 그땐 예상이 조금 큼) */
 const drapeEdgeOf = (m: Pick<SiteModel, 'terrain'>) => Math.min(6, Math.max(3, (m.terrain?.cell ?? 10) * 1.5))
+
+/** 지형 칸대로 자르는 면 (drape.ts) 표시 */
+const FIT = 0
+
+function fitCount(polys: Poly[], t: NonNullable<SiteModel['terrain']>): { v: number; f: number } {
+  let v = 0
+  let f = 0
+  for (const p of polys) {
+    const g = gridTris(p, t)
+    v += g.pts.length
+    f += g.tris.length / 3
+  }
+  return { v, f }
+}
 
 function triCount(polys: Poly[], maxEdge: number): { v: number; f: number } {
   let v = 0
@@ -48,7 +63,8 @@ export function drapeCountsOf(m: SiteModel): DrapeCounts {
     walksOnDeck: [m.walksOnDeck.map((o) => [o.poly]), WALK_EDGE],
     parks: [m.parks.map((a) => a.polys), DE],
     garages: [one(m.garages), 3],
-    banks: [m.banks.map((a) => a.polys), e3],
+    banks: [m.banks.map((a) => a.polys), FIT],
+    trails: [one(m.trails), FIT],
     rivers: [m.rivers.map((a) => a.polys), Math.min(DE, 4)],
     hdPaths: [one(m.hdPaths), WALK_EDGE],
     zebra: [one(m.zebra), e3],
@@ -63,7 +79,7 @@ export function drapeCountsOf(m: SiteModel): DrapeCounts {
     bumpStripes: [one(m.bumps.flatMap((p) => hatchStripes(p))), 1.5],
   }
   const out = {} as DrapeCounts
-  for (const k of DRAPE_KEYS) out[k] = src[k][0].filter((ps) => ps.length).map((ps) => triCount(ps, src[k][1]))
+  for (const k of DRAPE_KEYS) out[k] = src[k][0].filter((ps) => ps.length).map((ps) => (src[k][1] === FIT && m.terrain ? fitCount(ps, m.terrain) : triCount(ps, src[k][1] || e3)))
   return out
 }
 
@@ -184,6 +200,7 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
     parks: m.parks.length > 0,
     garages: m.garages.length > 0,
     banks: m.banks.length > 0,
+    trails: m.trails.length > 0,
     rivers: m.rivers.length > 0,
     hdPaths: m.hdPaths.length > 0,
     zebra: m.zebra.length > 0,
@@ -233,9 +250,29 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
       for (let cc = 0; cc + 1 < t.cols; cc++) {
         const tl = ok(r, cc)
         const br = ok(r + 1, cc + 1)
-        if (tl && br) a.f += (ok(r + 1, cc) ? 1 : 0) + (ok(r, cc + 1) ? 1 : 0)
+        const cut = m.siteGround ? m.siteGround.skip[r * t.cols + cc] : 0
+        if (tl && br) a.f += (ok(r + 1, cc) && !(cut & 1) ? 1 : 0) + (ok(r, cc + 1) && !(cut & 2) ? 1 : 0)
       }
+    const g = m.siteGround
+    // 같은 자리 꼭짓점은 하나로 (to3dm weldTris)
+    const weld = (q: Acc, t2: number[]) => {
+      const seen = new Set<string>()
+      for (let i = 0; i < t2.length; i += 3) seen.add(`${Math.round(t2[i] * 1e4)},${Math.round(t2[i + 1] * 1e4)},${Math.round(t2[i + 2] * 1e4)}`)
+      q.v.soup += seen.size
+      q.f += t2.length / 9
+      return q
+    }
+    if (g) weld(a, g.rim)
     put(a)
+    if (g?.flat) {
+      for (const p of g.polys) {
+        c.objs++
+        c.userObjs++
+        c.extr++
+        c.extrP += p.outer.length + 1 + p.holes.reduce((s, h) => s + h.length + 1, 0)
+      }
+      put(weld(acc(), g.wall))
+    } else if (g) put(weld(weld(acc(), g.top), g.side))
   }
   for (const ct of m.contours) line(ct.pts.length, true)
 
@@ -282,15 +319,9 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
   c.userObjs += m.spots.length
   c.curveP += m.spots.length
   for (const w of m.walls) {
-    if (w.top && (w.h ?? 0) >= 0.2) {
-      const n = densifyN(w.pts, 2, false)
-      const a = acc()
-      a.v.strip += 2 * n
-      a.f += Math.max(0, n - 1)
-      put(a, true)
-      line(n, true)
-    } else line(densifyN(w.pts, 4, false), true)
+    line(densifyN(w.pts, 4, false), true)
   }
+  for (const w of m.wallFaces) soup(w.tris.length, true)
   for (const cf of m.cutfill) line(densifyN(cf.pts, 4, false))
   for (const p of m.minor) line(densifyN(p.outer, 4, true))
 
@@ -310,6 +341,7 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
   for (const a of m.parks) for (const poly of a.polys) line(densifyN(poly.outer, 4, true))
   for (const d of meshes('garages')) put(draped(acc(), d))
   for (const d of meshes('banks')) put(draped(acc(), d))
+  for (const d of meshes('trails')) put(draped(acc(), d))
   for (const d of meshes('rivers')) put(draped(acc(), d))
   for (const a of m.rivers) for (const poly of a.polys) line(densifyN(poly.outer, 4, true))
   for (const d of m.decks) {
@@ -325,8 +357,8 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
   }
   for (const p of [...m.platforms, ...m.platformRoofs]) soup(slabTris(p.poly, p.bottom, p.top).length, true)
   for (const p of m.site) {
-    line(densifyN(p.outer, 4, true))
-    for (const h of p.holes) line(densifyN(h, 4, true))
+    line(m.siteGround?.flat ? p.outer.length + 1 : densifyN(p.outer, 4, true))
+    for (const h of p.holes) line(m.siteGround?.flat ? h.length + 1 : densifyN(h, 4, true))
   }
 
   // 1:1,000·정밀도로지도 디테일

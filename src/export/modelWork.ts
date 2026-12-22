@@ -15,6 +15,8 @@ export type ModelJob =
       /** 지형 격자 (화면에서 받아 둔 것 — 일꾼에서는 타일을 받지 않음) */
       grid: TerrainGrid | null
       dims?: Partial<Record<string, number>> | null
+      /** 대지를 가장 낮은 땅 높이로 평평하게 */
+      siteFlat?: boolean
       envelope?: SiteModel['envelope']
       /** 예상 파일 크기용 삼각형 수도 셈 (렌더링 모델 — 콘타 모형은 안 씀) */
       sizes?: boolean
@@ -26,7 +28,7 @@ export type ModelReply = { type: 'built'; model: PackedModel } | { type: 'previe
 /** 일꾼이 하는 일 (시험에서도 그대로 부름) */
 export async function runModelJob(job: ModelJob): Promise<{ reply: ModelReply; transfer: Transferable[] }> {
   if (job.type === 'build') {
-    const m = await buildSiteModel(job.data, job.half, { grid: job.grid, dims: job.dims, envelope: job.envelope })
+    const m = await buildSiteModel(job.data, job.half, { grid: job.grid, dims: job.dims, siteFlat: job.siteFlat, envelope: job.envelope })
     if (job.sizes) m.drapeCounts = drapeCountsOf(m)
     return { reply: { type: 'built', model: packModel(m) }, transfer: [] }
   }

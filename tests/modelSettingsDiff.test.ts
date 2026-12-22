@@ -23,6 +23,12 @@ describe('기본값과 다르게 바꾼 ⑩ 모형 설정', () => {
     expect(changedRender({ level: 'light', items }).items).toEqual(['건물 매스 끔', '등고선 켬'])
   })
 
+  it('대지 평평하게 (처음 꺼짐)', () => {
+    const base = { level: 'detail' as const, items: itemsOfLevel('detail') }
+    expect(changedRender({ ...base, siteFlat: false }).site).toEqual([])
+    expect(changedRender({ ...base, siteFlat: true }).site).toEqual(['대지 평평하게'])
+  })
+
   it('재질과 항공사진 — 키가 없거나 재질이 없으면 항공사진은 들어가지 않으므로 세지 않음', () => {
     const base = { level: 'detail' as const, items: itemsOfLevel('detail') }
     expect(changedRender({ ...base, material: 'tex' }).material).toEqual([])

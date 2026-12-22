@@ -529,3 +529,12 @@ export function markGlyph(p: Poly, kind: string, az: number | null): { white: Po
   }
   return { white: g.white.map(toXY), yellow: g.yellow.map(toXY) }
 }
+
+/** 고리 꼭짓점의 가운데 */
+export const ringMid = (r: XY[]): XY => [r.reduce((s, q) => s + q[0], 0) / r.length, r.reduce((s, q) => s + q[1], 0) / r.length]
+
+/** 닫힌 고리를 4m 안쪽 토막들로 */
+export function ringParts(r: XY[]): [XY, XY][] {
+  const d = densifyLine(r, 4, true)
+  return d.slice(1).map((q, i) => [d[i], q] as [XY, XY])
+}

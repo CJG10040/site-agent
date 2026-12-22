@@ -8,16 +8,19 @@ import { dashesOf, densify, offsetLine, triangulate, type Poly, type SiteModel, 
 import { gableGeometry, parapetGeometry } from './roofs'
 import { WALK_EDGE } from './streetDetail'
 import { SHAPE_LABEL, treeShapeTris, type TreeShape } from './trees'
-import { belowAtFn, deckZ, lineZ, markZ, underRoadZ } from './bridges'
+import { belowAtFn, deckZ, lineZ, markZ, pieceZ, underRoadZ } from './bridges'
 import { deckTris } from './bridgeMesh'
+import { BANK_LIFT, gridTris } from './drape'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import type { PreviewItem, PreviewMat, PreviewSpec } from './previewMesh'
 
 const TREE_COLOR: Record<TreeShape, string> = { cone: '#5c8c4c', broad: '#6f9d5a', round: '#82ad66' }
-import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxes, poleBoxes, ribbon, shelterBoxes, signalBoxes, signPanels, type Box, type SignColor } from './streetDetail'
+import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxes, poleBoxes, ribbon, ringMid, ringParts, shelterBoxes, signalBoxes, signPanels, type Box, type SignColor } from './streetDetail'
 
 const COLORS = {
   terrain: '#ddd3c1',
+  siteGround: '#ecdcb8',
+  siteWall: '#b9b1a3',
   bldg: '#f1efea',
   bldgSite: '#e7a3a0',
   bldgUnknown: '#cfccc6',
@@ -30,6 +33,11 @@ const COLORS = {
   garage: '#3b3b3e',
   river: '#82b4d8',
   bank: '#a9c98f',
+  /** 고수부지 잔디 · 제방 비탈 · 천변 산책로 · 옹벽 */
+  berm: '#b7d197',
+  levee: '#8fb274',
+  trail: '#d9cfbd',
+  wallFace: '#a8a39a',
   // 상판 옆·밑면과 교각은 도로보다 어둡게 (2026-12-03 — 동운고가처럼 겹친 고가가 땅 위 도로와 한 색이라 구분이 어려웠음), 난간은 밝게
   deck: '#8f8b84',
   rail: '#e4e1da',
@@ -115,6 +123,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
 
   // ── 지형 면
   const t = m.terrain
+  const sgd = m.siteGround
   if (t) {
     const pos: number[] = []
     const at = (r: number, c: number): [number, number, number] | null => {
@@ -127,10 +136,17 @@ export function previewSpec(m: SiteModel): PreviewSpec {
         const tr = at(r, c + 1)
         const bl = at(r + 1, c)
         const br = at(r + 1, c + 1)
-        if (tl && bl && br) pos.push(...tl, ...bl, ...br)
-        if (tl && br && tr) pos.push(...tl, ...br, ...tr)
+        // 대지 자리는 따로 (siteGround.ts)
+        const cut = sgd ? sgd.skip[r * t.cols + c] : 0
+        if (tl && bl && br && !(cut & 1)) pos.push(...tl, ...bl, ...br)
+        if (tl && br && tr && !(cut & 2)) pos.push(...tl, ...br, ...tr)
       }
+    if (sgd) for (const v of sgd.rim) pos.push(v)
     addMesh(pos, COLORS.terrain, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }, '지형 면')
+    if (sgd) {
+      addMesh([...sgd.top, ...sgd.side], COLORS.siteGround, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }, '대지 땅')
+      addMesh(sgd.wall, COLORS.siteWall, { side: DOUBLE }, '대지 둘레 벽')
+    }
   }
 
   // ── 얹은 면들
@@ -143,7 +159,22 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   layer(m.parks.flatMap((a) => a.polys), COLORS.park, 0.05, '공원·녹지')
   // 지하주차장 출입구: 경사로 자리를 어두운 면으로 (땅은 매끈하게 — 2026-12-03)
   layer(m.garages, COLORS.garage, 0.07, '지하주차장 출입구', 3)
-  layer(m.banks.flatMap((a) => a.polys), COLORS.bank, 0.04, '하천 둔치', Math.min(edge, 3))
+  // 둔치·고수부지·제방·산책로는 지형 칸대로 잘라 꼭 맞게 (2026-12-23, drape.ts)
+  const fit = (polys: Poly[], color: string, lift: number, name: string) => {
+    if (!t) return layer(polys, color, lift, name, Math.min(edge, 3))
+    const out: number[] = []
+    for (const p of polys) {
+      const { pts, tris } = gridTris(p, t)
+      for (const k of tris) out.push(pts[k][0], pts[k][1], z(pts[k][0], pts[k][1]) + lift)
+    }
+    addMesh(out, color, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name)
+  }
+  const bankOf = (kind?: string) => m.banks.filter((a) => a.kind === kind).flatMap((a) => a.polys)
+  fit(bankOf('berm'), COLORS.berm, BANK_LIFT.berm, '고수부지 잔디')
+  fit(bankOf(), COLORS.bank, BANK_LIFT.bank, '하천 둔치')
+  fit(bankOf('levee'), COLORS.levee, BANK_LIFT.levee, '제방 비탈')
+  fit(m.trails, COLORS.trail, BANK_LIFT.trail, '천변 산책로')
+  addMesh(m.wallFaces.flatMap((w) => w.tris), COLORS.wallFace, { side: DOUBLE }, '옹벽·석축 벽체')
   Z = (x, y) => m.waterAt(x, y) ?? m.zAt(x, y)
   layer(m.rivers.flatMap((a) => a.polys), COLORS.river, 0, '하천 물', Math.min(edge, 4))
   Z = m.zAt
@@ -266,7 +297,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   const flat = (polys: Poly[], name: string, e: number) => {
     const out: number[] = []
     for (const p of polys) {
-      Z = markZ(m.samp.decks, p, m.roadAt, below)
+      Z = markZ(m.samp.decks, p, m.roadAt, below, m.zAt)
       drapedPolys([p], R + 0.04, e, out)
     }
     Z = below
@@ -284,14 +315,24 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   Z = m.roadAt
   {
     const out: number[] = []
-    drapedPolys(m.hatch, R + 0.03, 3, out)
-    for (const sz of m.safety) if (sz.kind === 'painted') ribbonTris(sz.poly.outer, m.dims.hatchEdge, R + 0.03, out, true)
-    drapedPolys(m.yellowMarks, R + 0.03, 3, out)
+    // 상판 가장자리에 걸친 것은 조각(빗금 한 줄·테두리 한 토막)마다 상판이나 땅 한쪽에
+    for (const p of [...m.hatch, ...m.yellowMarks]) {
+      Z = pieceZ(m.samp.decks, ringMid(p.outer), m.zAt)
+      drapedPolys([p], R + 0.03, 3, out)
+    }
+    for (const sz of m.safety)
+      if (sz.kind === 'painted')
+        for (const [a, b] of ringParts(sz.poly.outer)) {
+          Z = pieceZ(m.samp.decks, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], m.zAt)
+          ribbonTris([a, b], m.dims.hatchEdge, R + 0.03, out)
+        }
+    Z = m.roadAt
     addMesh(out, COLORS.hatch, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }, '안전지대 표시')
   }
   {
     const out: number[] = []
     for (const c of m.curbs) {
+      Z = lineZ(m.samp.decks, c, m.roadAt, m.roadAt, m.zAt)
       ribbonTris(c, m.dims.curbW, R + H, out)
       const { left, right } = ribbon(densifyLine(c, 2), m.dims.curbW)
       sideTris(left, R, R + H, out, false)
@@ -300,7 +341,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     addMesh(out, COLORS.curb, { side: DOUBLE }, '연석')
     const lanes: Record<'white' | 'yellow' | 'blue', number[]> = { white: [], yellow: [], blue: [] }
     for (const l of m.lanes) {
-      Z = lineZ(m.samp.decks, l.pts, m.roadAt, below)
+      Z = lineZ(m.samp.decks, l.pts, m.roadAt, below, m.zAt)
       for (const line of l.double ? [offsetLine(l.pts, m.dims.laneDouble / 2), offsetLine(l.pts, -m.dims.laneDouble / 2)] : [l.pts])
         for (const seg of l.dashed ? dashesOf(line, m.dims.dashOn, m.dims.dashOff) : [line]) ribbonTris(seg, m.dims.laneW, R + 0.03, lanes[l.color])
     }
