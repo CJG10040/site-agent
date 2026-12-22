@@ -23,7 +23,7 @@ export function deckTris(d: Deck, zAt: (x: number, y: number) => number): DeckTr
     for (let i = 0; i < tris.length; i += 3) {
       const [a, b, c] = [pts[tris[i]], pts[tris[i + 1]], pts[tris[i + 2]]]
       slab.push(a[0], a[1], top(a[0], a[1]), b[0], b[1], top(b[0], b[1]), c[0], c[1], top(c[0], c[1]))
-      slab.push(a[0], a[1], top(a[0], a[1]) - d.thick, c[0], c[1], top(c[0], c[1]) - d.thick, b[0], b[1], top(b[0], b[1]) - d.thick)
+      if (!d.solid) slab.push(a[0], a[1], top(a[0], a[1]) - d.thick, c[0], c[1], top(c[0], c[1]) - d.thick, b[0], b[1], top(b[0], b[1]) - d.thick)
     }
     // 옆면
     for (const ring of [p.outer, ...p.holes]) {
@@ -33,7 +33,10 @@ export function deckTris(d: Deck, zAt: (x: number, y: number) => number): DeckTr
         const [x2, y2] = r[(i + 1) % r.length]
         const t1 = top(x1, y1)
         const t2 = top(x2, y2)
-        quad(slab, [x1, y1, t1 - d.thick], [x2, y2, t2 - d.thick], [x2, y2, t2], [x1, y1, t1])
+        // 막힌 경사로는 옆면을 땅속까지 (옹벽처럼)
+        const b1 = d.solid ? Math.min(t1, zAt(x1, y1)) - 0.5 : t1 - d.thick
+        const b2 = d.solid ? Math.min(t2, zAt(x2, y2)) - 0.5 : t2 - d.thick
+        quad(slab, [x1, y1, b1], [x2, y2, b2], [x2, y2, t2], [x1, y1, t1])
       }
     }
   }

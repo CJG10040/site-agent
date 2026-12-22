@@ -106,7 +106,7 @@ export function itemCounts(m: SiteModel): Record<ModelItem, number> {
     parcels: m.parcels.length,
     parks: m.parks.length,
     rivers: m.rivers.length + m.banks.length,
-    bridges: m.decks.length,
+    bridges: m.decks.filter((d) => !d.part).length,
     rails: m.rails.length + m.platforms.length + m.platformRoofs.length,
     railTies: m.rails.reduce((s, r) => s + railTieCount(r, m.dims.railTieGap), 0),
     trees: m.trees.length,
