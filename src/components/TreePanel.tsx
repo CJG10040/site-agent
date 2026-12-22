@@ -1,4 +1,4 @@
-// 15-E 나무 (⑩ 3D 모형 '모형에 쓰는 자료'): 규칙(넓은 길 가로수·공원·녹지 격자)·수종 비율 보기, 항공사진 지도에서 심기·지우기·줄로 심기.
+// 15-E 나무 (⑩ 3D 모형 '자료' 판의 접는 묶음): 규칙(넓은 길 가로수·공원·녹지 격자)·수종 비율 보기, 항공사진 지도에서 심기·지우기·줄로 심기.
 // 사용자 결정(2026-11-13): 공개 자료는 수종 비율에만 / 규칙 가로수는 1:1,000 가로수가 없는 길만 / 수종별 모양 + 라이노 블록 / ⑩에 항공사진 지도.
 // 찍은 것은 바로 프로젝트에 저장(되돌리기 가능)되고 렌더링 모델·.3dm·DXF가 따라 바뀐다.
 
@@ -77,7 +77,6 @@ export default function TreePanel({ project, update, data, config }: Props) {
 
   return (
     <div className="roof-lookup tree-panel">
-      <h4>나무</h4>
       <p className="small">
         조사 반경 {fmt(R)}m 안 <strong>{fmt(res.trees.length)}</strong>그루 —{' '}
         {(['map', 'street', 'park', 'user'] as TreeSrc[])

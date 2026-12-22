@@ -185,10 +185,9 @@ export default function DesignSchemes({ project, update, data }: Props) {
   }
 
   return (
-    <section className="block design-schemes">
-      <h3>설계안</h3>
-      <p className="help">
-        <strong>그린 파일 올리기</strong> — 아래 작업대나 '필지 바닥 파일'에서 받은 <strong>.3dm</strong>(대지 중심 = 원점, 미터)을 라이노에서 열고, 그 위에 매스를 그려 저장한 뒤 올리세요. 메시·돌출·폴리서피스를 읽고, 굽은 면은 라이노에서 <code>Mesh</code>로 바꾸거나 음영 보기로 한 번 본 뒤 저장해야 읽힙니다. 안을 여러 개 올려 위의 '보는 안'에서 고르면 도판과 3D 모형이 그 안으로 바뀝니다(⑥ 도판 위에도 같은 고르기가 있음).
+    <div className="design-schemes">
+      <p className="small">
+        이 앱에서 받은 <strong>.3dm</strong> 위에 매스를 그려 저장한 뒤 올리면 안이 됩니다. 안은 화면 위 '보는 안'에서 고릅니다(⑥ 도판에도 같은 고르기).
       </p>
 
       {designs.length > 0 && (
@@ -217,6 +216,14 @@ export default function DesignSchemes({ project, update, data }: Props) {
           <span>{busy ?? '.3dm 파일을 끌어다 놓거나 눌러서 고르기'}</span>
         </label>
       )}
+      {!pending && (
+        <details className="small design-how">
+          <summary>라이노에서 어떻게 저장하나</summary>
+          <p className="muted">
+            '라이노 .3dm 받기'나 아래 '필지 바닥 파일'에서 받은 파일(대지 중심 = 원점, 미터)을 열고 그 위에 그립니다. 메시·돌출·폴리서피스를 읽고, 굽은 면은 라이노에서 <code>Mesh</code>로 바꾸거나 음영 보기로 한 번 본 뒤 저장해야 읽힙니다.
+          </p>
+        </details>
+      )}
       {error && <p className="notice error small">{error}</p>}
       {pending && <PendingView pending={pending} setPending={setPending} data={data} onSave={save} />}
       <SideGroup id="model:starter" title="필지 바닥 파일 받기" note="빈 파일 대신 — 필지 바닥이 제 위치에 놓인 .3dm">
@@ -224,7 +231,7 @@ export default function DesignSchemes({ project, update, data }: Props) {
           <ParcelStarter data={data} modelDims={projectDims(project)} title={project.brief.projectName || '대지'} baseName={(project.brief.projectName || '대지').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 30)} />
         )}
       </SideGroup>
-    </section>
+    </div>
   )
 }
 
