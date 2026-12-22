@@ -55,11 +55,12 @@ export interface MapObservation {
   lon: number
   lat: number
   label: string
-  kind: 'normal' | 'differ' | 'discovery'
+  /** todo = 아직 안 적은 자리 (③ 실측 높이) */
+  kind: 'normal' | 'differ' | 'discovery' | 'todo'
   selected: boolean
 }
 
-const OBS_COLORS: Record<MapObservation['kind'], string> = { normal: '#27272a', differ: '#d42a1e', discovery: '#1d7770' }
+const OBS_COLORS: Record<MapObservation['kind'], string> = { normal: '#27272a', differ: '#d42a1e', discovery: '#1d7770', todo: '#8a8a93' }
 
 export type MapMode = 'click' | 'draw' | 'modify'
 
