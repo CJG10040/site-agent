@@ -83,7 +83,11 @@ describe('세는 방법', () => {
     const all = sizeCountsOf(m)
     const noRoads = sizeCountsOf(filterModel(m, itemsOfLevel('detail').filter((i) => i !== 'roads' && i !== 'walks')))
     expect(noRoads.drapeV).toBeLessThan(all.drapeV)
-    const terrainOnly = sizeCountsOf(filterModel(m, ['terrain']))
+    // 대지 땅 덩어리(2026-12-23)는 지형 항목을 따라가고 따로 셈 → 빼고 보면 지형 면만 남음
+    const ground = filterModel(m, ['terrain'])
+    expect(ground.siteGround).toBeTruthy()
+    expect(sizeCountsOf(ground).soupV).toBeGreaterThan(0)
+    const terrainOnly = sizeCountsOf({ ...ground, siteGround: null })
     expect(terrainOnly.drapeV + terrainOnly.stripV + terrainOnly.soupV + terrainOnly.extr + terrainOnly.trees).toBe(0)
     expect(terrainOnly.gridV).toBeGreaterThan(0)
   })

@@ -18,6 +18,8 @@ import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxe
 
 const COLORS = {
   terrain: '#ddd3c1',
+  siteGround: '#ecdcb8',
+  siteWall: '#b9b1a3',
   bldg: '#f1efea',
   bldgSite: '#e7a3a0',
   bldgUnknown: '#cfccc6',
@@ -115,6 +117,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
 
   // ── 지형 면
   const t = m.terrain
+  const sgd = m.siteGround
   if (t) {
     const pos: number[] = []
     const at = (r: number, c: number): [number, number, number] | null => {
@@ -127,10 +130,17 @@ export function previewSpec(m: SiteModel): PreviewSpec {
         const tr = at(r, c + 1)
         const bl = at(r + 1, c)
         const br = at(r + 1, c + 1)
-        if (tl && bl && br) pos.push(...tl, ...bl, ...br)
-        if (tl && br && tr) pos.push(...tl, ...br, ...tr)
+        // 대지 자리는 따로 (siteGround.ts)
+        const cut = sgd ? sgd.skip[r * t.cols + c] : 0
+        if (tl && bl && br && !(cut & 1)) pos.push(...tl, ...bl, ...br)
+        if (tl && br && tr && !(cut & 2)) pos.push(...tl, ...br, ...tr)
       }
+    if (sgd) for (const v of sgd.rim) pos.push(v)
     addMesh(pos, COLORS.terrain, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }, '지형 면')
+    if (sgd) {
+      addMesh([...sgd.top, ...sgd.side], COLORS.siteGround, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }, '대지 땅')
+      addMesh(sgd.wall, COLORS.siteWall, { side: DOUBLE }, '대지 둘레 벽')
+    }
   }
 
   // ── 얹은 면들

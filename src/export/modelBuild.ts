@@ -45,7 +45,7 @@ export function defaultHalfIn(r: { min: number; max: number }): number {
 export async function buildModelFor(
   data: DiagramData,
   half: number,
-  opts: { dims?: Partial<Record<string, number>> | null; envelope?: SiteModel['envelope']; signal?: AbortSignal; onStep?: (label: string) => void; sizes?: boolean } = {},
+  opts: { dims?: Partial<Record<string, number>> | null; siteFlat?: boolean; envelope?: SiteModel['envelope']; signal?: AbortSignal; onStep?: (label: string) => void; sizes?: boolean } = {},
 ): Promise<SiteModel> {
   opts.onStep?.('지형 격자 준비')
   let grid: TerrainGrid | null

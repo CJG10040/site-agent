@@ -3,6 +3,7 @@
 // (2026-11-17 사용자 요청: 파일 쓰는 단계에서 화면이 멈춤). 다리·고가 상판 높이는 bridges.ts의 deckZFn.
 
 import type { TerrainGrid } from '../lib/terrain'
+import { inPoly, type Poly } from './deckLevels'
 
 /** 다듬은 지형 격자 + 모형 원점(EPSG:5179) + 대지 중심 높이 */
 export interface GroundData {
@@ -10,6 +11,8 @@ export interface GroundData {
   X0: number
   Y0: number
   z0: number
+  /** 평평하게 고른 대지 (siteGround.ts) — 경계 1cm 안쪽부터 높이 0. 없으면 지형 그대로 */
+  flat?: Poly[]
 }
 
 /** 물 높이 격자 (해발): 땅 다듬기(groundShape)에서 고른 물 면 */
@@ -28,6 +31,21 @@ export interface WaterData {
 /** 지형 격자 위 높이 (모형 높이): 메시와 같은 대각선(북서–남동)으로 나눈 삼각형 안에서 보간, 자료 없으면 0 */
 export function groundZ(d: GroundData | null): (x: number, y: number) => number {
   if (!d) return () => 0
+  if (d.flat?.length) {
+    const base = groundZ({ ...d, flat: undefined })
+    const lots = d.flat.map((p) => ({ p, b: [Math.min(...p.outer.map((q) => q[0])), Math.min(...p.outer.map((q) => q[1])), Math.max(...p.outer.map((q) => q[0])), Math.max(...p.outer.map((q) => q[1]))] }))
+    const onEdge = (x: number, y: number, r: [number, number][]) =>
+      r.some((a, i) => {
+        const c = r[(i + 1) % r.length]
+        const [sx, sy] = [c[0] - a[0], c[1] - a[1]]
+        const t = Math.max(0, Math.min(1, ((x - a[0]) * sx + (y - a[1]) * sy) / (sx * sx + sy * sy || 1)))
+        return (a[0] + sx * t - x) ** 2 + (a[1] + sy * t - y) ** 2 < 1e-4
+      })
+    return (x, y) => {
+      for (const { p, b } of lots) if (x > b[0] && x < b[2] && y > b[1] && y < b[3] && inPoly([x, y], p) && !onEdge(x, y, p.outer) && !p.holes.some((h) => onEdge(x, y, h))) return 0
+      return base(x, y)
+    }
+  }
   const { g, X0, Y0, z0 } = d
   const at = (c: number, r: number) => (c < 0 || r < 0 || c >= g.nx || r >= g.ny ? NaN : g.z[r * g.nx + c])
   return (x: number, y: number): number => {

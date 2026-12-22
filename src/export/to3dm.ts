@@ -40,6 +40,8 @@ interface LayerDef {
 export const LAYERS: LayerDef[] = [
   { key: 'info', name: '정보', color: [40, 40, 40] },
   { key: 'site', name: '대지 경계', color: [220, 38, 38] },
+  // 2026-12-23 내 대지 떼어 내기 (siteGround.ts)
+  { key: 'siteGround', name: '내 대지 땅 (주변 지형과 떨어진 덩어리)', color: [236, 220, 184] },
   { key: 'design', name: '설계안', color: [212, 42, 30] },
   { key: 'lawEnvelope', name: '법규_가능영역 (참고용 — 켜서 보기)', color: [230, 140, 40] },
   { key: 'bldg', name: '건물', color: [140, 140, 140] },
@@ -51,6 +53,7 @@ export const LAYERS: LayerDef[] = [
   { key: 'parapet', name: '파라펫 (평지붕 테두리, 높이 1m·두께 20cm 어림 — 건물과 같은 색·재질)', color: [150, 150, 150], parent: 'bldg' },
   { key: 'terrain', name: '지형', color: [150, 120, 90] },
   { key: 'mesh', name: '지형 면', color: [215, 205, 185], parent: 'terrain' },
+  { key: 'siteWall', name: '대지 둘레 벽 (평평한 대지와 주변 땅의 높이 차)', color: [185, 177, 163], parent: 'terrain' },
   { key: 'contour', name: '등고선', color: [176, 130, 90], parent: 'terrain' },
   { key: 'contourMajor', name: '계곡선 (굵은 등고선)', color: [130, 85, 50], parent: 'terrain' },
   { key: 'mapContour', name: '수치지도 등고선 (원본)', color: [150, 95, 60], parent: 'terrain' },
@@ -336,7 +339,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       return i
     }
     /** 레이어의 재질 (지형 면은 항공사진을 입히면 항공사진) */
-    const layerMat = (key: string): MatId | undefined => (key === 'mesh' && aerial ? 'aerial' : LAYER_MAT[key])
+    const layerMat = (key: string): MatId | undefined => ((key === 'mesh' || (key === 'siteGround' && !m.siteGround?.flat)) && aerial ? 'aerial' : LAYER_MAT[key])
 
     // 레이어 (부모를 먼저 넣고 id로 잇는다)
     const layerIndex = new Map<string, number>()
@@ -390,6 +393,8 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       if (def.key === 'detail' && !Object.values(detailHas).some(Boolean)) continue
       if (def.key === 'roofPitched' && !m.buildings.some((b) => b.roof && b.roof.kind !== 'flat')) continue
       if (def.key === 'design' && !m.design) continue
+      if (def.key === 'siteGround' && !m.siteGround) continue
+      if (def.key === 'siteWall' && !m.siteGround?.wall.length) continue
       if (def.key === 'lawEnvelope' && !m.envelope?.slabs.length) continue
       if (def.key === 'parapet' && !m.buildings.some((b) => b.roof)) continue
       if (def.key in detailHas && !detailHas[def.key]) continue
@@ -591,6 +596,21 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       free(at)
     }
 
+    /** 삼각형 목록을 넣되 같은 자리 꼭짓점은 하나로 */
+    const weldTris = (vs: MB['vs'], fs: MB['fs'], tris: number[]) => {
+      const at = new Map<string, number>()
+      const id = (i: number) => {
+        const k = `${Math.round(tris[i] * 1e4)},${Math.round(tris[i + 1] * 1e4)},${Math.round(tris[i + 2] * 1e4)}`
+        let v = at.get(k)
+        if (v === undefined) at.set(k, (v = vs.add(tris[i], tris[i + 1], tris[i + 2])))
+        return v
+      }
+      for (let i = 0; i + 8 < tris.length; i += 9) {
+        const [a, b, c] = [id(i), id(i + 3), id(i + 6)]
+        if (a !== b && b !== c && a !== c) fs.addTriFace(a, b, c)
+      }
+    }
+
     // ── 지형 면
     await step('지형 면', 0.06)
     const t = m.terrain
@@ -611,10 +631,12 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
           const tr = id[r * t.cols + c + 1]
           const bl = id[(r + 1) * t.cols + c]
           const br = id[(r + 1) * t.cols + c + 1]
-          // 북서–남동 대각선으로 나눔 (zAt과 같은 방식), 반시계 = 위를 향함
-          if (tl >= 0 && bl >= 0 && br >= 0) fs.addTriFace(tl, bl, br)
-          if (tl >= 0 && br >= 0 && tr >= 0) fs.addTriFace(tl, br, tr)
+          // 북서–남동 대각선으로 나눔 (zAt과 같은 방식), 반시계 = 위를 향함. 대지 자리는 빼고 따로 둠
+          const cut = m.siteGround ? m.siteGround.skip[r * t.cols + c] : 0
+          if (tl >= 0 && bl >= 0 && br >= 0 && !(cut & 1)) fs.addTriFace(tl, bl, br)
+          if (tl >= 0 && br >= 0 && tr >= 0 && !(cut & 2)) fs.addTriFace(tl, br, tr)
         }
+      if (m.siteGround) weldTris(vs, fs, m.siteGround.rim)
       mesh.normals().computeNormals()
       mesh.compact()
       addUV(mesh, 'mesh')
@@ -622,6 +644,34 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       objs.addMesh(mesh, at)
       free(mesh)
       free(at)
+      // 내 대지 땅: 평평하면 돌출 덩어리(라이노에서 바로 자르고 밀 수 있음), 아니면 지형 그대로 막힌 메시
+      const sgd = m.siteGround
+      if (sgd?.flat) {
+        for (const p of sgd.polys) {
+          const outer = new rhino.PolylineCurve([...p.outer, p.outer[0]].map(([x, y]) => [x, y, sgd.bottom]))
+          const ex = rhino.Extrusion.create(outer, -sgd.bottom, true)
+          free(outer)
+          if (!ex) continue
+          for (const h of p.holes) {
+            const hc = new rhino.PolylineCurve([...h, h[0]].map(([x, y]) => [x, y, sgd.bottom]))
+            ex.addInnerProfile(hc)
+            free(hc)
+          }
+          const at2 = attrs('siteGround', '내 대지 땅 (평평)', { '바닥 높이(m)': '0' })
+          objs.addExtrusion(ex, at2)
+          free(ex)
+          free(at2)
+        }
+        const wm = newMesh()
+        weldTris(wm.vs, wm.fs, sgd.wall)
+        addMeshObj(wm, 'siteWall', '대지 둘레 벽')
+      } else if (sgd) {
+        // 윗면과 옆면·밑면의 꼭짓점을 따로 두어 모서리가 또렷하게
+        const gm = newMesh()
+        weldTris(gm.vs, gm.fs, sgd.top)
+        weldTris(gm.vs, gm.fs, sgd.side)
+        addMeshObj(gm, 'siteGround', '내 대지 땅')
+      }
     }
     for (const c of m.contours)
       addPolyline(
@@ -859,8 +909,10 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       addMeshObj(pm, 'platformRoof', `${p.name || '승강장'} 승강장 지붕`, { 역: p.name, '밑면 높이(m, 어림)': p.bottom.toFixed(2) })
     }
     for (const p of m.site) {
-      addPolyline(draped(p.outer, true, 0.15), 'site', '대지 경계')
-      for (const h of p.holes) addPolyline(draped(h, true, 0.15), 'site', '대지 경계 (구멍)')
+      // 평평한 대지는 높이 0의 닫힌 평면 선 (라이노에서 바로 돌출·띄우기)
+      const line = (r: XY[]) => (m.siteGround?.flat ? [...r, r[0]].map(([x, y]) => [x, y, 0]) : draped(r, true, 0.15))
+      addPolyline(line(p.outer), 'site', '대지 경계')
+      for (const h of p.holes) addPolyline(line(h), 'site', '대지 경계 (구멍)')
     }
 
     // ── 1:1,000 수치지도·정밀도로지도 디테일 (15-F)

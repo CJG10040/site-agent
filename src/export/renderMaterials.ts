@@ -175,6 +175,8 @@ export const LAYER_MAT: Partial<Record<string, MatId>> = {
   // 파라펫은 건물 매스와 같은 재질 (2026-11-16 사용자 지적: 매스와 다르게 보임) — 대지 안 건물 것은 물체 재질로 facadeSite
   parapet: 'facade',
   mesh: 'ground',
+  siteGround: 'ground',
+  siteWall: 'retaining',
   wall: 'retaining',
   roadSurf: 'asphalt',
   walk: 'paving',

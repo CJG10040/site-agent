@@ -193,6 +193,8 @@ export interface RenderModelSettings {
   material?: 'tex' | 'flat' | 'white' | 'none'
   /** 지형 면에 브이월드 항공사진 입히기 */
   aerial?: boolean
+  /** 내 대지를 가장 낮은 땅 높이로 평평하게 (2026-12-23, 처음 꺼짐 — 바닥이 높이 0) */
+  siteFlat?: boolean
 }
 
 /** 15-B 콘타 모형 도로 처리: 새김선 / 따로 자른 조각(얇은 재료) / 파내기(한 판 내려앉힘) */

@@ -233,9 +233,29 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
       for (let cc = 0; cc + 1 < t.cols; cc++) {
         const tl = ok(r, cc)
         const br = ok(r + 1, cc + 1)
-        if (tl && br) a.f += (ok(r + 1, cc) ? 1 : 0) + (ok(r, cc + 1) ? 1 : 0)
+        const cut = m.siteGround ? m.siteGround.skip[r * t.cols + cc] : 0
+        if (tl && br) a.f += (ok(r + 1, cc) && !(cut & 1) ? 1 : 0) + (ok(r, cc + 1) && !(cut & 2) ? 1 : 0)
       }
+    const g = m.siteGround
+    // 같은 자리 꼭짓점은 하나로 (to3dm weldTris)
+    const weld = (q: Acc, t2: number[]) => {
+      const seen = new Set<string>()
+      for (let i = 0; i < t2.length; i += 3) seen.add(`${Math.round(t2[i] * 1e4)},${Math.round(t2[i + 1] * 1e4)},${Math.round(t2[i + 2] * 1e4)}`)
+      q.v.soup += seen.size
+      q.f += t2.length / 9
+      return q
+    }
+    if (g) weld(a, g.rim)
     put(a)
+    if (g?.flat) {
+      for (const p of g.polys) {
+        c.objs++
+        c.userObjs++
+        c.extr++
+        c.extrP += p.outer.length + 1 + p.holes.reduce((s, h) => s + h.length + 1, 0)
+      }
+      put(weld(acc(), g.wall))
+    } else if (g) put(weld(weld(acc(), g.top), g.side))
   }
   for (const ct of m.contours) line(ct.pts.length, true)
 
@@ -325,8 +345,8 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
   }
   for (const p of [...m.platforms, ...m.platformRoofs]) soup(slabTris(p.poly, p.bottom, p.top).length, true)
   for (const p of m.site) {
-    line(densifyN(p.outer, 4, true))
-    for (const h of p.holes) line(densifyN(h, 4, true))
+    line(m.siteGround?.flat ? p.outer.length + 1 : densifyN(p.outer, 4, true))
+    for (const h of p.holes) line(m.siteGround?.flat ? h.length + 1 : densifyN(h, 4, true))
   }
 
   // 1:1,000·정밀도로지도 디테일

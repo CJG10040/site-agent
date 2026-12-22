@@ -1,6 +1,6 @@
 // 3D 모형(.3dm)·CAD 밑그림(DXF)에 쓸 대지 모형을 만든다.
 // 좌표: 대지 중심 = 원점. EPSG:5179(UTM-K) 미터 좌표에서 원점 좌표를 뺀 값 (x 동쪽, y 북쪽 = 격자 북, 진북과 1° 안쪽 차이).
-// 높이: 대지 중심 지면 = 0m (국토지리정보원 등고선으로 만든 10m 지형 격자). 건물 높이는 실측 높이 또는 층수 × 용도별 층고 (data.ts bldHeight).
+// 높이: 대지 중심 지면 = 0m, 대지를 평평하게 하면 그 바닥 = 0m (국토지리정보원 등고선으로 만든 10m 지형 격자). 건물 높이는 실측 높이 또는 층수 × 용도별 층고 (data.ts bldHeight).
 // 사용자 결정(2026-11-11): 원점은 대지 중심, 파일에 원점의 실제 좌표를 적는다. 지형은 지금의 10m 격자로 먼저 만들고,
 // 나중에 더 정밀한 지형(1·5m DEM, 현황측량)을 구하면 terrainAround 자리만 바꿔 끼운다.
 
@@ -22,6 +22,7 @@ import { gableFloorRule, pitchedFits, roofKindOf, ruleRoof, type ModelRoof } fro
 import { buildDecks, deckAt, inPoly as polyHas, nextTo, roadAtFn, type Deck, type DeckSrc, type UnderRoad } from './bridges'
 import { crossingPairs, layersOf } from './deckLevels'
 import { roadNet, underPaths } from './roadNet'
+import { cutSite, insetPoly, lineOutside, lowestIn, type SiteGround } from './siteGround'
 import { clearPiers, covers, exitsBelow, nearPath, underGround, underStrips, underSurfaces, underWalks } from './underBridge'
 import type { RailKind } from '../lib/rail'
 
@@ -96,6 +97,8 @@ export interface SiteModel {
   /** 내보내는 정사각형의 반쪽 길이 (m) */
   half: number
   terrain: ModelTerrain | null
+  /** 내 대지의 땅: 지형 면에서 떼어 낸 덩어리 (지형이나 대지 경계가 없으면 null) — 지형 면은 siteGround.skip을 빼고 rim을 더해 그림 */
+  siteGround: SiteGround | null
   terrainSource: TerrainGrid['source'] | null
   terrainVersion: string | null
   contourStep: number
@@ -734,12 +737,13 @@ export function modelDataOf(d: DiagramData): ModelData {
 }
 
 /**
+ * @param opts.siteFlat 대지를 가장 낮은 땅 높이로 평평하게 (그 바닥이 높이 0)
  * @param opts.grid 지형 격자를 직접 줄 때 (나중에 더 정밀한 DEM·현황측량을 올려 쓰는 자리). 주지 않으면 10m 지형 타일을 읽는다.
  */
 export async function buildSiteModel(
   d: ModelData,
   half: number,
-  opts: { grid?: TerrainGrid | null; dims?: Partial<Record<string, number>> | null; envelope?: { slabs: { bottom: number; top: number; positions: number[]; indices: number[] }[]; note: string } | null } = {},
+  opts: { grid?: TerrainGrid | null; dims?: Partial<Record<string, number>> | null; siteFlat?: boolean; envelope?: { slabs: { bottom: number; top: number; positions: number[]; indices: number[] }[]; note: string } | null } = {},
 ): Promise<SiteModel> {
   // 어림 치수 (modelDims.ts) — 고친 값 + 기본값
   const dm = dimsOf(opts.dims)
@@ -1207,8 +1211,21 @@ export async function buildSiteModel(
       })
     : null
   const sg = shaped?.grid ?? null
+  // 대지 평평하게 (2026-12-23 사용자 요청): 대지 안에서 가장 낮은 땅이 높이 0 — 라이노 작업 평면 위에 바로 그리고, 높이 0에서 그린 설계안이 바닥에 앉음
+  const sitePolys = clipPolys(polysOf(d.boundary, f), half)
+  const siteLow = (() => {
+    if (!opts.siteFlat || !sg) return null
+    const level = groundZ({ g: sg, X0, Y0, z0: 0 })
+    // 해발 0은 지형 자료가 없는 자리 (groundZ)
+    return lowestIn(sitePolys, (x, y) => level(x, y) || NaN)
+  })()
+  const flat = siteLow !== null && sitePolys.length > 0
+  if (flat) {
+    z0 = siteLow
+    elev = siteLow
+  }
   // 높이 함수는 자료 + 계산식 (samplers.ts) — 라이노 파일을 일꾼(Web Worker)에서 쓸 때 자료만 넘김
-  const ground: GroundData | null = sg ? { g: sg, X0, Y0, z0 } : null
+  const ground: GroundData | null = sg ? { g: sg, X0, Y0, z0, ...(flat ? { flat: sitePolys } : {}) } : null
   const zAt = groundZ(ground)
   const waterAt = waterAtFn(shaped?.water ?? null, z0)
   // 상판 높이: 정밀도로지도 노면 높이(지형과의 기준 차이를 뺀 것) → 둘레에서 이어지는 도로 높이 → 양 끝 땅
@@ -1225,11 +1242,27 @@ export async function buildSiteModel(
   const toTurf = (p: Poly) => turfPolygon([close(p.outer), ...p.holes.map(close)])
   const fromGeom = (g: { type: string; coordinates: unknown }): Poly[] =>
     (g.type === 'Polygon' ? [g.coordinates as Position[][]] : (g.coordinates as Position[][][])).map((q) => toPoly(q.map((r) => r.map(([x, y]) => [x, y] as XY)))).filter((p): p is Poly => !!p)
+  /** 겹침 계산은 변이 거의 겹치면(1e-8m 차이) 실패할 때가 있음 → 좌표를 1mm, 1cm로 반올림해 다시 (2026-12-23: 실패하면 다리 위 도로가 땅에 남았음) */
+  const sturdy = <T>(job: (t: (p: Poly) => ReturnType<typeof toTurf>) => T): T => {
+    const at = (g: number) => (p: Poly) => {
+      const r = (ring: XY[]) => ring.map(([x, y]): XY => [Math.round(x / g) * g, Math.round(y / g) * g])
+      return toTurf({ outer: r(p.outer), holes: p.holes.map(r) })
+    }
+    try {
+      return job(toTurf)
+    } catch {
+      try {
+        return job(at(0.001))
+      } catch {
+        return job(at(0.01))
+      }
+    }
+  }
   // 고가 조각 합치기: 자료가 한 고가를 여러 조각으로 나눠 그려 조각 이음매마다 벽이 섰음 (2026-12-22 동운고가)
   const mergePolys = (polys: Poly[]): Poly[] => {
     if (polys.length < 2) return polys
     try {
-      const g = union(featureCollection(weld(polys, 0.3).map(toTurf)))
+      const g = sturdy((t) => union(featureCollection(weld(polys, 0.3).map(t))))
       return g ? fromGeom(g.geometry).map((q) => ({ outer: q.outer, holes: q.holes.filter((r) => Math.abs(ringArea(r)) > 4) })) : polys
     } catch {
       return polys
@@ -1320,7 +1353,43 @@ export async function buildSiteModel(
   // 고가 접속 경사로 (2026-12-03): 옹벽 사이 흙 경사로를 가지 끝 높이에서 경사로 내려오게 땅을 높임
   if (sg) approachRamps(sg, decks, X0, Y0)
   const terrain = sg ? terrainSubset(sg, X0, Y0, z0, half) : null
-  const { step, lines } = terrain ? contourLinesOf(terrain) : { step: 1, lines: [] }
+  /** 대지를 평평하게 하기 전 땅 */
+  const wasAt = flat && sg ? groundZ({ g: sg, X0, Y0, z0 }) : zAt
+  const siteGround = terrain ? cutSite(terrain, sitePolys, wasAt, flat) : null
+  /** 평평하게 한 대지에서는 등고선·표고점을 뺌 */
+  const offSite = <T extends { pts: XY[] }>(ls: T[]): T[] => (flat ? ls.flatMap((l) => lineOutside(l.pts, sitePolys).map((pts) => ({ ...l, pts }))) : ls)
+  /** 평평하게 한 대지 경계에 걸친 면은 경계에서 잘라 안팎이 저마다 제 높이에 놓이게 */
+  const splitSite = (polys: Poly[]): Poly[] => {
+    if (!flat) return polys
+    const boxes = sitePolys.map((p) => bboxOf(p.outer))
+    const hits = (p: Poly) => {
+      const b = bboxOf(p.outer)
+      return boxes.some((q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1])
+    }
+    return polys.flatMap((p) => {
+      if (!hits(p)) return [p]
+      try {
+        return sturdy((t) => {
+          const out: Poly[] = []
+          let rest: Poly[] = [p]
+          for (const s of sitePolys)
+            rest = rest.flatMap((q) => {
+              const a = intersect(featureCollection([t(q), t(insetPoly(s, 0.02))]))
+              if (!a) return [q]
+              out.push(...fromGeom(a.geometry))
+              const b = difference(featureCollection([t(q), t(s)]))
+              return b ? fromGeom(b.geometry) : []
+            })
+          return [...out, ...rest]
+        })
+      } catch {
+        return [p]
+      }
+    })
+  }
+  const areasSplit = <T extends { polys: Poly[] }>(as: T[]): T[] => (flat ? as.map((a) => ({ ...a, polys: splitSite(a.polys) })) : as)
+  const { step, lines: allLines } = terrain ? contourLinesOf(terrain) : { step: 1, lines: [] }
+  const lines = offSite(allLines)
   const roadAt = roadAtFn(decks, zAt)
 
   // ── 15-D 지붕: 건물이 놓인 필지의 건축물대장 지붕 구조 → 모양, 없으면 규칙
@@ -1363,7 +1432,9 @@ export async function buildSiteModel(
     const cx = o.reduce((s, p) => s + p[0], 0) / o.length
     const cy = o.reduce((s, p) => s + p[1], 0) / o.length
     if (!inSquare([cx, cy])) continue
-    const zs = [...parts.flatMap((p) => p.outer.map(([x, y]) => zAt(x, y))), zAt(cx, cy)]
+    // 대지에 걸친 이웃 건물은 평평하게 하기 전 땅에 (같이 내려앉지 않게)
+    const under = b.onSite ? zAt : wasAt
+    const zs = [...parts.flatMap((p) => p.outer.map(([x, y]) => under(x, y))), under(cx, cy)]
     const base = Math.min(...zs) - 0.2
     const mean = zs.reduce((s, z) => s + z, 0) / zs.length
     const bh = modelBldHeight(b, dm)
@@ -1688,20 +1759,25 @@ export async function buildSiteModel(
         continue
       }
       try {
-        const tp = toTurf(poly)
-        const cutter = hits.length === 1 ? toTurf(hits[0].p) : union(featureCollection(hits.map((h) => toTurf(h.p))))
-        if (!cutter) {
+        const cut = sturdy((t) => {
+          const tp = t(poly)
+          const cutter = hits.length === 1 ? t(hits[0].p) : union(featureCollection(hits.map((h) => t(h.p))))
+          if (!cutter) return null
+          const left = difference(featureCollection([tp, cutter]))
+          const parts = hits.flatMap((h) => {
+            // 큰 도로 면은 상판 둘레 사각형만 먼저 잘라 겹침 계산 (빠르게)
+            const local = bboxClip(tp, [h.b[0] - 2, h.b[1] - 2, h.b[2] + 2, h.b[3] + 2])
+            const part = intersect(featureCollection([local as ReturnType<typeof toTurf>, t(h.p)]))
+            return part ? fromGeom(part.geometry).filter((q) => Math.abs(ringArea(q.outer)) > 0.5).map((q) => ({ poly: q, deck: h.dk })) : []
+          })
+          return { left: left ? fromGeom(left.geometry) : [], parts }
+        })
+        if (!cut) {
           ground.push(poly)
           continue
         }
-        const left = difference(featureCollection([tp, cutter]))
-        if (left) ground.push(...fromGeom(left.geometry))
-        for (const h of hits) {
-          // 큰 도로 면은 상판 둘레 사각형만 먼저 잘라 겹침 계산 (빠르게)
-          const local = bboxClip(tp, [h.b[0] - 2, h.b[1] - 2, h.b[2] + 2, h.b[3] + 2])
-          const part = intersect(featureCollection([local as ReturnType<typeof toTurf>, toTurf(h.p)]))
-          if (part) for (const q of fromGeom(part.geometry)) if (Math.abs(ringArea(q.outer)) > 0.5) on.push({ poly: q, deck: h.dk })
-        }
+        ground.push(...cut.left)
+        on.push(...cut.parts)
       } catch {
         ground.push(poly)
       }
@@ -1771,6 +1847,7 @@ export async function buildSiteModel(
     design,
     envelope,
     terrain,
+    siteGround,
     terrainSource: grid?.source ?? null,
     terrainVersion: grid?.version ?? null,
     contourStep: step,
@@ -1778,22 +1855,22 @@ export async function buildSiteModel(
     site: polysOf(d.boundary, f),
     buildings,
     parcels,
-    roads: roadsGround,
+    roads: splitSite(roadsGround),
     roadSource,
     roadCenters,
-    parks,
+    parks: areasSplit(parks),
     rivers,
-    banks,
+    banks: areasSplit(banks),
     decks,
     roadsOnDeck,
     walksOnDeck,
     shapeInfo: shaped?.stats ?? null,
-    walks: walksGround,
-    minor,
+    walks: splitSite(walksGround),
+    minor: splitSite(minor),
     walls,
     cutfill,
-    mapContours,
-    spots,
+    mapContours: offSite(mapContours),
+    spots: flat ? spots.filter((s) => !sitePolys.some((p) => polyHas([s.x, s.y], p))) : spots,
     mapYear: n?.year ?? null,
     map1000: !!n?.sheets.some((sh) => sh.scale === 1000),
     trees,
@@ -1841,7 +1918,7 @@ export function modelNotes(m: SiteModel, meta: { title: string; address: string;
     ['원점 EPSG:5186 (중부원점)', `X ${f(m.origin.x5186)} / Y ${f(m.origin.y5186)}`],
     ['원점 경위도 (WGS84)', `${f(m.origin.lon, 7)}, ${f(m.origin.lat, 7)}`],
     ['진북', `모형 +y에서 ${m.origin.trueNorthDeg >= 0 ? '시계' : '반시계'} 방향으로 ${f(Math.abs(m.origin.trueNorthDeg), 2)}°`],
-    ['높이 0', m.origin.elev !== null ? `대지 중심 지면 (해발 약 ${f(m.origin.elev, 1)}m, 지형 격자 추정)` : '대지 중심 지면 (지형 자료 없음)'],
+    ['높이 0', m.siteGround?.flat && m.origin.elev !== null ? `평평하게 고른 대지 바닥 = 대지에서 가장 낮은 땅 (해발 약 ${f(m.origin.elev, 1)}m, 지형 격자 추정)` : m.origin.elev !== null ? `대지 중심 지면 (해발 약 ${f(m.origin.elev, 1)}m, 지형 격자 추정)` : '대지 중심 지면 (지형 자료 없음)'],
     [
       '지형',
       m.terrainSource === 'map'

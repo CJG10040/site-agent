@@ -40,7 +40,7 @@ export type ModelItem =
   | 'curbs'
 
 export const LEVELS: { id: RenderLevel; label: string; note: string }[] = [
-  { id: 'light', label: '가벼움', note: '지형 면 + 건물 매스 + 대지 경계' },
+  { id: 'light', label: '가벼움', note: '지형 면 + 대지 땅 + 건물 매스 + 대지 경계' },
   { id: 'normal', label: '보통', note: '+ 도로·인도·다리·고가·철도·공원·하천·필지·등고선·옹벽' },
   { id: 'detail', label: '자세히', note: '+ 가로수·정류장 쉘터·가로등·횡단보도 줄무늬·교통섬·담장·차선·노면표시·연석' },
 ]
@@ -133,6 +133,7 @@ export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
   return {
     ...m,
     terrain: on.has('terrain') ? m.terrain : null,
+    siteGround: on.has('terrain') ? m.siteGround : null,
     // 지붕 모양을 끄면 평평한 매스 (파라펫 없음)
     buildings: keep('buildings', on.has('roofs') ? m.buildings : m.buildings.map((b) => ({ ...b, roof: null }))),
     site: keep('site', m.site),
