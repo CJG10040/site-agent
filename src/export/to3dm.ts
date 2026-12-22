@@ -9,11 +9,11 @@ import { dashesOf, densify, modelNotes, offsetLine, triangulate, type Poly, type
 import { gableGeometry, parapetGeometry, ROOF_LABEL } from './roofs'
 import { WALK_EDGE } from './streetDetail'
 import { SHAPE_LABEL, SRC_LABEL, treeShapeTris, type TreeShape, type TreeSrc } from './trees'
-import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxes, poleBoxes, ribbon, shelterBoxes, signalBoxes, signPanels, type SignColor } from './streetDetail'
+import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxes, poleBoxes, ribbon, ringMid, ringParts, shelterBoxes, signalBoxes, signPanels, type SignColor } from './streetDetail'
 import type { AerialTex } from './aerialTexture'
 import { LAYER_MAT, MATERIAL_STYLES, materialSet, RENDER_HELP, TEX_FILE, texPath, texturesOf, type MaterialStyle, type MatId } from './renderMaterials'
 import { textureJpeg } from './textures'
-import { belowAtFn, deckZ, lineZ, markZ, underRoadZ } from './bridges'
+import { belowAtFn, deckZ, lineZ, markZ, pieceZ, underRoadZ } from './bridges'
 import { deckTris } from './bridgeMesh'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import { RAIL_KIND_LABEL } from '../lib/rail'
@@ -879,7 +879,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       if (!polys.length) continue
       const mb = newMesh()
       for (const p of polys) {
-        Z = markZ(m.samp.decks, p, m.roadAt, below)
+        Z = markZ(m.samp.decks, p, m.roadAt, below, m.zAt)
         addDraped(mb, [p], R + 0.04, edge)
       }
       addMeshObj(mb, 'mark', name)
@@ -901,13 +901,27 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     Z = m.roadAt
     {
       const mb = newMesh()
-      addDraped(mb, m.hatch, R + 0.03, 3)
-      for (const s of m.safety) if (s.kind === 'painted') addRibbon(mb, s.poly.outer, m.dims.hatchEdge, R + 0.03, true)
+      // 상판 가장자리에 걸친 것은 조각(빗금 한 줄·테두리 한 토막)마다 상판이나 땅 한쪽에
+      for (const p of m.hatch) {
+        Z = pieceZ(m.samp.decks, ringMid(p.outer), m.zAt)
+        addDraped(mb, [p], R + 0.03, 3)
+      }
+      for (const s of m.safety)
+        if (s.kind === 'painted')
+          for (const [a, b] of ringParts(s.poly.outer)) {
+            Z = pieceZ(m.samp.decks, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], m.zAt)
+            addRibbon(mb, [a, b], m.dims.hatchEdge, R + 0.03)
+          }
+      Z = m.roadAt
       addMeshObj(mb, 'safetyPaint', '안전지대 표시 (노란 빗금)')
     }
     if (m.yellowMarks.length) {
       const mb = newMesh()
-      addDraped(mb, m.yellowMarks, R + 0.03, 3)
+      for (const p of m.yellowMarks) {
+        Z = pieceZ(m.samp.decks, ringMid(p.outer), m.zAt)
+        addDraped(mb, [p], R + 0.03, 3)
+      }
+      Z = m.roadAt
       addMeshObj(mb, 'safetyPaint', '정차금지지대 (노란 테두리·빗금)')
     }
     Z = below
@@ -923,6 +937,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     if (m.curbs.length) {
       const mb = newMesh()
       for (const c of m.curbs) {
+        Z = lineZ(m.samp.decks, c, m.roadAt, m.roadAt, m.zAt)
         addRibbon(mb, c, m.dims.curbW, R + H)
         const { left, right } = ribbon(densifyLine(c, 2), m.dims.curbW)
         addSides(mb, left, R, R + H, false)
@@ -936,7 +951,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       if (!ls.length) continue
       const mb = newMesh()
       for (const l of ls) {
-        Z = lineZ(m.samp.decks, l.pts, m.roadAt, below)
+        Z = lineZ(m.samp.decks, l.pts, m.roadAt, below, m.zAt)
         for (const line of l.double ? [offsetLine(l.pts, m.dims.laneDouble / 2), offsetLine(l.pts, -m.dims.laneDouble / 2)] : [l.pts])
           for (const seg of l.dashed ? dashesOf(line, m.dims.dashOn, m.dims.dashOff) : [line]) addRibbon(mb, seg, m.dims.laneW, R + 0.03)
       }

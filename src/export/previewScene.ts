@@ -8,13 +8,13 @@ import { dashesOf, densify, offsetLine, triangulate, type Poly, type SiteModel, 
 import { gableGeometry, parapetGeometry } from './roofs'
 import { WALK_EDGE } from './streetDetail'
 import { SHAPE_LABEL, treeShapeTris, type TreeShape } from './trees'
-import { belowAtFn, deckZ, lineZ, markZ, underRoadZ } from './bridges'
+import { belowAtFn, deckZ, lineZ, markZ, pieceZ, underRoadZ } from './bridges'
 import { deckTris } from './bridgeMesh'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import type { PreviewItem, PreviewMat, PreviewSpec } from './previewMesh'
 
 const TREE_COLOR: Record<TreeShape, string> = { cone: '#5c8c4c', broad: '#6f9d5a', round: '#82ad66' }
-import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxes, poleBoxes, ribbon, shelterBoxes, signalBoxes, signPanels, type Box, type SignColor } from './streetDetail'
+import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxes, poleBoxes, ribbon, ringMid, ringParts, shelterBoxes, signalBoxes, signPanels, type Box, type SignColor } from './streetDetail'
 
 const COLORS = {
   terrain: '#ddd3c1',
@@ -266,7 +266,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   const flat = (polys: Poly[], name: string, e: number) => {
     const out: number[] = []
     for (const p of polys) {
-      Z = markZ(m.samp.decks, p, m.roadAt, below)
+      Z = markZ(m.samp.decks, p, m.roadAt, below, m.zAt)
       drapedPolys([p], R + 0.04, e, out)
     }
     Z = below
@@ -284,14 +284,24 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   Z = m.roadAt
   {
     const out: number[] = []
-    drapedPolys(m.hatch, R + 0.03, 3, out)
-    for (const sz of m.safety) if (sz.kind === 'painted') ribbonTris(sz.poly.outer, m.dims.hatchEdge, R + 0.03, out, true)
-    drapedPolys(m.yellowMarks, R + 0.03, 3, out)
+    // 상판 가장자리에 걸친 것은 조각(빗금 한 줄·테두리 한 토막)마다 상판이나 땅 한쪽에
+    for (const p of [...m.hatch, ...m.yellowMarks]) {
+      Z = pieceZ(m.samp.decks, ringMid(p.outer), m.zAt)
+      drapedPolys([p], R + 0.03, 3, out)
+    }
+    for (const sz of m.safety)
+      if (sz.kind === 'painted')
+        for (const [a, b] of ringParts(sz.poly.outer)) {
+          Z = pieceZ(m.samp.decks, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], m.zAt)
+          ribbonTris([a, b], m.dims.hatchEdge, R + 0.03, out)
+        }
+    Z = m.roadAt
     addMesh(out, COLORS.hatch, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }, '안전지대 표시')
   }
   {
     const out: number[] = []
     for (const c of m.curbs) {
+      Z = lineZ(m.samp.decks, c, m.roadAt, m.roadAt, m.zAt)
       ribbonTris(c, m.dims.curbW, R + H, out)
       const { left, right } = ribbon(densifyLine(c, 2), m.dims.curbW)
       sideTris(left, R, R + H, out, false)
@@ -300,7 +310,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     addMesh(out, COLORS.curb, { side: DOUBLE }, '연석')
     const lanes: Record<'white' | 'yellow' | 'blue', number[]> = { white: [], yellow: [], blue: [] }
     for (const l of m.lanes) {
-      Z = lineZ(m.samp.decks, l.pts, m.roadAt, below)
+      Z = lineZ(m.samp.decks, l.pts, m.roadAt, below, m.zAt)
       for (const line of l.double ? [offsetLine(l.pts, m.dims.laneDouble / 2), offsetLine(l.pts, -m.dims.laneDouble / 2)] : [l.pts])
         for (const seg of l.dashed ? dashesOf(line, m.dims.dashOn, m.dims.dashOff) : [line]) ribbonTris(seg, m.dims.laneW, R + 0.03, lanes[l.color])
     }
