@@ -135,7 +135,7 @@ export function deckGaps(polys: Poly[], net: RoadNet): { a: number; b: number; f
   })
   const done = new Set<string>()
   net.lines.forEach((l, i) => {
-    if (!boxes.some(([x0, y0, x1, y1]) => l.some((q) => q[0] > x0 && q[0] < x1 && q[1] > y0 && q[1] < y1))) return
+    if (!boxes.some(([x0, y0, x1, y1]) => !(l.every((q) => q[0] < x0) || l.every((q) => q[0] > x1) || l.every((q) => q[1] < y0) || l.every((q) => q[1] > y1)))) return
     const seq = alongLine(net.chain(i, GAP).pts, 0.5)
     let last: { k: number; s: number; j: number } | null = null
     seq.forEach(({ p, s }, j) => {
@@ -221,10 +221,13 @@ export interface DeckJoin {
   r: number
 }
 
+/** 밑길을 다리 밖으로 이어 보는 거리 (m) */
+const OUT = 60
+
 export interface UnderPath {
   /** 다리 번호 (넣은 순서) */
   deck: number
-  /** 다리 밖 30m까지 이은 밑길 중심선 */
+  /** 다리 밖 60m까지 이은 밑길 중심선 (상판 밑 높이에서 10% 경사로 돌아올 길이 — underGround가 쓰는 만큼만 남김) */
   pts: XY[]
   w: number
 }
@@ -260,7 +263,7 @@ export function underPaths(
     const look = (i: number) => {
       const had = info.get(i)
       if (had) return had
-      const { pts } = net.chain(i, 30 + Math.hypot(x1 - x0, y1 - y0))
+      const { pts } = net.chain(i, OUT + Math.hypot(x1 - x0, y1 - y0))
       const seq = alongLine(pts, 1)
       const inn = seq.map(({ p }) => inside(p))
       const outs: number[] = []
@@ -302,7 +305,7 @@ export function underPaths(
       seq.forEach(({ p }, k) => {
         if (inside(p)) last = k
       })
-      const pts = seq.slice(Math.max(0, first - 30), last + 31).map(({ p }) => p)
+      const pts = seq.slice(Math.max(0, first - OUT), last + OUT + 1).map(({ p }) => p)
       if (pts.length < 2) continue
       seen.push(pts)
       out.push({ deck, pts, w: width(i) })

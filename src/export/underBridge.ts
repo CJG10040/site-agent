@@ -13,6 +13,8 @@ import { ribbon } from './streetDetail'
 const CLEAR = { road: 2.5, walk: 2.2 }
 /** 밑길이 다리 밖에서 원래 땅으로 돌아가는 경사 */
 const DIP = 0.1
+/** 밑길을 다리 밖에서 늘 고르는 거리 (m) */
+const NEAR = 30
 
 type Box = [number, number, number, number]
 const boxOf = (polys: Poly[]): Box => {
@@ -200,7 +202,31 @@ export function underGround(
   const cover = (x: number, y: number) => deckAt(bridges, x, y)
   for (const dk of bridges) {
     for (const u of dk.under ?? []) {
+      if (u.pts.length < 3) continue
+      const need = u.walk ? CLEAR.walk : CLEAR.road
+      const ceil = u.pts.map(([x, y]) => {
+        const q = cover(x, y)
+        return q ? q.zTop(x, y) - q.thick - need : Infinity
+      })
+      for (let i = 1; i < ceil.length; i++) ceil[i] = Math.min(ceil[i], ceil[i - 1] + DIP)
+      for (let i = ceil.length - 2; i >= 0; i--) ceil[i] = Math.min(ceil[i], ceil[i + 1] + DIP)
+      // 다리 밖 30m까지만 고르고, 더 멀리는 아직 땅을 낮춰야 하는 데까지만 (이미 낮은 길은 먼 땅을 건드리지 않게 — 무진교)
+      const mine = u.pts.map((p) => holds(dk.polys, p))
+      const low = (i: number) => ceil[i] < zAt(u.pts[i][0], u.pts[i][1])
+      let from = Math.max(0, mine.indexOf(true) - NEAR)
+      let to = Math.min(u.pts.length - 1, mine.lastIndexOf(true) + NEAR)
+      // (낮춘 데서 원래 땅으로 넘어갈 10m 더)
+      if (low(from)) {
+        while (from > 0 && low(from)) from--
+        from = Math.max(0, from - 10)
+      }
+      if (low(to)) {
+        while (to < u.pts.length - 1 && low(to)) to++
+        to = Math.min(u.pts.length - 1, to + 10)
+      }
+      u.pts = u.pts.slice(from, to + 1)
       const { pts } = u
+      const cap = ceil.slice(from, to + 1)
       const n = pts.length
       if (n < 3) continue
       const lids = pts.map(([x, y]) => cover(x, y))
@@ -217,9 +243,6 @@ export function underGround(
         for (let k = i; k <= j; k++) z[k] = a + ((b - a) * (k - i + 1)) / (j - i + 2)
         i = j
       }
-      const cap = pts.map(([x, y], i) => (lids[i] ? lids[i]!.zTop(x, y) - lids[i]!.thick - (u.walk ? CLEAR.walk : CLEAR.road) : Infinity))
-      for (let i = 1; i < n; i++) cap[i] = Math.min(cap[i], cap[i - 1] + DIP)
-      for (let i = n - 2; i >= 0; i--) cap[i] = Math.min(cap[i], cap[i + 1] + DIP)
       for (let i = 0; i < n; i++) z[i] = Math.min(z[i], cap[i])
       for (let t = 0; t < 4; t++) {
         const q = [...z]

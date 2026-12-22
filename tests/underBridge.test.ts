@@ -1,0 +1,127 @@
+// ⑩ 다리 밑 도로·끊긴 고가·고가 입구 (2026-12-23 사용자 그림 네 장): 지어낸 하천 다리와 고가로 봄.
+//  - 다리 밑을 지나는 길이 상판에 붙거나 지워지지 않고 땅에 남는지, 상판이 밑길로 꺼지지 않는지
+//  - 중심선이 잇는 고가 조각 사이 틈이 메워지는지
+//  - 접속 경사로가 옆길과 합쳐지는 곳을 넘어가지 않는지
+import { beforeAll, describe, expect, test } from 'vitest'
+import { buildDiagramData, type DiagramData } from '../src/diagrams/data'
+import { deckAt, evenDeck, inPoly, type Deck } from '../src/export/bridges'
+import { packModel, unpackModel } from '../src/export/modelTransfer'
+import { deckGaps, openRun, roadNet } from '../src/export/roadNet'
+import { buildSiteModel, modelDataOf, type SiteModel, type XY } from '../src/export/siteModel'
+import { fineTerrain } from '../src/lib/terrainFine'
+import { fakeSiteProject } from './fixtures/fakeSite'
+import { CENTER, circle, fakeNgii, ll } from './fixtures/fakeTerrain'
+
+const HALF = 250
+const ring = (pts: XY[]) => ({ type: 'Polygon' as const, coordinates: [[...pts, pts[0]].map(([x, y]) => ll(x, y))] })
+const rect = (x0: number, y0: number, x1: number, y1: number) => ring([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
+const line = (pts: XY[]) => ({ type: 'LineString' as const, coordinates: pts.map(([x, y]) => ll(x, y)) })
+const box = (x0: number, y0: number, x1: number, y1: number) => ({ outer: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as XY[], holes: [] })
+
+describe('다리 밑 도로', () => {
+  let m: SiteModel
+  let dk: Deck
+  /** 밑길이 다리를 지나는 자리 */
+  const [ux, uy]: XY = [30, -92]
+  beforeAll(async () => {
+    const d = buildDiagramData(fakeSiteProject()) as DiagramData
+    const n = fakeNgii({ contours: [10, 11, 12].map((z, i) => ({ pts: circle(420 - i * 120).map(([x, y]): XY => [x + 60, y + 60]), z })) })
+    // 남북 길이 하천을 건너고, 하천 남쪽 둔치 옆길이 다리 밑을 마디 없이 지나감
+    n.roads = [rect(24, -300, 36, 300), rect(-220, -95, 220, -89)]
+    n.centers = [
+      { geom: line([[30, -300], [30, -104], [30, -16], [30, 300]]), width: 12, lanes: 4, name: '' },
+      { geom: line([[-220, -92], [220, -92]]), width: 6, lanes: 2, name: '' },
+    ]
+    n.water = [
+      { geom: rect(-300, -65, 300, -40), kind: 'water' },
+      { geom: rect(-300, -85, 300, -25), kind: 'bank' },
+    ]
+    n.bridges = [{ geom: rect(24, -104, 36, -16), name: '시험교', kind: '도로교', length: 88, width: 12, height: null, deck: 'bridge', river: '시험천' }]
+    m = await buildSiteModel(modelDataOf({ ...d, ngii: n } as DiagramData), HALF, { grid: fineTerrain(n, CENTER, HALF + 20) })
+    dk = m.decks.find((k) => k.kind === 'bridge')!
+  })
+
+  test('밑길로 알아보고, 도로 면은 땅에 남음', () => {
+    expect(dk.under?.filter((u) => !u.walk).length).toBe(1)
+    expect(m.roads.some((p) => inPoly([ux, uy], p))).toBe(true)
+    // 다리 위 길은 상판 위에
+    expect(m.roadsOnDeck.some((o) => inPoly([ux, -52], o.poly))).toBe(true)
+    // 도로 면을 이은 자료(십자 한 면)에서도 상판 자리는 땅에서 빠짐
+    expect(m.roads.some((p) => inPoly([ux, -52], p))).toBe(false)
+  })
+
+  test('상판 밑에 지나다닐 높이가 나옴 (길 폭 안 어디서나 2.2m 넘게)', () => {
+    for (let x = 25; x <= 35; x += 2) for (const y of [-94, -92, -90]) expect(dk.zTop(x, y) - dk.thick - m.zAt(x, y), `${x},${y}`).toBeGreaterThan(2.2)
+  })
+
+  test('상판은 밑길 쪽으로 꺼지지 않고 양 끝 도로와 이어짐', () => {
+    for (let y = -102; y <= -24; y += 6) expect(Math.abs(dk.zTop(30, y + 6) - dk.zTop(30, y)) / 6, `y ${y}`).toBeLessThan(0.08)
+    for (const [y, o] of [[-103, -108], [-17, -12]]) expect(Math.abs(dk.zTop(30, y) - m.zAt(30, o))).toBeLessThan(0.6)
+  })
+
+  test('밑길은 다리 밖에서 완만하게 원래 높이로 (10% 안팎)', () => {
+    for (let x = -60; x < 120; x += 4) expect(Math.abs(m.zAt(x + 4, uy) - m.zAt(x, uy)) / 4, `x ${x}`).toBeLessThan(0.16)
+  })
+
+  test('교각이 밑길을 막지 않음', () => {
+    for (const p of dk.piers) for (let t = -p.half; t <= p.half; t += 0.5) expect(Math.abs(p.c[1] + p.along[0] * t - uy)).toBeGreaterThan(3)
+  })
+
+  test('일꾼을 거쳐도 상판 높이가 같음', () => {
+    const back = unpackModel(structuredClone(packModel(m))).decks.find((k) => k.kind === 'bridge')!
+    for (let y = -100; y < -16; y += 7) expect(back.zTop(29, y)).toBeCloseTo(dk.zTop(29, y), 5)
+  })
+})
+
+describe('끊긴 고가', () => {
+  test('중심선이 잇는 4m 틈은 좁은 쪽 폭으로 메우고, 잇는 선이 없으면 그대로', () => {
+    const [a, b] = [box(-6, 0, 6, 50), box(-4, 54, 4, 100)]
+    const gaps = deckGaps([a, b], roadNet([[[0, -20], [0, 120]]]))
+    expect(gaps.length).toBe(1)
+    expect(inPoly([0, 52], gaps[0].fill)).toBe(true)
+    expect(inPoly([5.5, 52], gaps[0].fill)).toBe(false)
+    expect(deckGaps([a, b], roadNet([[[30, -20], [30, 120]]]))).toEqual([])
+  })
+
+  test('모형에서도 한 상판으로 이어짐', async () => {
+    const d = buildDiagramData(fakeSiteProject()) as DiagramData
+    const n = fakeNgii({ contours: [10, 12].map((z, i) => ({ pts: circle(420 - i * 200), z })) })
+    n.roads = [rect(-20, -300, 20, 300)]
+    n.centers = [{ geom: line([[0, -300], [0, 300]]), width: 16, lanes: 4, name: '' }]
+    const part = (geom: ReturnType<typeof rect>) => ({ geom, name: '시험고가', kind: '고가차도', length: null, width: null, height: null, deck: 'overpass' as const, river: '' })
+    n.bridges = [part(rect(-8, -150, 8, 0)), part(rect(-8, 4, 8, 150))]
+    const m = await buildSiteModel(modelDataOf({ ...d, ngii: n } as DiagramData), HALF, { grid: fineTerrain(n, CENTER, HALF + 20) })
+    const over = m.decks.filter((k) => k.kind === 'overpass')
+    expect(deckAt(over, 0, 2)).not.toBeNull()
+    expect(Math.abs(over[0].zTop(0, 5) - over[0].zTop(0, -1))).toBeLessThan(0.5)
+  })
+})
+
+describe('고가 입구', () => {
+  // 고가 끝 (0,0)에서 북쪽으로 나가는 길
+  test('옆길이 합쳐지는 마디에서 멈춤', () => {
+    const net = roadNet([[[0, -50], [0, 18]], [[0, 18], [0, 120]], [[12, -30], [0, 18]]])
+    const r = openRun(net, [0, 0], [0, 1], 10, 100)
+    expect(r).toBeGreaterThan(10)
+    expect(r).toBeLessThanOrEqual(18.5)
+  })
+  test('곧게 이어지면 끝까지, 휘면 휘는 곳 앞까지', () => {
+    expect(openRun(roadNet([[[0, -50], [0, 150]]]), [0, 0], [0, 1], 10, 60)).toBeCloseTo(60, 0)
+    const bend = openRun(roadNet([[[0, -50], [0, 20], [40, 50]]]), [0, 0], [0, 1], 10, 60)
+    expect(bend).toBeGreaterThan(15)
+    expect(bend).toBeLessThan(30)
+  })
+})
+
+describe('상판 경사 고르기', () => {
+  const polys = [box(-5, 0, 5, 100)]
+  const at = (y: number, z: number) => [-4, 0, 4].map((x) => ({ x, y, z }))
+  test('끝과 끝 사이를 S자가 아닌 고른 경사로 폄', () => {
+    const s = evenDeck({ t: 'idw', conn: [...at(-1, 0), ...at(101, 6)], wet: [] }, polys, [-5, 0, 5, 100], () => 0)
+    expect(s.t).toBe('grid')
+  })
+  test('완만하면 손대지 않음', () => {
+    const s = evenDeck({ t: 'idw', conn: [...at(-1, 0), ...at(101, 0.5)], wet: [] }, polys, [-5, 0, 5, 100], () => 0)
+    expect(s.t).toBe('idw')
+  })
+})
