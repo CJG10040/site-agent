@@ -209,7 +209,7 @@ export function nearDeck(dk: Deck, x: number, y: number, d: number): boolean {
   return dk.polys.some((q) => inPoly([x, y], q)) || ringDist(dk.polys, x, y) < d
 }
 
-function ringDist(polys: Poly[], x: number, y: number): number {
+export function ringDist(polys: Poly[], x: number, y: number): number {
   let best = Infinity
   for (const { outer: r } of polys)
     r.forEach((a, i) => {

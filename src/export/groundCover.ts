@@ -60,7 +60,7 @@ export function roadFaces(m: Pick<SiteModel, 'roads' | 'roadsPlain' | 'roadsOnDe
   return {
     roads: red && m.roads.length && m.roadsPlain ? m.roadsPlain : m.roads,
     /** 고가 밑·옆 도로 */
-    under: (d: Pick<Deck, 'polys' | 'plain'>) => (red && d.plain ? d.plain.polys : d.polys),
+    under: (d: Pick<Deck, 'polys' | 'foot' | 'plain'>) => (red && d.plain ? d.plain.polys : (d.foot ?? d.polys)),
     skirt: (d: Pick<Deck, 'skirt' | 'plain'>) => (red && d.plain ? d.plain.skirt : (d.skirt ?? [])),
     /** 상판 위 도로 조각마다 */
     onDeck: (o: SiteModel['roadsOnDeck'][number]) => (red && o.plain ? o.plain : [o.poly]),

@@ -7,7 +7,7 @@ import { gridTris } from '../src/export/drape'
 import { filterModel, itemsOfLevel } from '../src/export/modelItems'
 import { previewSpec } from '../src/export/previewScene'
 import { buildSiteModel, modelDataOf, type ModelTerrain, type SiteModel, type XY } from '../src/export/siteModel'
-import { bandPoly, batterWidth, bendGround, copingTris, faceUv, patchZ, settleGround, sortOfWall, splitCell, terrainZ, wallRuns, type WallLine, type WallRun } from '../src/export/wallGround'
+import { bandPoly, batterWidth, bendGround, copingTris, faceUv, patchZ, settleGround, sortOfWall, splitCell, splitRunAt, terrainZ, wallRuns, type WallLine, type WallRun } from '../src/export/wallGround'
 import { fineTerrain } from '../src/lib/terrainFine'
 import { fakeSiteProject } from './fixtures/fakeSite'
 import { CENTER, fakeNgii, ll } from './fixtures/fakeTerrain'
@@ -235,6 +235,19 @@ describe('돌 무늬와 윗머리', () => {
     expect(cap('제방')).toBe(0)
     expect(cap('석축')).toBeGreaterThan(0)
     expect(cap('옹벽')).toBeGreaterThan(0)
+  })
+  test('비운 대지를 지나는 벽의 윗머리는 대지 경계에서 꼭 맞게 끊김 (안으로 떠 있지 않게)', () => {
+    const run: WallRun = { wall: 0, kind: '옹벽', h: 2, sort: 'concrete', top: [[-20, 0], [0, 0], [30, 0]], foot: [[-20, -0.1], [0, -0.1], [30, -0.1]], hi: [2, 2, 5], lo: [0, 0, 0], up: [[0, 1], [0, 1], [0, 1]] }
+    const site: XY[] = [[-10, -10], [12, -10], [12, 10], [-10, 10]]
+    const cut = splitRunAt(run, [site])
+    expect(cut.top.map((q) => q[0])).toEqual([-20, -10, 0, 12, 30])
+    expect(cut.hi[3]).toBeCloseTo(2 + 3 * 0.4, 6)
+    const tris = copingTris(cut, (x, y) => !inPoly([x, y], { outer: site, holes: [] }), free)
+    const xs = tris.filter((_, i) => i % 3 === 0)
+    expect(xs.length).toBeGreaterThan(0)
+    expect(xs.filter((x) => x > -9.99 && x < 11.99)).toEqual([])
+    expect(Math.max(...xs.filter((x) => x < 0))).toBeCloseTo(-10, 6)
+    expect(splitRunAt(run, [[[50, 50], [60, 50], [60, 60]]])).toBe(run)
   })
 })
 
