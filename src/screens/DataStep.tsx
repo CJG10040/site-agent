@@ -17,6 +17,7 @@ import { saveVersion } from '../model/db'
 import NgiiUpload, { type NgiiStatus } from '../components/NgiiUpload'
 import SourcePicker, { canPickSource } from '../components/SourcePicker'
 import { regrantFolder, useLocalData } from '../lib/localData'
+import { sameScope, storedCategories } from '../model/keepCollected'
 import { siteKey } from '../model/project'
 import type { Project } from '../model/types'
 import { ALL_CATEGORIES, DATA_CATEGORIES, type DataCategory, type KeyNeed } from '../sources/categories'
@@ -167,8 +168,21 @@ export default function DataStep(props: Props) {
   const radiusChanged = project.collectedAt && project.collectedRadiusM !== site.radiusM
   const siteChanged = !!project.collectedAt && !!project.collectedSiteKey && project.collectedSiteKey !== siteKey(site)
 
+  // 같은 대지·반경이면 고르지 않은 자료는 전에 받은 것이 그대로 남음. 바뀌었으면 이어 쓸 수 없어 비워지므로 먼저 물어봄 (2026-12-23)
+  const canKeep = sameScope(project)
   const run = async () => {
     if (!boundary) return
+    if (project.collectedAt && !canKeep) {
+      const had = storedCategories(project)
+      const gone = DATA_CATEGORIES.filter((c) => had.has(c.id) && !runnable.includes(c.id)).map((c) => c.label)
+      if (
+        gone.length &&
+        !window.confirm(
+          `대지나 조사 반경이 바뀌어 전에 받은 자료는 이어 쓸 수 없습니다.\n이번에 받지 않는 자료(${gone.join(', ')})는 비워집니다.\n\n[확인] 지금 고른 것만 새로 모으기\n[취소] 돌아가서 더 고르기`,
+        )
+      )
+        return
+    }
     setRunning(true)
     setStartedAt(Date.now())
     setPhase('collect')
@@ -195,6 +209,12 @@ export default function DataStep(props: Props) {
         if (hasNgii(d)) refreshNgiiFacts(d)
         after = d
       })
+      // 그대로 둔 자료까지 적힌 목록으로 (applyCollection이 적음)
+      const log = (after as Project | null)?.collectLog
+      if (log) {
+        last = log.map((p) => ({ ...p }))
+        setProgress(last)
+      }
       setShowBuildings(true)
       if (outcome.sgis?.statsAreas.length) setShowStats(false)
       // 환경 계산: 수집한 건물·지형·기후로 (몇 초~1분)
@@ -222,7 +242,7 @@ export default function DataStep(props: Props) {
           })
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e)
-          setEnv({ state: 'error', message: msg })
+          setEnv({ state: 'error', message: msg, kept: projectRef.current.collected['env:result']?.retrieved_at })
           update((d) => {
             applyEnv(d, null, msg)
             d.collectLog = last.map((p) => ({ ...p }))
@@ -257,7 +277,9 @@ export default function DataStep(props: Props) {
   const grouped = GROUP_ORDER.map((g) => ({ group: g, rows: rows.filter((r) => r.group === g) })).filter((g) => g.rows.length)
   const autoCards = project.cards.filter((c) => c.origin === 'data' && (c.type === 'FACT' || c.type === 'UNKNOWN') && c.status !== 'rejected').length
 
-  const count = (st: CollectProgress['state']) => rows.filter((r) => r.state === st).length
+  /** 이번에 고르지 않아 그대로 둔 자료는 완료·해당 없음에 세지 않음 */
+  const count = (st: CollectProgress['state']) => rows.filter((r) => r.state === st && (st === 'error' || !r.kept)).length
+  const keptN = rows.filter((r) => r.kept).length
   // 고른 자료가 처음과 다르면(항목별로 쓸 자료·바뀐 곳 넣기) 단추에 표시
   // collected는 다시 수집·올리기 때만 새 객체
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -277,7 +299,9 @@ export default function DataStep(props: Props) {
           body: () => (
             <>
               <div className="block-head">
-                <p className="small muted">고른 자료만 모읍니다.</p>
+                <p className="small muted">
+                  고른 자료만 새로 모읍니다.{project.collectedAt && canKeep ? ' 고르지 않은 것은 전에 받은 자료가 그대로 남습니다.' : ''}
+                </p>
                 <span className="spacer" />
                 <button type="button" className="link-btn" onClick={() => setAll(true)}>
                   전체 선택
@@ -494,7 +518,7 @@ export default function DataStep(props: Props) {
           )}
           {skippedForKey.length > 0 && (
             <p className="help">
-              키가 없는 자료 {skippedForKey.length}가지는 건너뜁니다.{' '}
+              키가 없는 자료 {skippedForKey.length}가지는 건너뜁니다{project.collectedAt && canKeep ? ' (전에 받은 것은 그대로 둡니다)' : ''}.{' '}
               <button type="button" className="link-btn" onClick={onOpenSettings}>
                 설정에서 키 입력
               </button>
@@ -532,6 +556,7 @@ export default function DataStep(props: Props) {
             수집 결과{' '}
             <span className="muted">
               완료 {count('ok')} · 해당 없음 {count('empty')}
+              {keptN > 0 && ` · 전에 받은 것 그대로 ${keptN}`}
             </span>
             {count('error') > 0 && <span className="collect-err"> · 오류 {count('error')}</span>}
           </h3>
@@ -545,6 +570,7 @@ export default function DataStep(props: Props) {
                     <span className="collect-label">{r.label}</span>
                     <span className="collect-state">{r.state === 'ok' && r.count !== undefined ? `${fmt(r.count)}건` : STATE_LABEL[r.state]}</span>
                     {r.message && <span className="collect-msg">{r.message}</span>}
+                    {r.kept && <span className="collect-msg">{new Date(r.kept).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })}에 받은 자료를 그대로 둠</span>}
                   </li>
                 ))}
               </ul>

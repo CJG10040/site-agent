@@ -11,6 +11,7 @@ import { blockView, encView, netView } from '../diagrams/move'
 import type { Areal } from '../lib/geo'
 import type { CollectOutcome, CollectProgress } from '../sources/collect'
 import { applyCollection } from './applyCollection'
+import { planKeep, wantEnclosure } from './keepCollected'
 import type { Project } from './types'
 import { applyUpdate } from './useProject'
 
@@ -34,7 +35,7 @@ export async function prepareCollection(
   // 단계 화면들과 같이 쓰는 도판 자료 (같은 칸이면 다시 계산하지 않음)
   const data = diagramDataOf(preview)
   if (!data) return null
-  if (outcome.selection.includes('roads') && outcome.selection.includes('buildings')) {
+  if (wantEnclosure(outcome, planKeep(project, outcome).categories)) {
     await pause()
     encView(data)
   }

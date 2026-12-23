@@ -15,6 +15,7 @@ import { addMoveFacts, storeMove } from './applyMove'
 import { buildingDrafts } from './buildingFacts'
 import type { SpeedSnapshot } from '../sources/its'
 import { jimokName } from './codes'
+import { planKeep, wantEnclosure } from './keepCollected'
 import { makeCard, nextNumber, nowIso, siteKey } from './project'
 import { cleanNames, fmt, listText, str, uniq } from './textUtil'
 import type { Card, CardType, Project, SourceRecord } from './types'
@@ -55,11 +56,25 @@ export const VWORLD_LICENSE = '브이월드 오픈API 이용약관에 따름 (�
 export function applyCollection(project: Project, outcome: CollectOutcome, boundary: Areal, log?: CollectProgress[], opts: { moveData?: DiagramData | null } = {}): void {
   const site = project.site
   const radiusM = outcome.radiusM
+  // 같은 대지·반경이면 이번에 고르지 않았거나 받지 못한 자료는 전에 받은 것을 그대로 둠 (2026-12-23, keepCollected.ts)
+  const keep = planKeep(project, outcome)
+  outcome = keep.outcome
 
-  // ── 0. 기존 출처 정리: 다시 만들 자동 카드의 출처만 지우고, 사용자가 손댄 카드·다른 카드가 기대는 카드의 출처는 남긴다
+  // ── 0. 기존 출처 정리: 다시 만들 자동 카드의 출처만 지우고, 사용자가 손댄 카드·다른 카드가 기대는 카드·그대로 둘 자료의 출처는 남긴다
   const referenced = referencedCardIds(project)
   const keepIds = new Set(project.cards.filter((c) => !isReplaceable(c, referenced)).flatMap((c) => c.related_source_ids))
-  project.sources = project.sources.filter((s) => s.reliability === 'user' || s.reliability === 'web' || keepIds.has(s.source_id))
+  // 사용자가 올린 수치지도·정밀도로지도와 지붕 구조도 같은 대지면 남긴다 (수치지도 사실 카드는 DataStep이 수집 뒤 다시 맞춤)
+  const uploadedFor = project.collected['ngii:sheets']?.features[0]?.properties.siteKey ?? project.collected['hd:files']?.features[0]?.properties.siteKey
+  const keepUploads = uploadedFor === siteKey(site) ? Object.fromEntries(Object.entries(project.collected).filter(([k]) => k.startsWith('ngii:') || k.startsWith('hd:'))) : {}
+  // 15-D 지붕 구조(건축물대장)도 같은 대지면 남긴다 (한 번 받으면 다시 쓰기)
+  const roofs = project.collected['hub:roofs']
+  if (roofs && roofs.features[0]?.properties.siteKey === siteKey(site)) keepUploads['hub:roofs'] = roofs
+  const uploadSource = (s: SourceRecord) =>
+    (s.dataset_id === 'ngii:map' && !!keepUploads['ngii:sheets']) || (s.dataset_id === 'hd:map' && !!keepUploads['hd:files']) || (s.dataset_id === 'hub:roofs' && !!keepUploads['hub:roofs'])
+  project.sources = project.sources.filter((s) => s.reliability === 'user' || s.reliability === 'web' || keepIds.has(s.source_id) || keep.keepSource(s) || uploadSource(s))
+
+  /** 그대로 둔 자료의 출처 (사용자가 손댄 카드가 기대는 옛 출처는 빼고) */
+  const keptSources = project.sources.filter((s) => keep.keepSource(s) && !keepIds.has(s.source_id))
 
   const newSource = (s: Omit<SourceRecord, 'source_id'>): string => {
     const id = nextNumber(project, 'S')
@@ -73,13 +88,7 @@ export function applyCollection(project: Project, outcome: CollectOutcome, bound
     project.collectedSiteKey === siteKey(site)
       ? (project.collected['its:speed']?.features ?? []).map((f) => f.properties as unknown as SpeedSnapshot)
       : []
-  // 사용자가 올린 수치지도도 같은 대지면 남긴다 (사실 카드는 DataStep이 수집 뒤 다시 만듦)
-  const uploadedFor = project.collected['ngii:sheets']?.features[0]?.properties.siteKey ?? project.collected['hd:files']?.features[0]?.properties.siteKey
-  const keepUploads = uploadedFor === siteKey(site) ? Object.fromEntries(Object.entries(project.collected).filter(([k]) => k.startsWith('ngii:') || k.startsWith('hd:'))) : {}
-  // 15-D 지붕 구조(건축물대장)도 같은 대지면 남긴다 (한 번 받으면 다시 쓰기)
-  const roofs = project.collected['hub:roofs']
-  if (roofs && roofs.features[0]?.properties.siteKey === siteKey(site)) keepUploads['hub:roofs'] = roofs
-  project.collected = keepUploads
+  project.collected = { ...keepUploads, ...keep.collected }
   const layerSource: Record<string, string> = {}
   for (const o of outcome.layers) {
     layerSource[o.layer.id] = newSource({
@@ -205,7 +214,8 @@ export function applyCollection(project: Project, outcome: CollectOutcome, bound
 
   project.collectedAt = outcome.finishedAt
   project.collectedRadiusM = radiusM
-  project.collectedShape = 'square'
+  // 예전 방식(반경 원 안)으로 받은 것을 이어 쓰면 도판 모서리가 비므로 '정사각형으로 받음'으로 바꾸지 않음
+  if (!keep.oldArea || project.collectedShape === 'square') project.collectedShape = 'square'
   project.collectedSiteKey = siteKey(site)
 
   // ── 2. 사실 카드 초안
@@ -458,7 +468,7 @@ export function applyCollection(project: Project, outcome: CollectOutcome, bound
   })
 
   // 법규 확인 안내 (요청서 2.2: 실무적 법규 검토와 창의적 해석을 분리)
-  if (outcome.selection.includes('zoning') || outcome.selection.includes('land')) {
+  if (keep.categories.has('zoning') || keep.categories.has('land')) {
     drafts.push({
       auto_key: 'legal-check',
       type: 'UNKNOWN',
@@ -484,9 +494,9 @@ export function applyCollection(project: Project, outcome: CollectOutcome, bound
   if (outcome.terrain) addTerrainFacts(ctx, outcome.terrain)
   const move = { wind: outcome.wind, speed: outcome.speed, network: outcome.network }
   storeMove(project, move, prevSnaps)
-  addMoveFacts(ctx, move, outcome.selection.includes('roads') && outcome.selection.includes('buildings'), opts.moveData)
+  addMoveFacts(ctx, move, wantEnclosure(outcome, keep.categories), opts.moveData)
   project.dataSelection = outcome.selection
-  if (log) project.collectLog = log.map((p) => ({ ...p }))
+  if (log) project.collectLog = keep.log(log)
 
   // 실패한 수집
   for (const o of outcome.layers.filter((x) => x.state === 'error')) {
@@ -501,7 +511,17 @@ export function applyCollection(project: Project, outcome: CollectOutcome, bound
     })
   }
 
-  mergeDrafts(project, drafts)
+  mergeDrafts(project, drafts, (c) => keep.keepCard(c) || (!!keepUploads['ngii:sheets'] && !!c.auto_key?.startsWith('ngii-')))
+
+  // 그대로 둔 출처가 이번에 또 생겼으면 하나로 (사업체만 다시 받아도 인구 카드가 쓰는 총조사 자료가 함께 옴)
+  for (const old of keptSources) {
+    const now = project.sources.find((s) => s.source_id !== old.source_id && s.dataset_id === old.dataset_id && s.dataset_name === old.dataset_name && !keepIds.has(s.source_id))
+    if (!now) continue
+    project.cards = project.cards.map((c) =>
+      c.related_source_ids.includes(old.source_id) ? { ...c, related_source_ids: c.related_source_ids.map((id) => (id === old.source_id ? now.source_id : id)) } : c,
+    )
+    project.sources = project.sources.filter((s) => s !== old)
+  }
 }
 
 /** 면의 경위도 범위를 m만큼 넓힌 상자 [서, 남, 동, 북] (못 구하면 null) */
@@ -561,14 +581,15 @@ function isReplaceable(c: Card, referenced: Set<string>): boolean {
  */
 /** 주어진 자동 카드만 새로 만들거나 고친다 (다른 카드는 그대로) */
 export function upsertDrafts(project: Project, drafts: DraftFact[]): void {
-  mergeDrafts(project, drafts, false)
+  mergeDrafts(project, drafts)
 }
 
-function mergeDrafts(project: Project, drafts: DraftFact[], prune = true): void {
+/** @param keepCard 다시 수집할 때만: 이번에 만들어지지 않아도 남길 카드 (그대로 둔 자료의 카드). 없으면 아무것도 지우지 않음 */
+function mergeDrafts(project: Project, drafts: DraftFact[], keepCard?: (c: Card) => boolean): void {
   const keys = new Set(drafts.map((d) => d.auto_key))
   const referenced = referencedCardIds(project)
   // 이번에 만들어지지 않은, 손대지 않은 자동 카드는 지운다
-  if (prune) project.cards = project.cards.filter((c) => !(c.auto_key && !keys.has(c.auto_key) && isReplaceable(c, referenced)))
+  if (keepCard) project.cards = project.cards.filter((c) => !(c.auto_key && !keys.has(c.auto_key) && isReplaceable(c, referenced) && !keepCard(c)))
   const t = nowIso()
   for (const d of drafts) {
     const existing = project.cards.find((c) => c.auto_key === d.auto_key)
