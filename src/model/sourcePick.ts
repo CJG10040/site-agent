@@ -274,6 +274,21 @@ export function selectNgii(project: Project, st: PickState, key: NgiiKey): Feat[
 }
 
 /**
+ * 보도를 1:5,000으로 쓸 때 1:1,000 연석선 (2026-12-23): 1:5,000 보도 면은 차도 쪽 변이 1.5~2.5m 어긋나 차도를 넘음.
+ * 1:1,000 선은 정밀도로지도 연석과 10cm 안쪽이라, 그 사이 바뀌지 않은 곳에서는 변을 맞추는 데 씀.
+ */
+export function oldKerbs(project: Project, st: PickState): Feat[] {
+  const { ctx, picks, change } = st
+  if (picks.walk !== '5000' || !ctx.cover1000.length) return []
+  return ((project.collected[ngiiLayer('walkline')]?.features ?? []) as Feat[]).flatMap((f) => {
+    if (!f.geometry || !/LineString/.test(f.geometry.type) || ctx.scaleOf.get(String(f.properties.sheet)) !== 1000) return []
+    if (!change) return [f]
+    const c = clipLine(f, change, false)
+    return c ? [c] : []
+  })
+}
+
+/**
  * 하천·호수 면: 고른 축척의 도엽 안은 그 자료만, 밖은 다른 축척을 도엽 선에서 잘라 이음 (2026-12-23).
  * 하천은 도엽 여러 장에 걸친 큰 면이라, 대표점 하나로 고르면 두 해의 물이 겹쳐 들어갔음 (유스퀘어 1km 안 5,800㎡).
  */

@@ -17,7 +17,7 @@ import type { NgiiKey } from '../sources/ngiiMap'
 import { heightOfFloors, WRONG_REG_RATIO, type HeightGrade } from '../lib/heightRule'
 export { FLOOR_RULES, HEIGHT_GRADE_LABEL, heightOfFloors, useClassOf, WRONG_REG_RATIO, type FloorRules, type HeightGrade, type UseClass } from '../lib/heightRule'
 import { railKind, railLines, railLinesFill, type RailKind } from '../lib/rail'
-import { other5000Terrain, pickSig, pickState, pickText, selectNgii, supplementBridges, supplementPlatforms, supplementSpots, type Picks } from '../model/sourcePick'
+import { oldKerbs, other5000Terrain, pickSig, pickState, pickText, selectNgii, supplementBridges, supplementPlatforms, supplementSpots, type Picks } from '../model/sourcePick'
 import { checkContours, checkSpots } from '../model/spotCheck'
 import { isPlaceholderStop } from '../sources/transit'
 import type { WindResult } from '../sources/wind'
@@ -148,8 +148,11 @@ export interface NgiiData {
   /** 도로경계 면 (인도 포함 도로 전체) */
   roads: Areal[]
   walks: Areal[]
-  /** 1:1,000 보도 중심선 + 폭(m) */
+  /** 1:1,000 보도 선 + 폭(m) */
+  /** 폭이 적힌 선 = 차도 쪽 연석선, 인도는 거기서 바깥으로 폭만큼 (export/walkBand.ts) */
   walkLines: { geom: Lines; width: number | null }[]
+  /** 1:5,000 보도를 쓸 때: 그 사이 바뀌지 않은 곳의 1:1,000 연석선 (보도 면의 차도 쪽 변을 맞추는 데만) */
+  kerbLines?: { geom: Lines; width: number | null }[]
   contours: { geom: Lines; z: number; major: boolean }[]
   spots: { lon: number; lat: number; z: number; benchmark?: string }[]
   /** 주변 자료와 맞지 않게 튀어 뺀 표고점 (model/spotCheck, 2026-12-03) — near = 주변 증거 끝 높이 */
@@ -724,6 +727,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
       roads: nfeats('ngii:road').filter((f) => isAreal(f.geometry)).map((f) => f.geometry as Areal),
       walks: nfeats('ngii:walk').filter((f) => isAreal(f.geometry)).map((f) => f.geometry as Areal),
       walkLines: lines('ngii:walkline').map((f) => ({ geom: f.geometry as Lines, width: num(f.properties.width) })),
+      kerbLines: oldKerbs(project, st).map((f) => ({ geom: f.geometry as Lines, width: num(f.properties.width) })),
       contours: contourChk.keep.map((f) => ({ geom: f.geometry as Lines, z: Number(f.properties.z), major: !!f.properties.major })),
       contoursDropped: contourChk.dropped,
       alt5000: (() => {

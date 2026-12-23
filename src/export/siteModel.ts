@@ -12,6 +12,7 @@ import type { Position } from 'geojson'
 import { inNgii, type DiagramData } from '../diagrams/data'
 import type { Areal } from '../lib/geo'
 import { utmkToWgs84, wgs84To5186, wgs84ToUtmk } from '../lib/proj'
+import { deckGaps, insideOf, joinKerbs, kerbFix, kerbsOfHd, missingBands, readWalkLines, restKerbs, walkBand } from './walkBand'
 import { buildTrees, MIX_SOURCE, type ModelTree, type TreeSrc } from './trees'
 import { fitSurvey, heightAt, insideRings, onRing, WALL_NEAR, wallBeside, withSurvey, type FitResult } from '../lib/surveyFit'
 import { terrainAround, terrainSourceLabel, terrainSourceNote, type TerrainGrid } from '../lib/terrain'
@@ -1305,6 +1306,11 @@ export async function buildSiteModel(
     .filter((q) => !zones.nearRamp(q.x, q.y))
   const linesOfGeom = (g: { type: string; coordinates: unknown }) =>
     (g.type === 'LineString' ? [g.coordinates as Position[]] : (g.coordinates as Position[][])).map((c) => c.map(f))
+  // 보도 선: 폭이 적힌 것은 차도 쪽 연석선 — 도로 면·다리에서 바깥 변이 폭만큼 떨어진 쪽이 인도 (walkBand.ts)
+  const bridgeAt = insideOf(deckSrc.filter((s) => s.deck === 'bridge').flatMap((s) => s.polys))
+  const pavedAt = insideOf([...roads, ...deckSrc.filter((s) => s.deck === 'bridge').flatMap((s) => s.polys)])
+  const readLines = (ws: { geom: { type: string; coordinates: unknown }; width: number | null }[]) => readWalkLines(ws.flatMap((w) => linesOfGeom(w.geom).map((pts) => ({ pts, width: w.width }))), pavedAt)
+  const walkRead = readLines(n ? n.walkLines : [])
   const shaped = grid
     ? shapeGround(grid, {
         X0,
@@ -1322,7 +1328,7 @@ export async function buildSiteModel(
         bankSlope: dm.bankSlope,
         soften: [...banks.flatMap((b) => b.polys), ...parks.flatMap((p) => p.polys)],
         softR: dm.groundSoft,
-        walks: n ? n.walkLines.flatMap((w) => linesOfGeom(w.geom).map((pts) => ({ pts, w: w.width && w.width > 0.5 && w.width < 15 ? w.width : 2 }))) : [],
+        walks: walkRead.centre,
         // 하천 둘레를 단으로 (2026-12-23 사용자 요청: 무작정 부드럽게 잇지 말고 제방 처리)
         river: n
           ? {
@@ -1378,9 +1384,8 @@ export async function buildSiteModel(
   const waterAt = waterAtFn(shaped?.water ?? null, z0)
   // 상판 높이: 정밀도로지도 노면 높이(지형과의 기준 차이를 뺀 것) → 둘레에서 이어지는 도로 높이 → 양 끝 땅
   // (다리 밑길의 면은 상판에 이어지는 도로가 아님)
-  const roadBoxes = roads.filter((p) => !underSet.has(p)).map((p) => ({ p, b: bboxOf(p.outer) }))
   const onUnder = (x: number, y: number) => bridgeSrc.some((s) => s.under?.some((u) => nearPath(u.pts, x, y).d < u.w / 2 + 1))
-  const onRoad = (x: number, y: number) => roadBoxes.some(({ p, b }) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && polyHas([x, y], p))
+  const onRoad = insideOf(roads.filter((p) => !underSet.has(p)))
   const hdOff = shaped?.stats.hdOffset
   // 고가 접속 경사로 알아보기용 옹벽 (모형 좌표)
   const deckWalls = n
@@ -1427,7 +1432,7 @@ export async function buildSiteModel(
       return polys
     }
   }
-  const walkNet = roadNet(n ? n.walkLines.flatMap((w) => linesOfGeom(w.geom)) : [])
+  const walkNet = roadNet(walkRead.centre.map((w) => w.pts))
   const laneLines = n ? n.centers.flatMap((c) => linesOfGeom(c.geom).map((l) => ({ l, w: c.width }))) : []
   const decks = buildDecks(deckSrc, zAt, {
     onRoad,
@@ -1453,7 +1458,7 @@ export async function buildSiteModel(
   /** 다리 밑을 파기 전 땅 높이 */
   const rawZ = sg ? groundZ({ g: { ...sg, z: sg.z.slice() }, X0, Y0, z0 }) : zAt
   // 다리 밑을 지나는 보도 (상판이 만들어진 뒤, 상판 높이와 견주어 고름)
-  const walkW = new Map(n ? n.walkLines.flatMap((w) => linesOfGeom(w.geom).map((l) => [l.map(String).join(), w.width && w.width > 0.5 && w.width < 15 ? w.width : 2] as const)) : [])
+  const walkW = new Map(walkRead.centre.map((w) => [w.pts.map(String).join(), w.w] as const))
   const besideZ = nextTo(decks, rawZ)
   for (const dk of decks) {
     if (dk.kind !== 'bridge') continue
@@ -1731,7 +1736,7 @@ export async function buildSiteModel(
     if (polys.length) parcels.push({ polys, name: p.jibun, pnu: p.pnu, jibun: p.jibun, jimok: p.jimok, onSite: p.onSite })
   }
 
-  // 보도: 면(1:5,000) + 1:1,000 보도 중심선을 폭만큼 넓힌 띠를 합침
+  // 보도: 면(1:5,000) + 1:1,000 연석선에서 바깥으로 폭만큼 낸 띠를 합침
   const walkStrips: Poly[] = []
   /** 다리 밑을 지나는 보도 띠 (위쪽 보도와 합치지 않음) */
   const lowStrips: Poly[] = []
@@ -1741,9 +1746,10 @@ export async function buildSiteModel(
   const onGreen = (x: number, y: number) => green.some(({ p, b }) => x > b[0] && x < b[2] && y > b[1] && y < b[3] && polyHas([x, y], p))
   const lowPaths = decks.flatMap((dk) => (dk.under ?? []).filter((u) => u.walk))
   if (n)
-    for (const w of n.walkLines) {
-      const width = w.width && w.width > 0.5 && w.width < 15 ? w.width : 2
-      for (const l of linesOfGeom(w.geom).flatMap((q) => clipLine(q, half + 5))) {
+    for (const [i, { pts: mid, w: width }] of walkRead.centre.entries()) {
+      // centre의 앞쪽은 연석선과 같은 차례
+      const kerb = walkRead.kerbs[i]
+      for (const l of clipLine(mid, half + 5)) {
         const d = densifyLine(l, 3)
         if (d.length < 2) continue
         const strip = (q: XY[]) => {
@@ -1773,27 +1779,98 @@ export async function buildSiteModel(
           }
           continue
         }
-        const p = strip(d)
-        if (!p) continue
-        if (lowPaths.some((u) => d.filter((q) => nearPath(u.pts, q[0], q[1]).d < 1).length > 2 && d.some((q) => bridgeSrc.some((s) => s.polys.some((r) => polyHas(q, r))) && nearPath(u.pts, q[0], q[1]).d < 1))) lowStrips.push(p)
-        else walkStrips.push(p)
+        const p = kerb ? null : strip(d)
+        if (!p && !kerb) continue
+        if (lowPaths.some((u) => d.filter((q) => nearPath(u.pts, q[0], q[1]).d < 1).length > 2 && d.some((q) => bridgeSrc.some((s) => s.polys.some((r) => polyHas(q, r))) && nearPath(u.pts, q[0], q[1]).d < 1))) lowStrips.push(...[p ?? strip(d)].filter((q): q is Poly => !!q))
+        else if (kerb)
+          for (const q of clipLine(kerb.pts, half + 5)) {
+            const band = walkBand({ pts: q, w: width }, pavedAt, bridgeAt)
+            if (band) walkStrips.push(band)
+          }
+        else if (p) walkStrips.push(p)
       }
     }
   const joinStrips = (strips: Poly[]): Poly[] => {
     if (strips.length < 2) return strips
     try {
-      const close = (r: XY[]) => [...r, r[0]]
-      const u = union(featureCollection(strips.map((p) => turfPolygon([close(p.outer), ...p.holes.map(close)]))))
-      if (!u) return strips
-      const g = u.geometry
-      return (g.type === 'Polygon' ? [g.coordinates] : g.coordinates).map((q) => toPoly(q.map((r) => r.map(([x, y]) => [x, y] as XY)))).filter((p): p is Poly => !!p)
+      // 변이 거의 겹쳐 실패하면 1mm, 1cm로 반올림해 다시 (sturdy)
+      return sturdy((t) => {
+        const u = union(featureCollection(strips.map(t)))
+        return u ? fromGeom(u.geometry) : strips
+      })
     } catch {
-      // 합치기에 실패하면 띠 그대로
-      return strips
+      // 한꺼번에 못 합치면 하나씩, 그래도 안 되는 것은 겹친 자리만 도려내 이어 붙임 (같은 높이로 겹치면 얼룩짐)
+      let all: Poly[] = []
+      for (const s of strips) {
+        const b = bboxOf(s.outer)
+        const [near, far] = [true, false].map((v) =>
+          all.filter((p) => {
+            const a = bboxOf(p.outer)
+            return (a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]) === v
+          }),
+        )
+        try {
+          all = [
+            ...far,
+            ...sturdy((t) => {
+              const u = near.length ? union(featureCollection([...near, s].map(t))) : null
+              return u ? fromGeom(u.geometry) : [...near, s]
+            }),
+          ]
+        } catch {
+          all = [...far, ...near, ...minus([s], near)]
+        }
+      }
+      return all
     }
   }
   const walkMerged = joinStrips(walkStrips)
-  const walks = n ? clipPolys([...n.walks.flatMap((g) => polysOf(g, f)), ...walkMerged], half) : []
+  // 차도 쪽 변을 연석 자리에 맞추고(정밀도로지도 → 없으면 1:1,000 연석선), 다리에서는 난간까지 (walkBand.ts)
+  const flies = decks.filter((dk) => dk.kind === 'overpass').flatMap((dk) => dk.polys)
+  const onOver = insideOf(flies)
+  const hdLines = (gs: { type: string; coordinates: unknown }[]) => gs.flatMap((g) => linesOfGeom(g).flatMap((q) => clipLine(q, half + 5)))
+  const hdKerbs = d.hd
+    ? kerbsOfHd(
+        d.hd.lanes.flatMap((l) => hdLines([l.geom]).map((pts) => ({ pts, kind: l.kind }))),
+        hdLines([...d.hd.barriers.filter((b) => !b.central).map((b) => b.geom), ...d.hd.borders]),
+      )
+    : []
+  // 1:5,000 보도를 쓸 때도 1:1,000 연석선을 봄: 두 지도가 0.7~2.5m 어긋난 곳은 1:1,000이 86~100% 맞음(정밀도로지도로 셈), 더 벌어지면 도로가 바뀐 곳
+  const oldKerbs = readLines(n?.kerbLines ?? []).kerbs.flatMap((k) => clipLine(k.pts, half + 5).map((pts) => ({ ...k, pts })))
+  const kerbs = [...hdKerbs, ...joinKerbs(restKerbs(hdKerbs, oldKerbs))].flatMap((k) => (flies.length ? keepLine(k.pts, 3, (x, y) => !onOver(x, y)).map((pts) => ({ ...k, pts })) : [k]))
+  /** 덧댈 조각을 닿는 인도에만 합침 */
+  const weave = (ps: Poly[], add: Poly[]): Poly[] => {
+    if (!add.length) return ps
+    const boxes = add.map((p) => bboxOf(p.outer))
+    const near = ps.map((p) => {
+      const b = bboxOf(p.outer)
+      return boxes.some((a) => a[0] < b[2] + 0.1 && a[2] > b[0] - 0.1 && a[1] < b[3] + 0.1 && a[3] > b[1] - 0.1)
+    })
+    return [...ps.filter((_, i) => !near[i]), ...joinStrips([...ps.filter((_, i) => near[i]), ...add])]
+  }
+  // 다리 밑을 지나는 인도는 다리 위 인도·연석과 따로 (합치면 상판 위로 올라옴)
+  const spansBridge = decks.filter((dk) => dk.kind === 'bridge')
+  const under = (p: Poly) => spansBridge.some((dk) => exitsBelow(p, dk, besideZ, 1.5))
+  const fitKerb = (ps: Poly[], low = false): Poly[] => {
+    if (!ps.length) return ps
+    const { cut, fill } = kerbFix(ps, low ? kerbs.flatMap((k) => keepLine(k.pts, 3, (x, y) => !bridgeAt(x, y)).map((pts) => ({ ...k, pts }))) : kerbs, 2.5, bridgeAt)
+    const at = weave(minus(ps, cut), fill)
+    if (low) return at
+    return weave(at, deckGaps(at, decks.filter((dk) => dk.kind === 'bridge').flatMap((dk) => dk.railSegs)))
+  }
+  const walkPolys = (n?.walks ?? [])
+    .flatMap((g) => polysOf(g, f))
+    .filter((p) => {
+      const b = bboxOf(p.outer)
+      return b[0] < half + 10 && b[2] > -half - 10 && b[1] < half + 10 && b[3] > -half - 10
+    })
+  // 1:5,000에 빠진 인도(좁은 인도, 다리 한쪽)는 1:1,000에서
+  const extra = [...walkMerged, ...missingBands(walkPolys.filter((p) => !under(p)), oldKerbs, pavedAt, bridgeAt)]
+  const level = (low: boolean) => {
+    const of = (ps: Poly[]) => ps.filter((p) => under(p) === low)
+    return fitKerb(weave(of(walkPolys), of(extra)), low)
+  }
+  const walks = n ? clipPolys([...level(false), ...level(true)], half) : []
   // 다리 밑 보도도 둔치를 아는 곳이면 산책로의 한 토막
   const isTrail = (p: Poly) => !!shaped && p.outer.filter(([x, y]) => shaped.stepped(x, y)).length * 2 > p.outer.length
   const trails = clipPolys(joinStrips([...trailStrips, ...lowStrips.filter(isTrail)]), half)
