@@ -173,3 +173,23 @@ test('고리 모양 램프의 한가운데는 고가 끝이 아님 (땅까지 �
   expect(dk.zTop(0, 40)).toBeGreaterThan(5.5)
   expect(dk.zTop(0, -199)).toBeLessThan(0.3)
 })
+
+test('본선 옆 램프는 교차로 앞에서, 폭이 벌어지기 전에 땅에 닿음 (2026-12-23 동운고가: 교차로 한가운데서 시작했음)', () => {
+  const poly = (outer: XY[]) => ({ polys: [{ outer, holes: [] }], name: '시험고가', kind: '고가차도', deck: 'overpass' as const, length: null, height: null })
+  // 남북 본선 옆에 붙은 램프 60m — 남쪽 끝 12m는 옆길과 합쳐지며 벌어짐. 그 24m 앞에 폭 20m 길이 가로지름
+  const main: XY[] = [[-8, -260], [8, -260], [8, 0], [-8, 0]]
+  const wide: XY[] = [[-8, 0], [14, 0], [14, 200], [-8, 200]]
+  const side: XY[] = [[8, 0], [8, -60], [19, -60], [14, -48], [14, 0]]
+  const lines: XY[][] = [[[11, 60], [11, -84]], [[-150, -84], [11, -84]], [[11, -84], [150, -84]], [[11, -84], [11, -200]]]
+  const decks = buildDecks([poly(main), poly(wide), poly(side)], () => 0, { lines, widths: new Map(lines.map((l, i) => [l, i === 1 || i === 2 ? 20 : 6])) })
+  const ramp = decks.filter((k) => k.part && k.polys.every((p) => p.outer.every(([x]) => x > 7)))
+  expect(ramp.length).toBeGreaterThan(0)
+  const low = Math.min(...ramp.flatMap((k) => k.polys.flatMap((p) => p.outer.map((q) => q[1]))))
+  // 가로지르는 길(-94 ~ -74) 앞, 벌어지는 자리(-48) 언저리에서 끝남
+  expect(low).toBeGreaterThan(-60.5)
+  const foot = deckAt(ramp, 11, low + 0.5)!
+  expect(foot.zTop(11, low + 0.5)).toBeLessThan(0.2)
+  // 경사는 차가 다닐 만큼 (평균 14% 안, 양 끝을 둥글려 가운데는 조금 더)
+  const at = (y: number) => deckAt(ramp, 11, y)!.zTop(11, y)
+  for (let y = low + 1; y < -4; y += 2) expect((at(y + 2) - at(y)) / 2, `y ${y}`).toBeLessThan(0.17)
+})

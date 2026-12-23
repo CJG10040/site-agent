@@ -11,6 +11,7 @@
 
 import { contours } from 'd3-contour'
 import type { TerrainGrid } from '../lib/terrain'
+import { inPoly } from './deckLevels'
 import { bermCells, chamfer, riverCells, riverGround, topCells, WIDE, type RiverGround, type RiverInput } from './riverGround'
 import { waterLevelFn, type WaterData } from './samplers'
 
@@ -112,6 +113,10 @@ function smoothRing(r: [number, number][]): [number, number][] {
     })
   return r
 }
+
+/** 길 위 표고점: 이만큼(m) 떨어진 길까지 높이를 맞추고, 이보다 크게 어긋나면 다른 층(지하차도·고가)의 것으로 봄 */
+const MARK_REACH = 60
+const MARK_MAX = 3
 
 function rankFilter(src: Float32Array, W: number, H: number, rad: number, mode: 1 | -1): Float32Array {
   const tmp = new Float32Array(W * H)
@@ -640,11 +645,49 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
       })
       cells.forEach((i, k) => (Z[i] = next[k]))
     }
+    // 길 위에 적힌 높이(표고점)는 지킴 (2026-12-23 사용자: "지금 도로인 곳까지 파여 있다"): 위에서 고르는 동안 다리 끝·천변 도로 쪽으로 끌려 1~2m 내려앉았음
+    // → 어긋난 만큼을 길로 이어진 데까지만 거리에 따라 나눠 되돌림 (벽 너머 나란한 길로는 안 번짐)
+    const marks = (inp.river?.spots ?? []).flatMap((p) => {
+      const [c, r] = [Math.round(colOf(p.x)), Math.round(rowOf(p.y))]
+      const i = r * W + c
+      if (c < 1 || r < 1 || c >= W - 1 || r >= H - 1 || !mRoad[i] || mW[i] || keep[i] <= 0 || !Number.isFinite(Z[i]) || Math.abs(p.z - Z[i]) > MARK_MAX || inp.river!.decks.some((q) => inPoly([p.x, p.y], q))) return []
+      const n = Math.round(MARK_REACH / cell)
+      const near: { j: number; w: number }[] = []
+      const seen = new Set([i])
+      let rim = [i]
+      for (let t = 0; rim.length && t <= n * 1.5; t++) {
+        const next: number[] = []
+        for (const j of rim) {
+          const d = Math.hypot((j % W) - c, Math.floor(j / W) - r) / n
+          if (d >= 1) continue
+          near.push({ j, w: (1 - d * d) ** 2 })
+          for (const k of [j - 1, j + 1, j - W, j + W])
+            if (k >= 0 && k < N && !seen.has(k) && mRoad[k] && !mW[k] && keep[k] > 0 && Number.isFinite(Z[k]) && between(j, k) < 0.5) {
+              seen.add(k)
+              next.push(k)
+            }
+        }
+        rim = next
+      }
+      return [{ i, z: p.z, near }]
+    })
+    for (let pass = 0; pass < 4 && marks.length; pass++) {
+      const sum = new Map<number, { s: number; w: number }>()
+      for (const { i, z, near } of marks) {
+        const off = z - Z[i]
+        for (const { j, w } of near) {
+          const o = sum.get(j) ?? { s: 0, w: 0 }
+          sum.set(j, { s: o.s + off * w, w: o.w + w })
+        }
+      }
+      for (const [j, o] of sum) Z[j] += o.s / Math.max(1, o.w)
+    }
     // 도로가 12%보다 가파르게 꺾인 데는 양쪽을 조금씩 옮겨 차가 다닐 비탈로 폄
     const steep = 0.12 * cell
     const lane = cells.flatMap((i) => [i + 1, i + W].flatMap((j) => (mRoad[i] && mRoad[j] && !mW[j] && keep[j] > 0 && between(i, j) < 0.5 ? [[i, j]] : [])))
     const fixed = new Uint8Array(N)
     cells.forEach((i, k) => (fixed[i] = held[k]))
+    for (const { i } of marks) fixed[i] = 1
     for (let t = 0; t < 200; t++) {
       let worst = 0
       for (const [i, j] of lane) {
