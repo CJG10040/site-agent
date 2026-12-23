@@ -13,6 +13,13 @@ const areaOf = (r: XY[]) => {
   return a / 2
 }
 
+/** 지형 격자의 점 위면 그 번호, 아니면 −1 */
+export function onCorner(t: Pick<ModelTerrain, 'cols' | 'rows' | 'x0' | 'y0' | 'cell'>, x: number, y: number): number {
+  const [c, r] = [Math.round((x - t.x0) / t.cell), Math.round((t.y0 - y) / t.cell)]
+  if (c < 0 || r < 0 || c >= t.cols || r >= t.rows) return -1
+  return Math.abs(t.x0 + c * t.cell - x) < 1e-4 && Math.abs(t.y0 - r * t.cell - y) < 1e-4 ? r * t.cols + c : -1
+}
+
 /** 고리를 반평면 ax + by ≤ c 로 자름 */
 export function cut(r: XY[], a: number, b: number, c: number): XY[] {
   const out: XY[] = []
@@ -32,7 +39,7 @@ export function cut(r: XY[], a: number, b: number, c: number): XY[] {
 const cutAll = (rs: XY[][], a: number, b: number, c: number) => rs.map((r) => cut(r, a, b, c)).filter((r) => r.length > 2 && Math.abs(areaOf(r)) > 1e-6)
 
 /** 면 → 지형 칸(북서–남동 대각선)대로 나눈 삼각형 (모두 반시계). 지형 밖 부분은 뺌 */
-export function gridTris(p: Poly, t: Pick<ModelTerrain, 'cols' | 'rows' | 'x0' | 'y0' | 'cell'>): { pts: XY[]; tris: number[] } {
+export function gridTris(p: Poly, t: Pick<ModelTerrain, 'cols' | 'rows' | 'x0' | 'y0' | 'cell' | 'patch'>): { pts: XY[]; tris: number[] } {
   const pts: XY[] = []
   const tris: number[] = []
   const ids = new Map<string, number>()
@@ -57,6 +64,13 @@ export function gridTris(p: Poly, t: Pick<ModelTerrain, 'cols' | 'rows' | 'x0' |
   const { x0, y0, cell } = t
   const X = (c: number) => x0 + c * cell
   const Y = (r: number) => y0 - r * cell
+  /** 석축·제방 선대로 다시 나눈 칸은 그 삼각형대로 (wallGround.ts) */
+  const bent = new Map<number, number>()
+  t.patch?.keys.forEach((k, i) => bent.set(k, i))
+  const bits = (i: number): XY[][] => {
+    const { at, xyz } = t.patch!
+    return Array.from({ length: at[i + 1] - at[i] }, (_, n) => (at[i] + n) * 9).map((k): XY[] => [[xyz[k], xyz[k + 1]], [xyz[k + 3], xyz[k + 4]], [xyz[k + 6], xyz[k + 7]]])
+  }
   const fill = (rs: XY[][]) => {
     if (!rs.length) return
     if (rs.length === 1) {
@@ -88,6 +102,11 @@ export function gridTris(p: Poly, t: Pick<ModelTerrain, 'cols' | 'rows' | 'x0' |
     if (a > (c1 - c0) * (r1 - r0) * cell * cell - 1e-5) {
       for (let r = r0; r < r1; r++)
         for (let c = c0; c < c1; c++) {
+          const n = bent.get(r * t.cols + c)
+          if (n !== undefined) {
+            for (const [a, b, d] of bits(n)) add(a, b, d)
+            continue
+          }
           add([X(c), Y(r)], [X(c), Y(r + 1)], [X(c + 1), Y(r + 1)])
           add([X(c), Y(r)], [X(c + 1), Y(r + 1)], [X(c + 1), Y(r)])
         }
@@ -98,6 +117,23 @@ export function gridTris(p: Poly, t: Pick<ModelTerrain, 'cols' | 'rows' | 'x0' |
       return outer.length > 2 && Math.abs(areaOf(outer)) > 1e-6 ? [outer, ...cutAll(rs.slice(1), na, nb, k)] : []
     }
     if (c1 - c0 === 1 && r1 - r0 === 1) {
+      const n = bent.get(r0 * t.cols + c0)
+      if (n !== undefined) {
+        for (const v of bits(n)) {
+          let q = rs
+          for (let e = 0; e < 3 && q.length; e++) {
+            // 변의 왼쪽만
+            const [a, b] = [v[e], v[(e + 1) % 3]]
+            const [na, nb] = [b[1] - a[1], -(b[0] - a[0])]
+            const L = Math.hypot(na, nb)
+            const k = (na * a[0] + nb * a[1]) / L
+            const outer = cut(q[0], na / L, nb / L, k)
+            q = outer.length > 2 && Math.abs(areaOf(outer)) > 1e-6 ? [outer, ...cutAll(q.slice(1), na / L, nb / L, k)] : []
+          }
+          fill(q)
+        }
+        return
+      }
       // 대각선 (X(c0), Y(r0)) – (X(c1), Y(r1)): 아래쪽은 dx + dy ≤ 0
       const k = X(c0) + Y(r0)
       fill(part(1, 1, k))

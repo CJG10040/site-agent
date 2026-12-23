@@ -87,7 +87,7 @@ describe('세는 방법', () => {
     const ground = filterModel(m, ['terrain'])
     expect(ground.siteGround).toBeTruthy()
     expect(sizeCountsOf(ground).soupV).toBeGreaterThan(0)
-    const terrainOnly = sizeCountsOf({ ...ground, siteGround: null })
+    const terrainOnly = sizeCountsOf({ ...ground, siteGround: null, terrain: { ...ground.terrain!, cut: undefined } })
     expect(terrainOnly.drapeV + terrainOnly.stripV + terrainOnly.soupV + terrainOnly.extr + terrainOnly.trees).toBe(0)
     expect(terrainOnly.gridV).toBeGreaterThan(0)
   })

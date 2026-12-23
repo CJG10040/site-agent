@@ -142,13 +142,22 @@ export function itemCounts(m: SiteModel): Record<ModelItem, number> {
   }
 }
 
+/** 벽을 끄면 벽면이 빠진 자리를 땅으로 메움 */
+function closed(m: SiteModel): SiteModel['terrain'] {
+  const t = m.terrain
+  if (!t?.cut || !m.wallFaces.length) return t
+  const tris = t.cut.tris.slice()
+  for (const w of m.wallFaces) for (const v of w.tris) tris.push(v)
+  return { ...t, cut: { ...t.cut, tris } }
+}
+
 /** 끈 항목을 비운 모형 (높이 함수 zAt은 그대로 — 남은 것을 땅에 얹을 때 씀) */
 export function filterModel(m: SiteModel, items: Iterable<string>): SiteModel {
   const on = new Set(items)
   const keep = <T>(id: ModelItem, v: T[]): T[] => (on.has(id) ? v : [])
   return {
     ...m,
-    terrain: on.has('terrain') ? m.terrain : null,
+    terrain: !on.has('terrain') ? null : on.has('walls') ? m.terrain : closed(m),
     siteGround: on.has('terrain') ? m.siteGround : null,
     // 지붕 모양을 끄면 평평한 매스 (파라펫 없음)
     buildings: keep('buildings', on.has('roofs') ? m.buildings : m.buildings.map((b) => ({ ...b, roof: null }))),

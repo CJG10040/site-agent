@@ -5,6 +5,7 @@
 
 import earcut from 'earcut'
 import { inPoly, type Poly, type XY } from './deckLevels'
+import type { GroundPatch } from './wallGround'
 
 /** 덩어리 두께: 가장 낮은 땅에서 아래로 (m) */
 export const SITE_DEPTH = 1
@@ -25,6 +26,10 @@ export interface SiteGround {
   rim: number[]
   /** 평평한 대지를 둘러싼 벽 (잘린 주변 땅 ~ 대지 바닥) */
   wall: number[]
+  /** 경계에 걸린 석축·옹벽 벽면의 대지 밖 조각 (구간 번호 → 삼각형) */
+  rimFace?: Map<number, number[]>
+  /** 대지 안 석축·옹벽 벽면 (평평하게 하면 없음) */
+  ownFace?: Map<number, number[]>
 }
 
 /** 안쪽·바깥쪽 면: 지형과 같은 칸의 높이와, 같은 보간의 높이 함수 */
@@ -84,8 +89,20 @@ export function insetPoly(p: Poly, d: number): Poly {
   return { outer: move(p.outer), holes: p.holes.map(move) }
 }
 
-/** 고리의 변마다, 지형 칸·대각선과 만나는 곳에서 끊은 점들 (벽 윗선이 잘린 땅과 꼭 맞게) */
-function onGrid(t: Grid, r: XY[]): XY[][] {
+/** 다시 나눈 칸의 삼각형 (칸 번호 → x,y,z 셋씩) */
+type Bent = Map<number, { v: [number, number, number][]; run: number }[]>
+function bentCells(p: GroundPatch | null | undefined): Bent {
+  const out: Bent = new Map()
+  p?.keys.forEach((key, i) => {
+    const o: { v: [number, number, number][]; run: number }[] = []
+    for (let n = p.at[i]; n < p.at[i + 1]; n++) o.push({ v: [0, 3, 6].map((k): [number, number, number] => [p.xyz[n * 9 + k], p.xyz[n * 9 + k + 1], p.xyz[n * 9 + k + 2]]), run: p.run[n] })
+    out.set(key, o)
+  })
+  return out
+}
+
+/** 고리의 변마다, 지형 칸·대각선(다시 나눈 칸은 그 삼각형)과 만나는 곳에서 끊은 점들 (벽 윗선이 잘린 땅과 꼭 맞게) */
+function onGrid(t: Grid, r: XY[], bent: Bent = new Map()): XY[][] {
   return r.map((a, i) => {
     const b = r[(i + 1) % r.length]
     const out: XY[] = []
@@ -101,6 +118,22 @@ function onGrid(t: Grid, r: XY[]): XY[][] {
       if (hi - lo < EPS) continue
       for (let v = Math.ceil(lo + EPS); v < hi - EPS; v++) ts.push((v - p[k]) / (q[k] - p[k]))
     }
+    if (bent.size) {
+      const [c0, c1] = [Math.floor(Math.min(p[0], q[0]) - EPS), Math.floor(Math.max(p[0], q[0]) + EPS)]
+      const [w0, w1] = [Math.floor(Math.min(p[1], q[1]) - EPS), Math.floor(Math.max(p[1], q[1]) + EPS)]
+      for (let w = w0; w <= w1; w++)
+        for (let c = c0; c <= c1; c++)
+          for (const { v } of (c >= 0 && c < t.cols && bent.get(w * t.cols + c)) || [])
+            for (let e = 0; e < 3; e++) {
+              const [m, n] = [v[e], v[(e + 1) % 3]]
+              const [rx, ry, sx, sy] = [b[0] - a[0], b[1] - a[1], n[0] - m[0], n[1] - m[1]]
+              const det = rx * sy - ry * sx
+              if (Math.abs(det) < 1e-9) continue
+              const u = ((m[0] - a[0]) * sy - (m[1] - a[1]) * sx) / det
+              const s = ((m[0] - a[0]) * ry - (m[1] - a[1]) * rx) / det
+              if (u > 0 && u < 1 && s > -1e-9 && s < 1 + 1e-9) ts.push(u)
+            }
+    }
     ts.sort((u, v) => u - v)
     const len = Math.hypot(b[0] - a[0], b[1] - a[1])
     let last = -1
@@ -111,6 +144,14 @@ function onGrid(t: Grid, r: XY[]): XY[][] {
     }
     return [...out, b]
   })
+}
+
+/** 삼각형 평면 위 높이 */
+function planeOf([[ax, ay, az], [bx, by, bz], [cx, cy, cz]]: [number, number, number][]): (x: number, y: number) => number {
+  const det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+  const gx = ((bz - az) * (cy - ay) - (cz - az) * (by - ay)) / det
+  const gy = ((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) / det
+  return (px, py) => az + gx * (px - ax) + gy * (py - ay)
 }
 
 /** 볼록한 조각을 선 ab로 둘로 */
@@ -220,12 +261,16 @@ function lid(p: Poly, z: number, up: boolean, out: number[]): void {
  * @param flat 평평하게 — 대지 바닥 = 높이 0
  * @param step 경계에 단이 있을 때 (실측 높이): 안쪽·바깥쪽 면의 높이 — 윗면은 안쪽, 밖 조각은 바깥쪽, 더 높은 바깥 땅과는 수직 벽으로
  */
-export function cutSite(t: Grid, site: Poly[], zAt: (x: number, y: number) => number, flat: boolean, step?: SiteStep | null): SiteGround | null {
+export function cutSite(t: Grid, site: Poly[], zAt: (x: number, y: number) => number, flat: boolean, step?: SiteStep | null, patch?: GroundPatch | null): SiteGround | null {
   const polys = site.map(tidy).filter((p): p is Poly => !!p)
   if (!polys.length) return null
   const W = t.cols - 1
   const H = t.rows - 1
   const skip = new Uint8Array(t.cols * t.rows)
+  const bent = bentCells(patch)
+  const rimFace = new Map<number, number[]>()
+  const ownFace = new Map<number, number[]>()
+  const into = (m: Map<number, number[]>, run: number) => m.get(run) ?? (m.set(run, []), m.get(run)!)
   const rings = polys.flatMap((p) => [p.outer, ...p.holes])
   // 경계선이 지나는 칸
   const lines = new Map<number, [XY, XY][]>()
@@ -266,6 +311,23 @@ export function cutSite(t: Grid, site: Poly[], zAt: (x: number, y: number) => nu
       const [x, y] = [t.x0 + c * t.cell, t.y0 - row * t.cell]
       const inside = !cut && within(x + t.cell / 2, y - t.cell / 2)
       if (!cut && !inside) continue
+      const own = bent.get(k)
+      if (own) {
+        // 석축·제방 선대로 나눈 칸: 그 삼각형들을 경계에서 자름
+        const bits = own.flatMap(({ v, run }) => {
+          let parts: XY[][] = [v.map((q) => [q[0], q[1]] as XY)]
+          for (const [a, b] of cut ?? []) if (passes(v.map((q) => [q[0], q[1]] as XY), a, b)) parts = parts.flatMap((p) => halve(p, a, b))
+          return parts.map((p) => ({ p, run, z: planeOf(v), own: inside || within(p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length) }))
+        })
+        if (!bits.some((b) => b.own)) continue
+        skip[k] = 3
+        for (const { p, run, z, own: mine } of bits) {
+          const p3 = p.map(([px, py]) => [px, py, z(px, py)])
+          const outs = [mine ? top : run >= 0 ? into(rimFace, run) : rim, ...(mine && run >= 0 ? [into(ownFace, run)] : [])]
+          for (const o of outs) for (let j = 1; j + 1 < p3.length; j++) o.push(...p3[0], ...p3[j], ...p3[j + 1])
+        }
+        continue
+      }
       const face = (z: Float32Array) => {
         const at = (dr: number, dc: number): [number, number, number] => [x + dc * t.cell, y - dr * t.cell, z[k + dr * t.cols + dc]]
         const [tl, tr, bl, br] = [at(0, 0), at(0, 1), at(1, 0), at(1, 1)]
@@ -288,16 +350,8 @@ export function cutSite(t: Grid, site: Poly[], zAt: (x: number, y: number) => nu
         const marks = parts.map((p) => within(p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length))
         if (!marks.some(Boolean)) return
         skip[k] |= bit
-        // 삼각형 평면 위 높이
-        const plane = (f: [number, number, number][]) => {
-          const [[ax, ay, az], [bx, by, bz], [cx, cy, cz]] = f
-          const det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
-          const gx = ((bz - az) * (cy - ay) - (cz - az) * (by - ay)) / det
-          const gy = ((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) / det
-          return (px: number, py: number) => az + gx * (px - ax) + gy * (py - ay)
-        }
-        const zin = plane(v)
-        const zout = outs ? plane(outs[half]) : zin
+        const zin = planeOf(v)
+        const zout = outs ? planeOf(outs[half]) : zin
         parts.forEach((p, i) => {
           const out = marks[i] ? top : rim
           const p3 = p.map(([px, py]) => [px, py, (marks[i] ? zin : zout)(px, py)])
@@ -310,7 +364,7 @@ export function cutSite(t: Grid, site: Poly[], zAt: (x: number, y: number) => nu
   const wall: number[] = []
   /** 변마다 세운 벽: 밑변은 곧게 한 번에(lo), 윗변은 지형을 따라 */
   const stand = (r: XY[], lo: number, hi: ((q: XY) => number) | null) => {
-    const edges = hi ? onGrid(t, r) : r.map((a, i) => [a, r[(i + 1) % r.length]])
+    const edges = hi ? onGrid(t, r, bent) : r.map((a, i) => [a, r[(i + 1) % r.length]])
     for (const e of edges) {
       const [a, b] = [e[0], e[e.length - 1]]
       const h = hi ?? (() => 0)
@@ -322,7 +376,7 @@ export function cutSite(t: Grid, site: Poly[], zAt: (x: number, y: number) => nu
   const fence = (lo: (q: XY) => number, hi: (q: XY) => number) => {
     for (const p of polys)
       for (const r of [p.outer, ...p.holes])
-        for (const e of onGrid(t, r))
+        for (const e of onGrid(t, r, bent))
           for (let k = 0; k + 1 < e.length; k++) {
             const [b, a] = [e[k], e[k + 1]]
             const [al, bl] = [lo(a), lo(b)]
@@ -360,7 +414,7 @@ export function cutSite(t: Grid, site: Poly[], zAt: (x: number, y: number) => nu
     if (step) fence((q) => step.zIn(q[0], q[1]), (q) => step.zOut(q[0], q[1]))
   }
   for (const p of polys) lid(p, bottom, false, side)
-  return { flat, bottom, polys, top, side, skip, rim, wall }
+  return { flat, bottom, polys, top, side, skip, rim, wall, ...(rimFace.size ? { rimFace } : {}), ...(ownFace.size && !flat ? { ownFace } : {}) }
 }
 
 /** 대지 안에서 가장 낮은 땅 (안쪽 1m 격자 + 경계 1m마다). 자료 없는 자리(NaN)는 건너뜀 */

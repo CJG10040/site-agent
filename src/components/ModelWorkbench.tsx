@@ -311,7 +311,7 @@ export default function ModelWorkbench({ page, views, data, baseName, meta, half
       const [{ textureJpeg, TEX_FILE }, { zipSync, strToU8 }] = await Promise.all([import('../export/textures'), import('fflate')])
       const set = materialSet(material)
       const files: Record<string, Uint8Array> = {}
-      if (set) for (const t of texturesOf(set, Object.values(LAYER_MAT) as MatId[])) files[TEX_FILE[t]] = await textureJpeg(t)
+      if (set) for (const t of texturesOf(set, [...(Object.values(LAYER_MAT) as MatId[]), 'stone'])) files[TEX_FILE[t]] = await textureJpeg(t)
       if (aerial) files[aerial.file] = aerial.bytes
       const readme = [
         '대지해석 에이전트 — 렌더 재질 무늬 이미지',

@@ -2,7 +2,7 @@
 // 한 장 = 실제 크기 tile m (renderMaterials.ts). 같은 씨앗으로 그려서 늘 같은 그림이 나온다.
 // 브라우저 캔버스로 그리고 JPEG로 담는다 (한 장 1024px, 약 0.2~0.5MB).
 
-export type TexId = 'asphalt' | 'asphaltRed' | 'paving' | 'pavingBump' | 'grass' | 'ground' | 'concrete'
+export type TexId = 'asphalt' | 'asphaltRed' | 'paving' | 'pavingBump' | 'grass' | 'ground' | 'concrete' | 'stone' | 'stoneBump'
 
 /** .3dm 안·ZIP 안 파일 이름 (렌더러가 한글 경로를 못 읽는 경우가 있어 영문) */
 export const TEX_FILE: Record<TexId, string> = {
@@ -13,6 +13,8 @@ export const TEX_FILE: Record<TexId, string> = {
   grass: 'SA_grass.jpg',
   ground: 'SA_ground.jpg',
   concrete: 'SA_concrete.jpg',
+  stone: 'SA_stone_wall.jpg',
+  stoneBump: 'SA_stone_wall_bump.jpg',
 }
 
 const SIZE = 1024
@@ -76,13 +78,13 @@ const smooth = (a: number, b: number, v: number) => {
 
 type Px = (x: number, y: number, i: number) => [number, number, number]
 
-function paint(fn: Px): ImageData {
-  const img = new ImageData(SIZE, SIZE)
+function paint(fn: Px, size = SIZE): ImageData {
+  const img = new ImageData(size, size)
   const d = img.data
-  for (let py = 0; py < SIZE; py++)
-    for (let px = 0; px < SIZE; px++) {
-      const i = py * SIZE + px
-      const [r, g, b] = fn(px / SIZE, py / SIZE, i)
+  for (let py = 0; py < size; py++)
+    for (let px = 0; px < size; px++) {
+      const i = py * size + px
+      const [r, g, b] = fn(px / size, py / size, i)
       d[i * 4] = clamp(r)
       d[i * 4 + 1] = clamp(g)
       d[i * 4 + 2] = clamp(b)
@@ -200,6 +202,61 @@ function concrete(seed: number): ImageData {
   })
 }
 
+/** 석축: 견치돌을 마름모로 엇갈려 쌓은 모양 (한 장 2.4m에 가로 6 × 엇갈린 12줄 = 돌 한 변 28cm쯤). 돌마다 크기·색이 조금씩 다르고 사이는 줄눈 */
+const STONES = 6
+function stonesOf(seed: number): (x: number, y: number) => { gap: number; tone: number; warm: number } {
+  const rand = mulberry32(seed)
+  const rows = STONES * 2
+  const at = Array.from({ length: rows * STONES }, (_, k) => {
+    const [r, c] = [Math.floor(k / STONES), k % STONES]
+    return { x: c + (r % 2) / 2 + (rand() - 0.5) * 0.2, y: r / 2 + (rand() - 0.5) * 0.14, tone: 0.84 + rand() * 0.28, warm: rand() - 0.5 }
+  })
+  return (x, y) => {
+    const [u, v] = [x * STONES, y * STONES]
+    let [d0, d1, best] = [Infinity, Infinity, at[0]]
+    const r0 = Math.floor(v * 2)
+    for (let r = r0 - 1; r <= r0 + 2; r++)
+      for (let c = Math.floor(u) - 1; c <= Math.floor(u) + 1; c++) {
+        const s = at[(((r % rows) + rows) % rows) * STONES + (((c % STONES) + STONES) % STONES)]
+        // 이음매를 넘어간 돌은 한 장만큼 옮겨 견줌
+        const [sx, sy] = [s.x + Math.floor(c / STONES) * STONES, s.y + Math.floor(r / rows) * STONES]
+        // 마름모 거리
+        const d = Math.abs(u - sx) + Math.abs(v - sy)
+        if (d < d0) {
+          d1 = d0
+          d0 = d
+          best = s
+        } else if (d < d1) d1 = d
+      }
+    return { gap: d1 - d0, tone: best.tone, warm: best.warm }
+  }
+}
+function stone(seed: number, size = SIZE): ImageData {
+  const near = stonesOf(seed)
+  const rand = mulberry32(seed + 1)
+  const fine = fbm(rand, 96, 2)
+  const mott = fbm(rand, 12, 3)
+  return paint((x, y) => {
+    const { gap, tone, warm } = near(x, y)
+    if (gap < 0.07) return [92, 89, 83]
+    const k = tone * (gap < 0.2 ? 0.8 + ((gap - 0.07) / 0.13) * 0.2 : 1) * (0.86 + 0.16 * fine(x, y) + 0.14 * (mott(x, y) - 0.2))
+    return [(158 + 10 * warm) * k, (152 + 4 * warm) * k, (141 - 6 * warm) * k]
+  }, size)
+}
+function stoneBump(seed: number): ImageData {
+  const near = stonesOf(seed)
+  const fine = fbm(mulberry32(seed + 2), 64, 2)
+  return paint((x, y) => {
+    const { gap } = near(x, y)
+    const v = gap < 0.07 ? 0 : Math.min(1, (gap - 0.07) / 0.35) * 190 + 50 * fine(x, y)
+    return [v, v, v]
+  })
+}
+
+/** 미리보기에 쓰는 석축 무늬 (한 장 2.4m, 작은 그림) */
+export const STONE_TILE = 2.4
+export const stoneImage = (size = 512): ImageData => stone(61, size)
+
 function draw(id: TexId): ImageData {
   switch (id) {
     case 'asphalt':
@@ -216,6 +273,10 @@ function draw(id: TexId): ImageData {
       return ground(41)
     case 'concrete':
       return concrete(51)
+    case 'stone':
+      return stone(61)
+    case 'stoneBump':
+      return stoneBump(61)
   }
 }
 
