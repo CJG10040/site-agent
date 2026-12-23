@@ -319,3 +319,15 @@ export function storedCategories(project: Project): Set<DataCategory> {
   for (const u of UNITS) if (stored(project, u) !== 'no') out.add(u.cat)
   return out
 }
+
+/** 대지·반경이 바뀐 뒤 받다가 실패해, 적용하면 전에 받은 것까지 비워질 묶음 (이어 쓸 수 있으면 없음) */
+export function wouldLose(project: Project, outcome: CollectOutcome): Set<DataCategory> {
+  const out = new Set<DataCategory>()
+  if (!project.collectedAt || sameScope(project, outcome.radiusM)) return out
+  for (const o of outcome.layers) {
+    const c = layerCategory(o.layer)
+    if (c && o.state === 'error' && project.collected[o.layer.id]) out.add(c)
+  }
+  for (const u of UNITS) if (u.got(outcome) === 'failed' && stored(project, u) !== 'no') out.add(u.cat)
+  return out
+}

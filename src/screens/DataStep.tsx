@@ -17,7 +17,7 @@ import { saveVersion } from '../model/db'
 import NgiiUpload, { type NgiiStatus } from '../components/NgiiUpload'
 import SourcePicker, { canPickSource } from '../components/SourcePicker'
 import { regrantFolder, useLocalData } from '../lib/localData'
-import { sameScope, storedCategories } from '../model/keepCollected'
+import { sameScope, storedCategories, wouldLose } from '../model/keepCollected'
 import { siteKey } from '../model/project'
 import type { Project } from '../model/types'
 import { ALL_CATEGORIES, DATA_CATEGORIES, type DataCategory, type KeyNeed } from '../sources/categories'
@@ -198,6 +198,20 @@ export default function DataStep(props: Props) {
           setProgress(p)
         },
       )
+      // 대지·반경을 바꾼 뒤 받다가 실패했으면 전의 자료가 비워지므로 적용하기 전에 물어봄 (같은 대지·반경이면 저절로 남음)
+      const lose = wouldLose(projectRef.current, outcome)
+      if (
+        lose.size &&
+        !window.confirm(
+          `받지 못한 자료가 있습니다: ${DATA_CATEGORIES.filter((c) => lose.has(c.id))
+            .map((c) => c.label)
+            .join(', ')}\n지금 적용하면 전에 받은 것까지 비워집니다.\n\n[확인] 받은 것만 적용\n[취소] 적용하지 않고 전의 자료 그대로 두기`,
+        )
+      ) {
+        setProgress(null)
+        setError('받지 못한 자료가 있어 적용하지 않았습니다. 전에 받은 자료가 그대로 있습니다 — 잠시 뒤 다시 수집해 보세요.')
+        return
+      }
       let after = null as Project | null
       // 모은 자료 정리·사실 카드: 단계 글을 먼저 그리고, 무거운 계산(도판 자료·가로 위요감·길 그래프)은 조각조각 미리 (2026-12-13 — 예전엔 한 번에 0.5초 멈춤)
       setPhase('apply')

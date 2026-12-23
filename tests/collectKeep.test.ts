@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest'
 import { siteBoundary } from '../src/lib/geo'
 import { applyCollection } from '../src/model/applyCollection'
 import { applyEnv } from '../src/model/applyEnv'
-import { sameScope, storedCategories } from '../src/model/keepCollected'
+import { sameScope, storedCategories, wouldLose } from '../src/model/keepCollected'
 import { createProject, siteKey } from '../src/model/project'
 import type { Project } from '../src/model/types'
 import { ALL_CATEGORIES, type DataCategory } from '../src/sources/categories'
@@ -221,6 +221,17 @@ describe('일부만 다시 수집', () => {
     expect(q.collectedSiteKey).not.toBe(siteKey(q.site))
     collect(q, outcomeOf(AGAIN, ['land']))
     expect(q.collected.LT_C_BLDGINFO).toBeUndefined()
+  })
+
+  test('반경을 바꿔 받다가 실패하면 비워질 자료를 알려 줌 (적용하기 전에 물어보려고)', () => {
+    const p = fullProject()
+    const failed = outcomeOf(AGAIN, ALL_CATEGORIES, ['buildings', 'stores'])
+    // 같은 반경이면 저절로 남으므로 물을 것이 없음
+    expect(wouldLose(p, failed).size).toBe(0)
+    p.site.radiusM = 500
+    expect([...wouldLose(p, { ...failed, radiusM: 500 })].sort()).toEqual(['buildings', 'stores'])
+    expect(wouldLose(p, { ...outcomeOf(AGAIN), radiusM: 500 }).size).toBe(0)
+    expect(wouldLose(createProject(), failed).size).toBe(0)
   })
 
   test('예전 방식(원 안)으로 받은 도형을 이어 쓰면 정사각형으로 받은 것으로 바꾸지 않음', () => {
