@@ -199,7 +199,7 @@ export interface RenderModelSettings {
   material?: 'tex' | 'flat' | 'white' | 'none'
   /** 지형 면에 브이월드 항공사진 입히기 */
   aerial?: boolean
-  /** 내 대지를 가장 낮은 땅 높이로 평평하게 (2026-12-23, 처음 꺼짐 — 바닥이 높이 0) */
+  /** 내 대지를 주변 땅과 맞닿은 경계에서 가장 낮은 높이로 평평하게 (2026-12-23, 처음 꺼짐 — 바닥이 높이 0) */
   siteFlat?: boolean
   /** 면 품질 단계 (2026-12-23) — 없으면 보통 */
   quality?: MeshQuality

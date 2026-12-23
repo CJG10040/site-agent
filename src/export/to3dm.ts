@@ -854,10 +854,15 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     }
     // 옹벽·석축 (wallGround.ts — 제방은 벽이 아니라 땅 비탈과 '제방 비탈' 레이어)
     for (const w of m.wallFaces) {
-      const user = { 종류: w.kind, '높이(m)': w.h === null ? '모름' : String(w.h) }
-      const label = `${w.kind}${w.h ? ` 높이 ${w.h}m` : ''}`
       const wm = newMesh()
       addTris(wm, w.tris)
+      // 다리 끝의 교대 (deckEnds.ts)는 상판·교각 레이어에
+      if (w.kind === '교대') {
+        addMeshObj(wm, m.decks.length ? 'bridgeDeck' : 'wall', '교대 벽면', { 종류: w.kind })
+        continue
+      }
+      const user = { 종류: w.kind, '높이(m)': w.h === null ? '모름' : String(w.h) }
+      const label = `${w.kind}${w.h ? ` 높이 ${w.h}m` : ''}`
       addMeshObj(wm, 'wall', `${label} 벽면`, user, undefined, w.sort === 'stone' ? 'stone' : undefined, w.uv)
       const cap = newMesh()
       addTris(cap, w.cap)
@@ -962,7 +967,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     // ── 1:1,000 수치지도·정밀도로지도 디테일 (15-F)
     if (m.crosswalks.length || m.marks.length || m.hdPaths.length || m.lanes.length || m.trees.length || m.fences.length || m.stops.length || m.lamps.length || m.curbs.length) await step('디테일 (차선·횡단보도·연석 등)', 0.56)
     // 보도·횡단보도·교통섬은 고가 위에 없음 → 고가 자리면 밑 땅에 (2026-12-22)
-    const below = belowAtFn(m.samp.decks, m.zAt)
+    const below = belowAtFn(m.samp.decks, m.zAt, m.samp.low)
     Z = below
     addRaised(m.hdPaths, 'hdPath', '보도 면 (15cm 단차)')
     // 횡단보도: 줄무늬 (줄무늬를 못 만든 것은 면 그대로)

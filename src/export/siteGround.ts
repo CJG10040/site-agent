@@ -1,7 +1,7 @@
 // 내 대지의 땅을 주변 지형에서 떼어 냄 (2026-12-23 사용자: "내 대지는 편집하기 편하게 분리해주면 좋겠어",
 // "내 필지 가장 낮은 레벨에 맞춰서 플랫하게 만드는 옵션도").
 //  - 지형 면을 대지 경계선에서 정확히 잘라 구멍을 내고, 대지는 밑면·옆면까지 막힌 덩어리로 따로 둠
-//  - 평평하게: 대지 안에서 가장 낮은 땅을 높이 0으로 삼아(siteModel) 고르게 하고, 더 높은 주변 땅과는 수직 벽으로 이음
+//  - 평평하게: 주변 땅과 맞닿은 경계에서 가장 낮은 곳을 높이 0으로 삼아(siteModel) 고르게 하고, 더 낮은 안쪽은 메우고, 더 높은 주변 땅과는 수직 벽으로 이음
 
 import earcut from 'earcut'
 import { inPoly, type Poly, type XY } from './deckLevels'
@@ -387,7 +387,8 @@ export function cutSite(t: Grid, site: Poly[], zAt: (x: number, y: number) => nu
           }
   }
   /** 경계 바로 밖에서 가장 낮은 땅 — 덩어리 옆면이 거기까지 내려가 옹벽 면이 됨 */
-  const outLow = step ? Math.min(...rings.flatMap((r) => onGrid(t, r).flat().map((q) => step.zOut(q[0], q[1])))) : Infinity
+  const outAt = step?.zOut ?? (flat ? zAt : null)
+  const outLow = outAt ? rings.reduce((s, r) => onGrid(t, r, bent).reduce((v, e) => e.reduce((w, q) => Math.min(w, outAt(q[0], q[1])), v), s), Infinity) : Infinity
   let bottom: number
   if (flat) {
     bottom = Math.min(0, outLow) - SITE_DEPTH
@@ -417,26 +418,34 @@ export function cutSite(t: Grid, site: Poly[], zAt: (x: number, y: number) => nu
   return { flat, bottom, polys, top, side, skip, rim, wall, ...(rimFace.size ? { rimFace } : {}), ...(ownFace.size && !flat ? { ownFace } : {}) }
 }
 
-/** 대지 안에서 가장 낮은 땅 (안쪽 1m 격자 + 경계 1m마다). 자료 없는 자리(NaN)는 건너뜀 */
-export function lowestIn(site: Poly[], zAt: (x: number, y: number) => number): number | null {
+/** 경계 바로 바깥도 내 대지인지 보는 거리 (m) */
+const BESIDE = 0.5
+
+/**
+ * 주변 땅과 맞닿은 대지 경계에서 가장 낮은 땅 (25cm마다). 자료 없는 자리(NaN)는 건너뜀
+ *  - 대지 안쪽은 보지 않음: 한가운데가 꺼져 있으면 대지 전체가 둘레보다 낮게 파였음 (2026-12-23 사용자)
+ *  - 양쪽이 모두 내 대지인 선(필지 사이에 남은 가는 틈, 맞붙은 두 덩이 사이)도 안쪽으로 봄
+ */
+export function lowestEdge(site: Poly[], zAt: (x: number, y: number) => number): number | null {
   let low = Infinity
-  const see = (x: number, y: number) => {
-    const z = zAt(x, y)
-    if (z < low) low = z
-  }
-  for (const p of site) {
+  const mine = (x: number, y: number) => site.some((p) => inPoly([x, y], p))
+  /** 정말 바깥인지 (폭 50cm가 안 되는 틈은 안쪽) */
+  const out = (x: number, y: number) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([u, v]) => !mine(x + (u * BESIDE) / 2, y + (v * BESIDE) / 2))
+  for (const p of site)
     for (const r of [p.outer, ...p.holes])
       for (let i = 0; i < r.length; i++) {
         const [a, b] = [r[i], r[(i + 1) % r.length]]
-        const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1])))
-        for (let k = 0; k < n; k++) see(a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n)
+        const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
+        const L = Math.hypot(dx, dy)
+        if (L < 1e-6) continue
+        const [ox, oy] = [(-dy / L) * BESIDE, (dx / L) * BESIDE]
+        const n = Math.ceil(L / 0.25)
+        for (let k = 0; k <= n; k++) {
+          const [x, y] = [a[0] + (dx * k) / n, a[1] + (dy * k) / n]
+          const z = zAt(x, y)
+          if (z < low && (out(x + ox, y + oy) || out(x - ox, y - oy))) low = z
+        }
       }
-    const xs = p.outer.map((q) => q[0])
-    const ys = p.outer.map((q) => q[1])
-    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
-    const step = Math.max(1, Math.sqrt(((x1 - x0) * (y1 - y0)) / 40000))
-    for (let x = x0 + step / 2; x < x1; x += step) for (let y = y0 + step / 2; y < y1; y += step) if (inPoly([x, y], p)) see(x, y)
-  }
   return Number.isFinite(low) ? low : null
 }
 

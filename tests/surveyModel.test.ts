@@ -159,7 +159,18 @@ describe('3D 모형', () => {
     const map = await modelOf(n, null, 2)
     expect(Math.abs(elevAt(m, 0, -17) - elevAt(map, 0, -17))).toBeLessThan(0.3)
   })
-  test('평평하게: 잰 값 가운데 가장 낮은 높이가 0', async () => {
+  test('평평하게: 안쪽에서 잰 낮은 값이 아니라 경계 높이가 0', async () => {
+    const all = CORNERS.map(([x, y], i) => point(`c${i}`, x, y, 18 + i * 0.3))
+    const m = await modelOf(land(), abs([...all, point('pit', 0, 0, 14)]), 2, true)
+    expect(m.origin.elev).toBeCloseTo(18, 5)
+    // 안쪽만 쟀으면 거기에 맞춘 땅의 경계
+    const one = abs([point('pit', 0, 0, 14)])
+    const [was, flat] = [await modelOf(land(), one, 2), await modelOf(land(), one, 2, true)]
+    const edge = Math.min(...CORNERS.flatMap(([x, y], i) => Array.from({ length: 41 }, (_, k) => elevAt(was, x + ((CORNERS[(i + 1) % 4][0] - x) * k) / 40, y + ((CORNERS[(i + 1) % 4][1] - y) * k) / 40))))
+    expect(edge).toBeGreaterThan(14.3)
+    expect(flat.origin.elev).toBeCloseTo(edge, 1)
+  })
+  test('평평하게: 경계에서 잰 값 가운데 가장 낮은 높이가 0', async () => {
     const m = await modelOf(land(), PLAIN, 2, true)
     expect(m.origin.elev).toBeCloseTo(17.2, 5)
     expect(m.zAt(0, 0)).toBe(0)

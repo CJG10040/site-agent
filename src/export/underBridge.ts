@@ -185,6 +185,89 @@ export function clearPiers(dk: Deck, zAt: (x: number, y: number) => number): voi
   })
 }
 
+/** 밑길에 딸린 차로로 볼 가장 먼 자리 (m, 길 가운데에서) */
+const SPLIT = 15
+/** 갈라진 차로 사이 섬 (m) */
+const ISLE = 5
+
+/**
+ * 밑길과 나란히 다리 밑으로 들어가는 옆 차로 (2026-12-23 제2광천교: 1:5,000 지도는 밑길을 섬 양쪽 두 갈래로 그리는데, 한 갈래만 낮춰 다른 갈래가 다리 앞에 흙더미로 남았음).
+ * 10m 넘게 나란히 가서 다리 가장자리에 닿는데 거기가 상판보다 1.2m 넘게 낮거나, 상판 쪽이 인도로 막힌 차도 = 다리 밑으로 들어가는 길
+ * (1:5,000 등고선은 그 차로를 상판 높이로 보아 높이만으로는 모름. 상판으로 올라가는 옆길은 다리 위 차도와 바로 이어짐).
+ * @param lid 그 자리 상판 윗면 (다리 밖은 null)
+ * @returns 자리마다 [왼쪽, 오른쪽]으로 같이 낮출 반 폭 (없으면 0)
+ */
+export function splitLanes(
+  pts: XY[],
+  half: number,
+  lid: (x: number, y: number) => number | null,
+  zAt: (x: number, y: number) => number,
+  onRoad: (x: number, y: number) => boolean,
+  onWalk: (x: number, y: number) => boolean,
+): [Float32Array, Float32Array] {
+  const n = pts.length
+  const out: [Float32Array, Float32Array] = [new Float32Array(n), new Float32Array(n)]
+  const inn = pts.map((p) => lid(p[0], p[1]) !== null)
+  const at = (i: number, o: number): XY => {
+    const [a, b] = [pts[Math.max(0, i - 3)], pts[Math.min(n - 1, i + 3)]]
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+    return [pts[i][0] - ((b[1] - a[1]) / L) * o, pts[i][1] + ((b[0] - a[0]) / L) * o]
+  }
+  for (let e = 0; e + 1 < n; e++) {
+    if (inn[e] === inn[e + 1]) continue
+    const step = inn[e] ? 1 : -1
+    const edge = inn[e] ? e : e + 1
+    for (const s of [0, 1] as const) {
+      let last = half
+      for (let o = half + 0.5; o <= SPLIT && o - last <= ISLE; o += 0.5) {
+        const side = s ? -1 : 1
+        let top: number | null = null
+        /** 가장자리 안쪽 5m의 인도 */
+        let walk = 0
+        const run: number[] = []
+        // (비스듬히 지나가면 다리 가장자리가 옆으로 갈수록 앞뒤로 밀림)
+        for (let i = edge - step * SPLIT; (i - edge) * step <= NEAR; i += step) {
+          if (i < 0 || i >= n) continue
+          const [x, y] = at(i, side * o)
+          const t = lid(x, y)
+          if (t !== null) {
+            top = t
+            walk = onWalk(x, y) ? 5 : walk - 1
+            run.length = 0
+          } else if (top !== null) {
+            if (!onRoad(x, y)) break
+            run.push(i)
+          }
+        }
+        if (top === null || run.length < 10) continue
+        const q = at(run[2], side * o)
+        const h = zAt(...at(run[9], side * o))
+        // 고치기 전부터 밑길보다 1m 넘게 높으면 위쪽의 다른 길 (광천1교 앞 네거리)
+        let bank = Math.abs(zAt(...pts[run[9]]) - h) > 1
+        for (let m = last; m < o; m += 0.5) bank ||= zAt(...at(run[9], side * m)) > h + 1
+        // 상판에 닿는 길, 층이 다르거나 사이가 둑으로 막힌 다른 길은 그대로
+        if ((walk <= 0 && top - zAt(q[0], q[1]) < 1.2) || bank) continue
+        last = o
+        // 다리 밑으로 조금 더
+        for (let k = -6; k < run.length; k++) {
+          const i = k < 0 ? run[0] + step * k : run[k]
+          if (i >= 0 && i < n) out[s][i] = Math.max(out[s][i], o)
+        }
+      }
+    }
+  }
+  return out
+}
+
+/** 밑길 가운데에서 떨어진 거리와, 그 자리에서 밑길로 볼 반 폭 (옆 차로까지) */
+export function underHalf(u: UnderRoad, x: number, y: number): { d: number; i: number; half: number } {
+  const { d, i } = nearPath(u.pts, x, y)
+  if (!u.side) return { d, i, half: u.w / 2 }
+  const [p, a, b] = [u.pts[i], u.pts[Math.max(0, i - 1)], u.pts[Math.min(u.pts.length - 1, i + 1)]]
+  const left = (b[0] - a[0]) * (y - p[1]) - (b[1] - a[1]) * (x - p[0]) > 0
+  return { d, i, half: Math.max(u.w / 2, u.side[left ? 0 : 1][i]) }
+}
+
 /** 밑길을 따라 땅을 고름: 다리 밑은 양쪽 땅을 곧게 잇되 상판 밑에 지나다닐 높이를 비우고, 밖은 10%로 원래 땅까지 (sg를 바로 고침, 해발 높이) */
 export function underGround(
   sg: TerrainGrid,
@@ -199,8 +282,6 @@ export function underGround(
   /** 높이를 아는 하천 둔치 — 밑길을 낮출 때 옆 둔치도 같이 완만하게 낮춰 도랑이 생기지 않게 */
   berm: (x: number, y: number) => boolean = () => false,
 ): void {
-  /** 위쪽 길과 그 옆 인도 자리 (밑길 비탈에 끌려 내려가지 않게) */
-  const upper = (x: number, y: number) => onRoad(x, y) || [0, 1, 2, 3, 4, 5, 6, 7].some((k) => onRoad(x + 3 * Math.cos((k * Math.PI) / 4), y + 3 * Math.sin((k * Math.PI) / 4)))
   // 밑길이 나란한 다리 여럿 밑을 지날 수 있어, 덮는 다리를 모두 봄
   const bridges = decks.filter((q) => q.kind === 'bridge')
   const cover = (x: number, y: number) => deckAt(bridges, x, y)
@@ -231,6 +312,7 @@ export function underGround(
       to = Math.min(u.pts.length - 1, to + 10)
     }
     u.pts = u.pts.slice(from, to + 1)
+    if (u.side) u.side = [u.side[0].slice(from, to + 1), u.side[1].slice(from, to + 1)]
     const { pts } = u
     const cap = ceil.slice(from, to + 1)
     const n = pts.length
@@ -280,15 +362,24 @@ export function underGround(
       const t = Math.min(1, Math.min(i, n - 1 - i) / 10)
       z[i] = was[i] + (z[i] - was[i]) * t * t * (3 - 2 * t)
     }
-    const flat = u.w / 2 + 1
+    // 면 밖 여유: 5m 칸에서는 옆 칸의 비탈이 면 안까지 반 칸 끌려 들어와 길 귀퉁이가 뾰족하게 솟았음 (2026-12-23 제2광천교)
+    const rim = Math.max(1, sg.cell * 0.6)
+    const flat = u.w / 2 + rim
     const own = faces(u).map((p) => ({ p, b: boxOf([p]) }))
-    /** 밑길 면에서 떨어진 거리 (면이 폭보다 넓게 벌어진 곳까지 평평하게) */
+    const upRoad = (x: number, y: number) => {
+      if (!u.side || !onRoad(x, y)) return onRoad(x, y)
+      const { d, half } = underHalf(u, x, y)
+      return half <= u.w / 2 || d > half + 0.5
+    }
+    /** 위쪽 길과 그 옆 인도 자리 (밑길 비탈에 끌려 내려가지 않게) */
+    const upper = (x: number, y: number) => upRoad(x, y) || [0, 1, 2, 3, 4, 5, 6, 7].some((k) => upRoad(x + 3 * Math.cos((k * Math.PI) / 4), y + 3 * Math.sin((k * Math.PI) / 4)))
+    /** 밑길 면에서 떨어진 거리 (면이 폭보다 넓게 벌어진 곳·갈라진 차로까지 평평하게) */
     const off = (x: number, y: number, d: number) => {
-      let e = Math.max(0, d - flat)
+      let e = Math.max(0, d - (u.side ? underHalf(u, x, y).half + rim : flat))
       for (const { p, b } of own) {
         if (!e) break
         if (x < b[0] - e || x > b[2] + e || y < b[1] - e || y > b[3] + e) continue
-        e = inPoly([x, y], p) ? 0 : Math.min(e, Math.max(0, edgeDist(p.outer, x, y) - 1))
+        e = inPoly([x, y], p) ? 0 : Math.min(e, Math.max(0, edgeDist(p.outer, x, y) - rim))
       }
       return e
     }

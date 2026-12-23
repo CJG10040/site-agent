@@ -56,10 +56,10 @@ export function RenderSettings({ rs, onChange, counts, hasKey, half, fine, disab
           <>
             <label className="check-row small">
               <input type="checkbox" checked={!!rs.siteFlat} disabled={disabled} onChange={(e) => onChange({ ...rs, siteFlat: e.target.checked })} />
-              가장 낮은 높이로 평평하게
+              경계에서 가장 낮은 높이로 평평하게
             </label>
             <p className="muted small">
-              대지에서 가장 낮은 땅이 높이 0이 되고, 더 높은 주변 땅과는 수직 벽으로 이어집니다. 도판·분석의 땅은 바뀌지 않습니다.
+              주변 땅과 맞닿은 경계에서 가장 낮은 곳이 높이 0이 됩니다. 안쪽이 그보다 낮으면 메우고, 더 높은 주변 땅과는 수직 벽으로 이어집니다. 도판·분석의 땅은 바뀌지 않습니다.
             </p>
             <p className="muted small">대지 땅은 늘 주변 지형과 따로 된 덩어리로 들어갑니다 — 라이노에서 '내 대지 땅' 레이어만 골라 고치면 됩니다.</p>
           </>

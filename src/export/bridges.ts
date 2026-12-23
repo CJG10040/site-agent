@@ -44,6 +44,8 @@ export interface UnderRoad {
   w: number
   /** 보도 */
   walk?: boolean
+  /** 나란히 다리 밑으로 들어가는 옆 차로까지의 반 폭: 자리마다 [왼쪽, 오른쪽] (0 = 없음, underBridge.splitLanes) */
+  side?: [Float32Array, Float32Array]
 }
 
 export interface Deck {
@@ -781,6 +783,72 @@ export function evenDeck(s: Extract<DeckZSpec, { t: 'idw' }>, polys: Poly[], bbo
   return { t: 'grid', x0, y0, cell, W, H, z }
 }
 
+/** 상판을 고르는 폭 (m) — 이만한 거리의 울퉁불퉁함은 폄 */
+const CALM = 5
+/**
+ * 상판 윗면을 매끈하게 (2026-12-23 제2광천교 끝: 노면 높이 점과 둘레 도로 점이 20~30cm씩 달라 상판이 물결치고, 위에 얹은 교통섬을 뚫고 나왔음).
+ * 칸마다 둘레 칸들에 맞춘 기울어진 평면의 높이로 — 고른 경사와 굽은 상판은 그대로 남음. 물 위 여유는 지킴. 이미 매끈하면(4cm 안) 손대지 않음
+ */
+export function calmDeck(s: DeckZSpec, polys: Poly[], bbox: [number, number, number, number], zAt: (x: number, y: number) => number, wet: { x: number; y: number; z: number }[] = []): DeckZSpec {
+  const f = deckZFn(s, zAt)
+  const [w0, h0] = [bbox[2] - bbox[0], bbox[3] - bbox[1]]
+  const cell = Math.max(1, Math.min(3, Math.sqrt((w0 * h0) / 20000)))
+  const [x0, y0] = [bbox[0] - 2 * cell, bbox[1] - 2 * cell]
+  const [W, H] = [Math.ceil(w0 / cell) + 4, Math.ceil(h0 / cell) + 4]
+  const was = new Float32Array(W * H)
+  const on = new Uint8Array(W * H)
+  for (let r = 0; r < H; r++)
+    for (let c = 0; c < W; c++) {
+      const [x, y] = [x0 + (c + 0.5) * cell, y0 + (r + 0.5) * cell]
+      if (!polys.some((p) => inPoly([x, y], p))) continue
+      on[r * W + c] = 1
+      was[r * W + c] = f(x, y)
+    }
+  const R = Math.ceil((2.4 * CALM) / cell)
+  const ring: { a: number; b: number; w: number }[] = []
+  for (let b = -R; b <= R; b++) for (let a = -R; a <= R; a++) if (a * a + b * b <= R * R) ring.push({ a, b, w: Math.exp(-((a * a + b * b) * cell * cell) / (2 * CALM * CALM)) })
+  const z = was.slice()
+  let most = 0
+  // 상판 둘레 두 칸 바깥까지 (가장자리에서도 고르게 읽히게)
+  for (let r = 0; r < H; r++)
+    for (let c = 0; c < W; c++) {
+      const i = r * W + c
+      let [n, m, sa, sb, saa, sab, sbb, sz, saz, sbz] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+      for (const { a, b, w } of ring) {
+        const [p, q] = [c + a, r + b]
+        if (p < 0 || q < 0 || p >= W || q >= H || !on[q * W + p]) continue
+        const v = was[q * W + p]
+        n++
+        m += w
+        sa += w * a
+        sb += w * b
+        saa += w * a * a
+        sab += w * a * b
+        sbb += w * b * b
+        sz += w * v
+        saz += w * a * v
+        sbz += w * b * v
+      }
+      if (!n) {
+        z[i] = NaN
+        continue
+      }
+      // 평면 z = z0 + g·a + h·b 의 가운데 값
+      const det = m * (saa * sbb - sab * sab) - sa * (sa * sbb - sab * sb) + sb * (sa * sab - saa * sb)
+      const v = n > 5 && Math.abs(det) > 1e-6 * m * m * m ? (sz * (saa * sbb - sab * sab) - sa * (saz * sbb - sab * sbz) + sb * (saz * sab - saa * sbz)) / det : sz / m
+      z[i] = v
+      if (on[i]) most = Math.max(most, Math.abs(v - was[i]))
+    }
+  if (most < 0.04) return s
+  if (wet.length)
+    for (let i = 0; i < z.length; i++)
+      if (on[i]) for (const w of wet) z[i] = Math.max(z[i], w.z - 0.08 * Math.hypot(x0 + ((i % W) + 0.5) * cell - w.x, y0 + (Math.floor(i / W) + 0.5) * cell - w.y))
+  // 멀리 떨어진 빈 칸은 가까운 높이로 (읽을 일은 없음)
+  const some = z.find((v) => Number.isFinite(v)) ?? 0
+  for (let i = 0; i < z.length; i++) if (!Number.isFinite(z[i])) z[i] = some
+  return { t: 'grid', x0, y0, cell, W, H, z }
+}
+
 /** 둘레 여덟 칸 (같은 층 안에서) */
 function around(n: number, W: number, H: number): number[] {
   const i = n % (W * H)
@@ -1259,6 +1327,7 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
       // 상판 위 실측: 위 층(고가·다리 위) 노면 높이가 있으면 그것, 없으면 한 층뿐인 노면 높이 (밑으로 길이 지나면 아래 층이라 쓰면 안 됨)
       const upper = (opts.hdDeck ?? []).filter((p) => inside(p.x, p.y))
       for (const p of upper.length ? upper : (opts.hd ?? []).filter((p) => inside(p.x, p.y))) conn.push(p)
+      const known0 = [...conn]
       if (opts.onRoad) {
         const ring: { x: number; y: number; z: number }[] = []
         for (const p of s.polys) {
@@ -1319,11 +1388,14 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
             if (w !== null) wet.push({ x, y, z: w + dm.clearance + d.thick })
           }
       }
+      const overWater = [...wet]
       // 밑길 여유 (2026-12-23 제2광천교 사진: 천변 도로가 둔치와 같은 높이로 다리 밑을 지남): 둔치 높이를 아는 곳에서는
       // 이어지는 도로에서 6%로 올라갈 수 있는 데까지 상판을 들어 밑길 위를 비움 — 모자란 만큼만 땅을 낮춤(underGround)
       if (opts.known && conn.length) {
         const known = opts.known
         const lift = (x: number, y: number, room: number) => {
+          // (노면 높이를 아는 데는 그 높이가 맞음 — 들면 5m 간격으로 울퉁불퉁해졌음, 제2광천교)
+          if (known0.some((q) => Math.hypot(q.x - x, q.y - y) < 12)) return
           const cap = conn.reduce((h, q) => Math.min(h, q.z + LIFT * Math.hypot(q.x - x, q.y - y)), Infinity)
           wet.push({ x, y, z: Math.min(cap, zAt(x, y) + room + d.thick) })
         }
@@ -1332,7 +1404,7 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
         for (const l of opts.walks ?? [])
           for (const { p } of alongLine(l, 3)) if (inside(p[0], p[1]) && known(p[0], p[1]) && est(p[0], p[1]) - d.thick - zAt(p[0], p[1]) > 1) lift(p[0], p[1], ROOM.walk)
       }
-      zSpec = evenDeck({ t: 'idw', conn, wet }, s.polys, bboxOf(s.polys), zAt)
+      zSpec = calmDeck(evenDeck({ t: 'idw', conn, wet }, s.polys, bboxOf(s.polys), zAt), s.polys, bboxOf(s.polys), zAt, overWater)
     } else if (s.slope) {
       // 본선 옆 램프: 머리는 본선 높이, 끝은 땅 (옹벽 사이 경사로로 이어지면 옹벽 높이)
       const { from, tip, dir, L: len, W: hw } = s.slope
@@ -1511,7 +1583,16 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
         const len0 = Math.hypot(b0[0] - a0[0], b0[1] - a0[1])
         if (len0 < 0.5) continue
         const e: XY = [(b0[0] - a0[0]) / len0, (b0[1] - a0[1]) / len0]
-        if (!over && Math.abs(e[0] * dk.u[0] + e[1] * dk.u[1]) < 0.7) continue
+        // 긴 축과 비스듬한 변: 굽은 가장자리처럼 바깥이 비었고 10m 안에 이어지는 길이 없을 때만 (2026-12-23 제2광천교: 굽은 데서 난간이 뚝 끊겼음)
+        if (!over && Math.abs(e[0] * dk.u[0] + e[1] * dk.u[1]) < 0.7) {
+          const m0: XY = [(a0[0] + b0[0]) / 2, (a0[1] + b0[1]) / 2]
+          const z0 = dk.zTop(m0[0], m0[1])
+          const free = [1.5, 3, 6, 10].every((d) => {
+            const [x, y] = [m0[0] + e[1] * d, m0[1] - e[0] * d]
+            return z0 - zAt(x, y) > 1.5 || (d > 3 && !opts.onRoad?.(x, y))
+          })
+          if (!free) continue
+        }
         const mid: XY = [(a0[0] + b0[0]) / 2, (a0[1] + b0[1]) / 2]
         if (over && tips.some((t) => Math.hypot(mid[0] - t.tip[0], mid[1] - t.tip[1]) < t.width && Math.abs(e[0] * t.dir[0] + e[1] * t.dir[1]) < 0.7)) continue
         if (over && opts.half && (Math.abs(mid[0]) > opts.half - 1 || Math.abs(mid[1]) > opts.half - 1)) continue
@@ -1569,12 +1650,19 @@ export function roadAtFn(decks: Deck[], zAt: (x: number, y: number) => number): 
   }
 }
 
-/** 고가 위에는 없는 것(횡단보도·보도·교통섬·정류장·신호등)의 높이: 다리 위면 상판 윗면, 고가 자리면 밑 땅 (2026-12-22) */
-export const belowAtFn = (decks: Deck[], zAt: (x: number, y: number) => number) =>
-  roadAtFn(
+/**
+ * 고가 위에는 없는 것(횡단보도·보도·교통섬·정류장·신호등)의 높이: 다리 위면 상판 윗면, 고가 자리면 밑 땅 (2026-12-22).
+ * low = 다리 밑에 있는 횡단보도·교통섬 자리 — 거기는 땅 (2026-12-23 무진교: 다리 밑 횡단보도가 반은 상판, 반은 땅에 붙어 천처럼 늘어졌음)
+ */
+export function belowAtFn(decks: Deck[], zAt: (x: number, y: number) => number, low: Poly[] = []): (x: number, y: number) => number {
+  const at = roadAtFn(
     decks.filter((d) => d.kind === 'bridge'),
     zAt,
   )
+  if (!low.length) return at
+  const boxes = low.map((p) => ({ p, b: bboxOf([p]) }))
+  return (x, y) => (boxes.some(({ p, b }) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && inPoly([x, y], p)) ? zAt(x, y) : at(x, y))
+}
 
 /** 선 위 2m마다 그 자리를 덮는 고가들과, 가까운 고가 변과 얼마나 나란한지 (cos) */
 function alongDecks(decks: Deck[], pts: XY[]): { len: number; on: { d: Deck; cos: number }[] }[] {
