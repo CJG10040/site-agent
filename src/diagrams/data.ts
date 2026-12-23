@@ -168,7 +168,7 @@ export interface NgiiData {
   safety: { geom: Areal; kind: string }[]
   stops: { lon: number; lat: number; name: string; use: string }[]
   trees: { lon: number; lat: number; kind: string; species: string; h: number | null }[]
-  fences: { geom: Lines; kind: string }[]
+  fences: { geom: Lines; kind: string; material?: string }[]
   lamps: { lon: number; lat: number; kind: string }[]
   /** 하천 (2026-11-16): water = 실폭하천(물 흐르는 면), bank = 하천경계(제방 사이, 둔치 포함), lake = 호수·저수지, '' = 예전에 올려 모름 */
   water: { geom: Areal; kind: 'water' | 'bank' | 'lake' | '' }[]
@@ -756,7 +756,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
         const h = num(p.h)
         return { lon: c[0], lat: c[1], kind: str(p.kind), species: str(p.species), h: h && h > 0 ? h : null }
       }),
-      fences: lines('ngii:fence').map((f) => ({ geom: f.geometry as Lines, kind: str(f.properties.kind) })),
+      fences: lines('ngii:fence').map((f) => ({ geom: f.geometry as Lines, kind: str(f.properties.kind), material: str(f.properties.material) })),
       lamps: pts('ngii:lamp').map(({ c, p }) => ({ lon: c[0], lat: c[1], kind: str(p.kind) })),
       water: nfeats('ngii:water')
         .filter((f) => isAreal(f.geometry))

@@ -17,6 +17,8 @@ import { belowAtFn, deckZ, lineZ, markZ, pieceZ, railZ, underRoadZ } from './bri
 import { TREE_SPLIT } from './modelQuality'
 import { deckTris } from './bridgeMesh'
 import { BANK_LIFT, gridTris, onCorner } from './drape'
+import { FENCE_LAYER, fenceMesh, fenceSort } from './fenceShape'
+import { roadFaces } from './groundCover'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import { RAIL_KIND_LABEL } from '../lib/rail'
 import { HEIGHT_GRADE_LABEL, type HeightGrade } from '../lib/heightRule'
@@ -101,8 +103,15 @@ export const LAYERS: LayerDef[] = [
   { key: 'crosswalk', name: '횡단보도 (줄무늬 45cm 칠·45cm 빔)', color: [245, 245, 245], parent: 'detail' },
   { key: 'island', name: '교통섬 (차도보다 15cm 높게 어림)', color: [200, 196, 186], parent: 'detail' },
   { key: 'safetyPaint', name: '안전지대 표시 (노란 테두리·빗금)', color: [240, 190, 40], parent: 'detail' },
-  { key: 'schoolZone', name: '어린이보호구역 (적색 포장)', color: [185, 70, 60], parent: 'detail' },
-  { key: 'fence', name: '담장·가드레일 (높이 어림 담장 1.5m·가드레일 0.8m)', color: [170, 160, 150], parent: 'detail' },
+  { key: 'schoolZone', name: '어린이보호구역 (적색 포장)', color: [138, 80, 73], parent: 'detail' },
+  // 2026-12-23 담장·철책을 종류별로 (fenceShape.ts)
+  { key: 'fence', name: '담장 (높이 1.5m 어림)', color: [170, 160, 150], parent: 'detail' },
+  { key: 'fencePanel', name: '판자담 (높이 1.8m 어림)', color: [163, 171, 174], parent: 'detail' },
+  { key: 'fenceIron', name: '철책·가드펜스 (높이 철책 1.5m·가드펜스 1.1m 어림)', color: [213, 216, 218], parent: 'detail' },
+  { key: 'fenceWood', name: '울타리 (높이 1.1m 어림)', color: [148, 113, 79], parent: 'detail' },
+  { key: 'guardrail', name: '가드레일 (수치지도, 높이 0.8m 어림)', color: [201, 204, 208], parent: 'detail' },
+  { key: 'noiseWall', name: '소음방지벽 (높이 3m 어림)', color: [147, 165, 171], parent: 'detail' },
+  { key: 'gatePost', name: '문주 (높이 2m 어림)', color: [167, 159, 147], parent: 'detail' },
   { key: 'laneWhite', name: '차선 (흰색, 폭 15cm 면)', color: [250, 250, 250], parent: 'detail' },
   { key: 'laneYellow', name: '차선 (황색·중앙선, 폭 15cm 면)', color: [240, 190, 40], parent: 'detail' },
   { key: 'laneBlue', name: '차선 (청색·버스, 폭 15cm 면)', color: [60, 110, 220], parent: 'detail' },
@@ -138,7 +147,13 @@ export const DIM_LAYER_NAME: Record<string, (d: ModelDims) => string> = {
   lamp: (d) => `가로등 (높이 어림 ${mStr(d.lampH)}m, 팔은 도로 쪽)`,
   crosswalk: (d) => `횡단보도 (줄무늬 ${cmStr(d.zebraBar)}cm 칠·${cmStr(d.zebraGap)}cm 빔)`,
   island: (d) => `교통섬 (차도보다 ${cmStr(d.curbH)}cm 높게 어림)`,
-  fence: (d) => `담장·가드레일 (높이 어림 담장 ${mStr(d.fenceWall)}m·가드레일 ${mStr(d.fenceGuard)}m)`,
+  fence: (d) => `담장 (높이 ${mStr(d.fenceWall)}m 어림)`,
+  fencePanel: (d) => `판자담 (높이 ${mStr(d.fencePanel)}m 어림)`,
+  fenceIron: (d) => `철책·가드펜스 (높이 철책 ${mStr(d.fenceIron)}m·가드펜스 ${mStr(d.fencePed)}m 어림)`,
+  fenceWood: (d) => `울타리 (높이 ${mStr(d.fenceWood)}m 어림)`,
+  guardrail: (d) => `가드레일 (수치지도, 높이 ${mStr(d.fenceGuard)}m 어림)`,
+  noiseWall: (d) => `소음방지벽 (높이 ${mStr(d.fenceNoise)}m 어림)`,
+  gatePost: (d) => `문주 (높이 ${mStr(d.gateH)}m 어림)`,
   laneWhite: (d) => `차선 (흰색, 폭 ${cmStr(d.laneW)}cm 면)`,
   laneYellow: (d) => `차선 (황색·중앙선, 폭 ${cmStr(d.laneW)}cm 면)`,
   laneBlue: (d) => `차선 (청색·버스, 폭 ${cmStr(d.laneW)}cm 면)`,
@@ -385,7 +400,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
         island: m.safety.some((s) => s.kind === 'island'),
         safetyPaint: m.safety.some((s) => s.kind === 'painted'),
         schoolZone: m.safety.some((s) => s.kind === 'school'),
-        fence: m.fences.length > 0,
+        ...Object.fromEntries(Object.values(FENCE_LAYER).map((k) => [k, m.fences.some((w) => !w.old && FENCE_LAYER[fenceSort(w.kind, w.material)] === k)])),
         laneWhite: m.lanes.some((l) => l.color === 'white'),
         laneYellow: m.lanes.some((l) => l.color === 'yellow'),
         laneBlue: m.lanes.some((l) => l.color === 'blue'),
@@ -417,7 +432,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
             : def.key === 'design'
               ? `설계안 ${m.design?.name ?? ''} (올린 매스)`
               : def.key === 'bldgSite'
-                ? '대지 안 기존 건물 (분석에서 뺌 — 켜서 참고)'
+                ? '대지 안 기존 건물·담장 (분석에서 뺌 — 켜서 참고)'
                 : (DIM_LAYER_NAME[def.key]?.(m.dims) ?? def.name)
       L.color = { r: def.color[0], g: def.color[1], b: def.color[2], a: 255 }
       // 대지 안 기존 건물은 꺼 둠 (설계는 빈 대지에서 시작)
@@ -854,20 +869,21 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     // ── 도로·필지·공원·하천·대지
     await step('도로·필지·하천', 0.42)
     // 도로 면은 매끈하게 다듬은 땅 위 (groundShape.ts), 다리·고가 위 조각은 그 상판 높이로
-    drapedMesh(m.roads, 'roadSurf', '도로 면', 0.08)
+    const face = roadFaces(m)
+    drapedMesh(face.roads, 'roadSurf', '도로 면', 0.08)
     // 고가 밑도 도로 (상판 위 도로 면과 따로)
     for (const d of m.decks) {
       if (d.kind !== 'overpass') continue
       Z = underRoadZ(d, m.zAt)
-      drapedMesh(d.polys, 'roadSurf', '고가 밑 도로 면', 0.08)
+      drapedMesh(face.under(d), 'roadSurf', '고가 밑 도로 면', 0.08)
       Z = m.zAt
-      drapedMesh(d.skirt ?? [], 'roadSurf', '고가 옆 도로 면', 0.08)
+      drapedMesh(face.skirt(d), 'roadSurf', '고가 옆 도로 면', 0.08)
     }
     Z = m.zAt
     addRaised(m.walks, 'walk', '인도 (15cm 단차)')
     for (const o of m.roadsOnDeck) {
       Z = (x, y) => deckZ(o.deck, x, y)
-      drapedMesh([o.poly], 'roadSurf', `도로 면 (${o.deck.name || o.deck.sub} 위)`, 0.08, deckOpts(m))
+      drapedMesh(face.onDeck(o), 'roadSurf', `도로 면 (${o.deck.name || o.deck.sub} 위)`, 0.08, deckOpts(m))
     }
     for (const o of m.walksOnDeck) {
       Z = (x, y) => deckZ(o.deck, x, y)
@@ -1008,8 +1024,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       m.safety.filter((s) => s.kind === 'school').map((s) => s.poly),
       'schoolZone',
       '어린이보호구역 적색 포장',
-      R + 0.015,
-      thin,
+      R,
     )
     Z = m.roadAt
     // 연석: 폭 20cm 띠 (윗면 + 양옆)
@@ -1038,27 +1053,18 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       const key = color === 'yellow' ? 'laneYellow' : color === 'blue' ? 'laneBlue' : 'laneWhite'
       addMeshObj(mb, key, `차선 ${ls.length}줄`)
     }
-    // 담장·가드레일: 선을 따라 세운 얇은 면
+    // 담장·철책: 종류별 모양 (fenceShape.ts), 한 줄 = 메시 하나. 대지를 비우며 헌 것은 옛 건물과 같은 꺼진 레이어로
     for (const w of m.fences) {
-      const hgt = /가드|펜스|레일/.test(w.kind) ? m.dims.fenceGuard : m.dims.fenceWall
-      const pts = densify(w.pts, 3, false)
-      if (pts.length < 2) continue
-      const mesh = new rhino.Mesh()
-      const vs = mesh.vertices()
-      const fs = mesh.faces()
-      const zOf = railZ(m.samp.decks, w, m.zAt)
-      for (const [x, y] of pts) {
-        const z = zOf(x, y)
-        vs.add(x, y, z)
-        vs.add(x, y, z + hgt)
-      }
-      for (let i = 0; i + 1 < pts.length; i++) fs.addQuadFace(2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1)
-      mesh.normals().computeNormals()
-      addUV(mesh, 'fence')
-      const at = attrs('fence', w.kind)
-      objs.addMesh(mesh, at)
-      free(mesh)
-      free(at)
+      const { v, q } = fenceMesh(w, m.dims, railZ(m.samp.decks, w, m.zAt))
+      if (!q.length) continue
+      const mb = newMesh()
+      for (let i = 0; i < v.length; i += 3) mb.vs.add(v[i], v[i + 1], v[i + 2])
+      for (let i = 0; i < q.length; i += 4)
+        if (q[i + 2] === q[i + 3]) mb.fs.addTriFace(q[i], q[i + 1], q[i + 2])
+        else mb.fs.addQuadFace(q[i], q[i + 1], q[i + 2], q[i + 3])
+      const sort = fenceSort(w.kind, w.material)
+      const mat: MatId | undefined = sort === 'block' ? 'concrete' : sort === 'panel' && w.material === '나무' ? 'wood' : undefined
+      addMeshObj(mb, w.old ? 'bldgSite' : FENCE_LAYER[sort], w.material ? `${w.kind} (${w.material})` : w.kind, {}, undefined, w.old ? 'fence' : mat)
     }
     // 15-E 나무: 모양 3가지(원뿔형·넓은형·둥근형)를 높이 10m 블록으로 정의하고, 나무마다 그 블록을 (위치, h/10배)로 놓음
     if (m.trees.length) {

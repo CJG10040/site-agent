@@ -14,9 +14,23 @@ import { TREE_SPLIT } from './modelQuality'
 import { gridNormals, slopeNormal, soften } from './softNormals'
 import { deckTris } from './bridgeMesh'
 import { BANK_LIFT, gridTris } from './drape'
+import { fenceMesh, fenceSort, type FenceSort } from './fenceShape'
+import { roadFaces } from './groundCover'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import type { PreviewItem, PreviewMat, PreviewSpec } from './previewMesh'
 
+/** 담장·철책 종류별 색 (fenceShape.ts) */
+const FENCE_COLOR: Record<FenceSort, string> = {
+  wall: '#b9b1a5',
+  panel: '#a3abae',
+  iron: '#d5d8da',
+  guard: '#d5d8da',
+  wood: '#94714f',
+  rail: '#c9ccd0',
+  block: '#bdbab3',
+  noise: '#93a5ab',
+  gate: '#a79f93',
+}
 const TREE_COLOR: Record<TreeShape, string> = { cone: '#5c8c4c', broad: '#6f9d5a', round: '#82ad66' }
 import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxes, poleBoxes, ribbon, ringMid, ringParts, shelterBoxes, signalBoxes, signPanels, type Box, type SignColor } from './streetDetail'
 
@@ -50,7 +64,6 @@ const COLORS = {
   deckRoad: '#bdbab3',
   contour: '#a9865c',
   wall: '#6f6a64',
-  fence: '#b9b1a5',
   curb: '#808080',
   site: '#d63a2f',
   laneWhite: '#ffffff',
@@ -64,7 +77,8 @@ const COLORS = {
   lampHead: '#ece6cf',
   island: '#cfcac0',
   hatch: '#e8b923',
-  school: '#b9483c',
+  /** 적색 포장: 검은 아스팔트 위 붉은 칠 — 항공사진에서 잰 붉은 기(옆 아스팔트의 1.4~1.9배)에 맞춤 (2026-12-23) */
+  school: '#8a5049',
   pole: '#8d8f91',
   signal: '#262626',
   barrier: '#c9ccd0',
@@ -214,17 +228,18 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   Z = (x, y) => m.waterAt(x, y) ?? m.zAt(x, y)
   layer(m.rivers.flatMap((a) => a.polys), COLORS.river, 0, '하천 물')
   Z = m.zAt
+  const face = roadFaces(m)
   {
     const out: number[] = []
     const soft: number[] = []
-    drapedPolys(m.roads, 0.08, ground, out, soft)
+    drapedPolys(face.roads, 0.08, ground, out, soft)
     // 고가 밑도 도로
     for (const d of m.decks) {
       if (d.kind !== 'overpass') continue
       Z = underRoadZ(d, m.zAt)
-      drapedPolys(d.polys, 0.08, ground, out, soft)
+      drapedPolys(face.under(d), 0.08, ground, out, soft)
       Z = m.zAt
-      drapedPolys(d.skirt ?? [], 0.08, ground, out, soft)
+      drapedPolys(face.skirt(d), 0.08, ground, out, soft)
     }
     Z = m.zAt
     addMesh(out, COLORS.road, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, '도로 면', soft)
@@ -235,7 +250,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     const soft: number[] = []
     for (const o of m.roadsOnDeck) {
       Z = (x, y) => deckZ(o.deck, x, y)
-      drapedPolys([o.poly], 0.08, deckOpts(m), out, soft)
+      drapedPolys(face.onDeck(o), 0.08, deckOpts(m), out, soft)
     }
     Z = m.zAt
     addMesh(out, COLORS.deckRoad, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, '도로 면 (다리·고가 위)', soft)
@@ -362,9 +377,8 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   layer(
     m.safety.filter((s) => s.kind === 'school').map((s) => s.poly),
     COLORS.school,
-    R + 0.015,
+    R,
     '어린이보호구역',
-    thin,
   )
   Z = m.roadAt
   {
@@ -468,24 +482,19 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     addMesh(tris, '#e68c28', { side: DOUBLE }, '법규_가능영역')
   }
 
-  // ── 담장·가드레일 (세운 면)
+  // ── 담장·철책 (종류별 모양 — fenceShape.ts). 대지를 비우며 헌 것은 옛 건물처럼 뺌
   {
-    const out: number[] = []
-    const was = Z
+    const by = new Map<FenceSort, number[]>()
     for (const w of m.fences) {
-      Z = railZ(m.samp.decks, w, m.zAt)
-      const h = /가드|펜스|레일/.test(w.kind) ? m.dims.fenceGuard : m.dims.fenceWall
-      const d = densify(w.pts, 3, false)
-      for (let i = 0; i + 1 < d.length; i++) {
-        const [x1, y1] = d[i]
-        const [x2, y2] = d[i + 1]
-        const z1 = z(x1, y1)
-        const z2 = z(x2, y2)
-        out.push(x1, y1, z1, x2, y2, z2, x2, y2, z2 + h, x1, y1, z1, x2, y2, z2 + h, x1, y1, z1 + h)
-      }
+      if (w.old) continue
+      const sort = fenceSort(w.kind, w.material)
+      const out = by.get(sort) ?? []
+      by.set(sort, out)
+      const { v, q } = fenceMesh(w, m.dims, railZ(m.samp.decks, w, m.zAt))
+      for (let i = 0; i < q.length; i += 4)
+        for (const k of q[i + 2] === q[i + 3] ? [q[i], q[i + 1], q[i + 2]] : [q[i], q[i + 1], q[i + 2], q[i], q[i + 2], q[i + 3]]) out.push(v[3 * k], v[3 * k + 1], v[3 * k + 2])
     }
-    Z = was
-    addMesh(out, COLORS.fence, { side: DOUBLE }, '담장·가드레일')
+    for (const [sort, out] of by) addMesh(out, FENCE_COLOR[sort], { side: DOUBLE }, `담장 ${sort}`)
   }
 
   // ── 선: 등고선·옹벽·연석·차선·대지 경계

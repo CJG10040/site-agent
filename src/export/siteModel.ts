@@ -26,6 +26,7 @@ import { bandPoly, bendGround, cellsOnRings, copingTris, faceUv, onBand, patchZ,
 import { roadNet, underPaths } from './roadNet'
 import { splitZone } from './floodplain'
 import { minus } from './groundCover'
+import { splitAtSite, wellInside } from './siteClear'
 import { cutSite, insetPoly, lineOutside, lowestIn, type SiteGround } from './siteGround'
 import { clearPiers, covers, exitsBelow, nearPath, underGround, underStrips, underSurfaces, underWalks } from './underBridge'
 import type { RailKind } from '../lib/rail'
@@ -135,6 +136,8 @@ export interface SiteModel {
   parcels: ModelParcel[]
   /** 도로 면: 수치지도 도로경계 면(올린 도엽 안)을 합친 것 + 그 밖은 도로중심선을 폭만큼 넓혀 합친 것 */
   roads: Poly[]
+  /** 적색 포장(어린이보호구역) 자리를 뺀 도로 면 (groundCover.roadFaces) — 적색 포장이 있을 때만 */
+  roadsPlain?: Poly[]
   roadSource: 'map' | 'centerline' | 'mixed'
   roadCenters: { pts: XY[]; width: number | null }[]
   parks: ModelArea[]
@@ -152,7 +155,7 @@ export interface SiteModel {
   /** 다리·고가 상판 (2026-11-16) */
   decks: Deck[]
   /** 상판 위에 놓인 도로 면·인도 (그 상판 높이로 얹음) — roads·walks에서 빼 둔 조각 */
-  roadsOnDeck: { poly: Poly; deck: Deck }[]
+  roadsOnDeck: { poly: Poly; deck: Deck; plain?: Poly[] }[]
   walksOnDeck: { poly: Poly; deck: Deck }[]
   /** 땅 다듬기 결과 (groundShape.ts) */
   shapeInfo: { roadCells: number; waterCells: number; hdCells: number; hdOffset: number | null; pads: number; padsSkipped: number } | null
@@ -197,8 +200,8 @@ export interface SiteModel {
   bumps: Poly[]
   /** 지하주차장 출입구 (2026-12-03): 경사로 자리를 어두운 면으로 표시 — 땅은 매끈하게 두고 (lib/structures) */
   garages: Poly[]
-  /** 담장·가드레일: deck = 올라선 상판(samp.decks 번호, 없으면 땅) */
-  fences: { pts: XY[]; kind: string; deck?: number }[]
+  /** 담장·철책·가드레일 (모양은 fenceShape.ts): deck = 올라선 상판(samp.decks 번호, 없으면 땅), old = 대지를 비우며 헌 것(꺼진 레이어로) */
+  fences: { pts: XY[]; kind: string; material?: string; deck?: number; old?: true }[]
   /** 철도 선로 (2026-12-03): 2m 간격 점 + 점마다 바닥 높이 z(철교 위는 상판 윗면, 그 밖은 땅을 앞뒤 약 16m로 고른 높이) — 자갈 둑·레일은 railMesh */
   rails: ModelRail[]
   /** 승강장: 윗면 top = 가까운 선로 바닥 + 자갈 둑 + 레일 + 승강장 높이(어림), 밑 bottom = 땅 */
@@ -1798,7 +1801,9 @@ export async function buildSiteModel(
   const minor = n
     ? n.minor.flatMap((g) => polysOf(g, f)).filter((p) => {
         const o = p.outer
-        return inSquare([o.reduce((s, q) => s + q[0], 0) / o.length, o.reduce((s, q) => s + q[1], 0) / o.length])
+        const c: XY = [o.reduce((s, q) => s + q[0], 0) / o.length, o.reduce((s, q) => s + q[1], 0) / o.length]
+        // 대지 안 가건물·지붕 구조물은 옛 건물처럼 비움
+        return inSquare(c) && !sitePolys.some((s) => polyHas(c, s))
       })
     : []
   const cutfill = n ? n.cutfill.flatMap((w) => linesOfGeom(w.geom).flatMap((l) => clipLine(l, half)).map((pts) => ({ pts, kind: w.kind, top: w.top }))) : []
@@ -1842,7 +1847,7 @@ export async function buildSiteModel(
   const lamps = n
     ? n.lamps.flatMap((t) => {
         const xy = ptIn(t.lon, t.lat)
-        return xy ? [{ x: xy[0], y: xy[1], toRoad: towards(xy[0], xy[1], 30)?.toRoad ?? null }] : []
+        return xy && !wellInside(sitePolys, xy[0], xy[1]) ? [{ x: xy[0], y: xy[1], toRoad: towards(xy[0], xy[1], 30)?.toRoad ?? null }] : []
       })
     : []
   const cw1000 = n ? clipPolys(n.crosswalks.flatMap((g) => polysOf(g, f)), half) : []
@@ -1866,12 +1871,15 @@ export async function buildSiteModel(
     const c: XY = [o.reduce((s, p) => s + p[0], 0) / o.length, o.reduce((s, p) => s + p[1], 0) / o.length]
     return zebraStripes(cw, dirs.near(c[0], c[1], 30)?.dir ?? null, dm)
   })
-  const safety = n
+  const safeZones = n
     ? n.safety.flatMap((s) => {
         const kind: 'island' | 'painted' | 'school' = /교통섬/.test(s.kind) ? 'island' : /어린이/.test(s.kind) ? 'school' : 'painted'
         return clipPolys(polysOf(s.geom, f), half).map((poly) => ({ poly, kind }))
       })
     : []
+  // 적색 포장: 옆 도엽과 겹쳐 두 번 그려진 것은 하나로
+  const reds = joinStrips(safeZones.filter((s) => s.kind === 'school').map((s) => s.poly))
+  const safety: SiteModel['safety'] = [...safeZones.filter((s) => s.kind !== 'school'), ...reds.map((poly) => ({ poly, kind: 'school' as const }))]
   const hatch = safety.filter((s) => s.kind === 'painted').flatMap((s) => hatchStripes(s.poly, dm))
 
   // ── 정밀도로지도 신호등·표지판·지주·방호시설·과속방지턱 (2026-11-13)
@@ -1945,8 +1953,28 @@ export async function buildSiteModel(
   const poles = [...poleMap.values()].filter((p) => inSquare([p.x, p.y])).map((p) => ({ ...p, kinds: [...p.kinds] }))
   const barriers = hdd ? hdd.barriers.flatMap((b) => linesOfGeom(b.geom).flatMap((q) => clipLine(q, half)).flatMap((l) => railPieces(decks, l)).map((q) => ({ ...q, central: b.central }))) : []
   const bumps = hdd ? clipPolys(hdd.bumps.flatMap((g) => polysOf(g, f)), half) : []
-  const garages = n ? clipPolys(n.garages.flatMap((g) => garageRings(g.geom, f).map((outer) => ({ outer, holes: [] }))), half) : []
-  const fences = n ? n.fences.flatMap((w) => linesOfGeom(w.geom).flatMap((l) => clipLine(l, half)).flatMap((l) => railPieces(decks, l)).map((q) => ({ ...q, kind: w.kind }))) : []
+  const garages = n ? clipPolys(n.garages.flatMap((g) => garageRings(g.geom, f).map((outer) => ({ outer, holes: [] }))), half).filter((p) => !sitePolys.some((s) => polyHas([p.outer.reduce((t, q) => t + q[0], 0) / p.outer.length, p.outer.reduce((t, q) => t + q[1], 0) / p.outer.length], s))) : []
+  // 담장·철책: 정밀도로지도 방호시설과 같은 것(0.7m 안)은 한 번만, 내 대지에 딸린 것은 헌 것으로 (siteClear.ts)
+  const barrierAt = roadDirs(barriers.map((b) => b.pts))
+  const street = (x: number, y: number) => onRoad(x, y) || walks.some((p) => polyHas([x, y], p))
+  const fences: SiteModel['fences'] = !n
+    ? []
+    : n.fences.flatMap((w) => {
+        const guard = /가드|레일/.test(w.kind) && barriers.length > 0
+        return linesOfGeom(w.geom)
+          .flatMap((l) => clipLine(l, half))
+          .flatMap((l) => (guard ? keepLine(l, 1, (x, y) => !barrierAt.near(x, y, 0.7)) : [l]))
+          .flatMap((l) => railPieces(decks, l))
+          .flatMap(({ pts, deck }) =>
+            (deck === undefined && sitePolys.length ? splitAtSite(pts, sitePolys, street) : [{ pts, old: false }]).map((q) => ({
+              pts: q.pts,
+              kind: w.kind,
+              ...(w.material ? { material: w.material } : {}),
+              ...(deck === undefined ? {} : { deck }),
+              ...(q.old ? { old: true as const } : {}),
+            })),
+          )
+      })
   const { rails, platforms, platformRoofs } = railModel()
   /** 철도 (2026-12-03 사용자 결정: 자갈 둑 + 레일 두 줄, 승강장 + 지붕) */
   function railModel(): Pick<SiteModel, 'rails' | 'platforms' | 'platformRoofs'> {
@@ -2140,6 +2168,9 @@ export async function buildSiteModel(
     }))
     .filter((w) => w.tris.length)
 
+  // 적색 포장 밑의 도로는 도려냄 — 두 면이 겹치면 회색 조각이 비침 (groundCover.roadFaces)
+  if (reds.length)
+    for (const dk of decks) if (dk.kind === 'overpass') dk.plain = { polys: minus(dk.polys, reds, true), skirt: minus(dk.skirt ?? [], reds, true) }
   // 땅을 덮는 면은 한 자리에 하나만 (groundCover.ts)
   const paved = [...roadsGround, ...walksGround]
   // 석축·옹벽 벽면에는 잔디·둔치·산책로를 얹지 않음
@@ -2246,6 +2277,7 @@ export async function buildSiteModel(
     buildings,
     parcels,
     roads: splitSite(roadsGround),
+    ...(reds.length ? { roadsPlain: splitSite(minus(roadsGround, reds, true)) } : {}),
     roadSource,
     roadCenters,
     parks: areasSplit(parks.filter((p) => p.polys.length)),
@@ -2254,7 +2286,7 @@ export async function buildSiteModel(
     trails: splitSite(trailsGround),
     wallFaces: wallBodies,
     decks,
-    roadsOnDeck,
+    roadsOnDeck: reds.length ? roadsOnDeck.map((o) => (o.deck.kind === 'bridge' ? { ...o, plain: minus([o.poly], reds, true) } : o)) : roadsOnDeck,
     walksOnDeck,
     shapeInfo: shaped?.stats ?? null,
     walks: splitSite(walksGround),
