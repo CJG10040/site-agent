@@ -245,7 +245,7 @@ export interface Project {
   /** 수집할 자료 묶음 (데이터 선택 화면). 없으면 전부 */
   dataSelection?: string[]
   /** 마지막 수집의 항목별 결과 (새로고침 후에도 보여 주기 위함) */
-  collectLog?: { id: string; label: string; group: string; state: 'pending' | 'running' | 'ok' | 'empty' | 'error'; count?: number; message?: string }[]
+  collectLog?: { id: string; label: string; group: string; state: 'pending' | 'running' | 'ok' | 'empty' | 'error'; count?: number; message?: string; kept?: string }[]
   collected: Record<string, CollectedLayer>
   sources: SourceRecord[]
   cards: Card[]

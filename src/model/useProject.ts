@@ -1,45 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { dropRemovedPast, getProject, putProject } from './db'
+import { dropRemovedPast, getProject, onProjectSaved, pullProject, putProject } from './db'
 import { refreshBuildingFacts } from './buildingFacts'
 import { surveySig } from './survey'
 import { refreshTerrainFact } from './terrainFacts'
 import { buildingEditSig } from './edits'
+import { mergeProject } from './mergeProject'
 import { nowIso } from './project'
+import { sameJson } from './sameJson'
 import type { Project } from './types'
 
-export type SaveState = 'idle' | 'saving' | 'saved' | 'error'
+export type SaveState = 'idle' | 'saving' | 'saved' | 'synced' | 'error'
 
-/** 같은 내용인지 (JSON으로 같게 보이는지) — 고치지 않은 항목은 예전 물건을 그대로 쓰려고. 다른 곳을 찾으면 바로 멈춤 */
-export function sameJson(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) {
-    // JSON에서 NaN·무한대는 null로 같음
-    return typeof a === 'number' && typeof b === 'number' && !Number.isFinite(a) && !Number.isFinite(b)
-  }
-  const pa = Object.getPrototypeOf(a)
-  const pb = Object.getPrototypeOf(b)
-  if (pa !== pb) return false
-  if (Array.isArray(a)) {
-    const bb = b as unknown[]
-    if (a.length !== bb.length) return false
-    for (let i = 0; i < a.length; i++) if (!sameJson(a[i], bb[i])) return false
-    return true
-  }
-  // 보통 물건만 속을 비교 (Blob·날짜 같은 것은 같은 물건일 때만 같음)
-  if (pa !== Object.prototype && pa !== null) return false
-  const ra = a as Record<string, unknown>
-  const rb = b as Record<string, unknown>
-  // 값이 undefined인 칸은 JSON에서 없는 칸과 같음
-  let na = 0
-  for (const k in ra) {
-    if (ra[k] === undefined) continue
-    na++
-    if (!sameJson(ra[k], rb[k])) return false
-  }
-  let nb = 0
-  for (const k in rb) if (rb[k] !== undefined) nb++
-  return na === nb
-}
+export { sameJson }
 
 /**
  * 고치기 함수(fn)에 넘길 복사본: 맨 윗 항목을 **읽을 때 그 항목만** 깊게 복사한다 (2026-12-12 최적화).
@@ -94,6 +66,9 @@ export function applyUpdate(current: Project, fn: (draft: Project) => void): Pro
       if (ka.length === Object.keys(rb).length && ka.every((x) => (a as Record<string, unknown>)[x] === rb[x])) draft[k] = b
     } else if (copied.has(k) && sameJson(a, b)) draft[k] = b
   }
+  // 바뀐 것이 없으면 예전 프로젝트 그대로 — '고친 때'를 올리지 않아 저장·다른 창 알림·백업 알림이 헛돌지 않게 (2026-12-23)
+  const keys = Object.keys(draft)
+  if (keys.length === Object.keys(cur).length && keys.every((k) => k in cur && draft[k] === cur[k])) return current
   const next = draft as unknown as Project
   // 학생이 건물을 더하거나 뺐으면 ⑤ 주변 건물 카드도 다시 셈 (2026-12-19 — 어느 화면에서 고쳐도)
   const before = current as Project
@@ -104,78 +79,139 @@ export function applyUpdate(current: Project, fn: (draft: Project) => void): Pro
   return next
 }
 
+/** 열어 둔 프로젝트 하나의 저장 상태 */
+interface Doc {
+  id: string
+  latest: Project | null
+  /** 저장소에 있는 것과 같은 판 — 고친 것이 없으면 다시 저장하지 않음 */
+  stored: Project | null
+  timer: number | null
+  /** 저장과 가져오기를 한 줄로 — 겹치면 방금 가져온 다른 창의 글을 빼고 저장할 수 있음 */
+  chain: Promise<void>
+}
+
 /**
  * 프로젝트 하나를 불러오고, 바뀔 때마다 잠시 뒤 브라우저 저장소에 저장한다.
  * update(fn)에 넘기는 fn은 복사본(draft)을 직접 고치면 된다.
+ * 같은 프로젝트를 다른 창에서도 열어 고치면 저장될 때마다 서로 맞춘다 (2026-12-23, db.ts·mergeProject.ts).
  */
 export function useProject(id: string | null) {
   const [project, setProject] = useState<Project | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saveState, setSaveState] = useState<SaveState>('idle')
-  const timer = useRef<number | null>(null)
-  const latest = useRef<Project | null>(null)
+  const doc = useRef<Doc | null>(null)
+  /** 앞서 열었던 프로젝트의 마지막 저장 — 바로 다시 열어도 저장된 뒤의 것을 읽게 */
+  const leaving = useRef<Promise<void>>(Promise.resolve())
+
+  /** 다른 창에서 지움: 여기서 다시 저장해 되살리지 않게 멈춤 */
+  const stopGone = useCallback((d: Doc) => {
+    if (d.timer) window.clearTimeout(d.timer)
+    d.timer = null
+    d.latest = null
+    d.stored = null
+    if (doc.current !== d) return
+    setProject(null)
+    setLoadError('다른 창에서 이 프로젝트를 삭제했습니다.')
+  }, [])
+
+  const save = useCallback(
+    (d: Doc): Promise<void> => {
+      if (d.timer) window.clearTimeout(d.timer)
+      d.timer = null
+      if (!d.latest || d.latest === d.stored) return d.chain
+      d.chain = d.chain.then(async () => {
+        const p = d.latest
+        if (!p || p === d.stored) return
+        const show = (s: SaveState) => doc.current === d && setSaveState(s)
+        show('saving')
+        try {
+          const r = await putProject(p)
+          if (r.gone) return stopGone(d)
+          if (!d.latest) return
+          d.stored = r.project
+          if (r.project !== p) {
+            // 다른 창에서 고친 것이 합쳐짐 — 저장하는 사이 이 창에서 더 고쳤으면 그것도 함께 (그 저장은 곧 따로 됨)
+            d.latest = d.latest === p ? r.project : mergeProject(p, d.latest, r.project)
+            if (doc.current === d) setProject(d.latest)
+          }
+          show('saved')
+        } catch {
+          show('error')
+        }
+      })
+      return d.chain
+    },
+    [stopGone],
+  )
+
+  /** 다른 창이 저장한 것을 가져옴 (이 창에서 아직 저장 전인 것은 그대로 두고 합침) */
+  const pull = useCallback((d: Doc): void => {
+    d.chain = d.chain.then(async () => {
+      const r = await pullProject(d.id, () => d.latest).catch(() => null)
+      if (!r || !d.latest) return
+      const pending = d.latest !== d.stored
+      d.latest = r
+      d.stored = pending ? null : r
+      if (doc.current !== d) return
+      setProject(r)
+      if (!pending) setSaveState('synced')
+    })
+  }, [])
 
   useEffect(() => {
-    let cancelled = false
     setProject(null)
     setLoadError(null)
-    latest.current = null
+    setSaveState('idle')
     if (!id) return
-    getProject(id)
+    const d: Doc = { id, latest: null, stored: null, timer: null, chain: Promise.resolve() }
+    doc.current = d
+    void leaving.current
+      .then(() => getProject(id))
       // 없앤 '과거와 현재' 단계의 옛 자료가 남아 있으면 정리 (2026-12-12)
       .then((p) => (p ? dropRemovedPast(p).catch(() => p) : p))
       .then((p) => {
-        if (cancelled) return
-        if (!p) setLoadError('프로젝트를 찾을 수 없습니다.')
-        else {
-          latest.current = p
-          setProject(p)
-        }
+        if (doc.current !== d) return
+        if (!p) return setLoadError('프로젝트를 찾을 수 없습니다.')
+        d.latest = p
+        d.stored = p
+        setProject(p)
+        // 읽는 사이 다른 창이 저장했을 수 있음
+        pull(d)
       })
-      .catch(() => !cancelled && setLoadError('브라우저 저장소를 열 수 없습니다. (사생활 보호 모드 등)'))
+      .catch(() => doc.current === d && setLoadError('브라우저 저장소를 열 수 없습니다. (사생활 보호 모드 등)'))
+    const off = onProjectSaved((m) => {
+      if (m.id !== id) return
+      if (m.type === 'deleted') stopGone(d)
+      else pull(d)
+    })
+    // 페이지를 떠나거나 다른 창으로 옮기기 전 남은 저장을 처리. 돌아오면 (잠들어 있던 사이) 다른 창이 고친 것을 가져옴
+    const onHide = () => void save(d)
+    const onVisible = () => (document.visibilityState === 'hidden' ? void save(d) : pull(d))
+    window.addEventListener('pagehide', onHide)
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
-      cancelled = true
+      off()
+      window.removeEventListener('pagehide', onHide)
+      document.removeEventListener('visibilitychange', onVisible)
+      // 고치고 바로(0.4초 안에) 목록으로 나가도 마지막 글이 남게
+      leaving.current = save(d)
+      doc.current = null
     }
-  }, [id])
-
-  const flush = useCallback(async () => {
-    if (timer.current) {
-      window.clearTimeout(timer.current)
-      timer.current = null
-    }
-    const p = latest.current
-    if (!p) return
-    setSaveState('saving')
-    try {
-      await putProject(p)
-      setSaveState('saved')
-    } catch {
-      setSaveState('error')
-    }
-  }, [])
+  }, [id, save, pull, stopGone])
 
   const update = useCallback(
     (fn: (draft: Project) => void) => {
-      const current = latest.current
-      if (!current) return
-      const draft = applyUpdate(current, fn)
-      latest.current = draft
-      setProject(draft)
-      if (timer.current) window.clearTimeout(timer.current)
-      timer.current = window.setTimeout(() => void flush(), 400)
+      const d = doc.current
+      if (!d?.latest) return
+      const next = applyUpdate(d.latest, fn)
+      if (next === d.latest) return
+      d.latest = next
+      setProject(next)
+      if (d.timer) window.clearTimeout(d.timer)
+      d.timer = window.setTimeout(() => void save(d), 400)
     },
-    [flush],
+    [save],
   )
 
-  // 페이지를 떠나기 전 남은 저장을 처리
-  useEffect(() => {
-    const onHide = () => void flush()
-    window.addEventListener('pagehide', onHide)
-    return () => {
-      window.removeEventListener('pagehide', onHide)
-      void flush()
-    }
-  }, [flush])
-
-  return { project, loadError, saveState, update, flush }
+  return { project, loadError, saveState, update }
 }

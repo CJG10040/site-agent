@@ -30,7 +30,9 @@ describe('내보내기 → 가져오기 왕복', () => {
     expect(r).toEqual({ name: '[시험] 옮기기', photoCount: 1 })
 
     const back = await getProject(p.id)
-    expect(back).toEqual(p)
+    // 가져온 내용은 그 파일에 있으므로 '내보낸 날'만 파일을 만든 때로 (2026-12-23)
+    expect(back!.lastExportedAt).toBeTruthy()
+    expect({ ...back, lastExportedAt: p.lastExportedAt }).toEqual(p)
     const photo = await getPhoto('ph-1')
     expect(await bytesOf(photo!.blob)).toEqual([255, 216, 1, 2, 3, 250])
     expect(photo!.projectId).toBe(p.id)

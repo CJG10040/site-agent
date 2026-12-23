@@ -1,5 +1,6 @@
 import { Check, X } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { storageKept } from '../lib/backup'
 import { runKeyDiagnostics } from '../sources/keyDiagnostics'
 import type { ApiKeys } from '../sources/keys'
 import { effectiveDomain, runDiagnostics, type CheckResult, type VWorldConfig } from '../sources/vworld'
@@ -13,6 +14,11 @@ export default function DiagnosticsPanel({ config, keys }: Props) {
   const [results, setResults] = useState<CheckResult[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [ranAt, setRanAt] = useState<Date | null>(null)
+
+  const [kept, setKept] = useState<boolean | null>(null)
+  useEffect(() => {
+    void storageKept().then(setKept)
+  }, [])
 
   const run = async () => {
     setBusy(true)
@@ -41,6 +47,8 @@ export default function DiagnosticsPanel({ config, keys }: Props) {
         <dd className="mono">{effectiveDomain(config)}</dd>
         <dt>인증키</dt>
         <dd>{config.key.trim() ? `입력됨 (${config.key.trim().length}자)` : '입력 안 됨'}</dd>
+        <dt>프로젝트 저장</dt>
+        <dd>{kept ? '이 브라우저에 — 공간이 모자라도 브라우저가 스스로 지우지 않음' : '이 브라우저에 — 공간이 모자라면 브라우저가 지울 수 있으니 파일로 받아 두세요'}</dd>
       </dl>
 
       <button type="button" className="btn primary block" onClick={() => void run()} disabled={busy}>

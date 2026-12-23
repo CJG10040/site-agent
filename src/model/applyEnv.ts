@@ -212,6 +212,8 @@ function drafts(d: DiagramData, e: EnvResult, src: string): DraftFact[] {
 /** 환경 계산 결과를 담고 카드를 만든다 */
 /** @param data 미리 만든 도판 자료 (대지 경계·반경만 씀 — 수집 뒤 화면이 미리 만들어 둠). 없으면 여기서 만듦 */
 export function applyEnv(project: Project, e: EnvResult | null, error: string | null, data?: DiagramData | null): void {
+  // 이번 계산이 실패해도 전의 결과가 있으면 그대로 둠 (2026-12-23 자료 보호 — 결과·출처·카드 모두). 까닭은 ④ 수집 결과 목록에 보임
+  if (!e && project.collected['env:result']) return
   project.collected = {
     ...project.collected,
     ...(e

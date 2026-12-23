@@ -42,6 +42,8 @@ export interface CollectProgress {
   state: CollectState
   count?: number
   message?: string
+  /** 이번에 고르지 않았거나 받지 못해 그대로 둔 자료 — 그 자료를 받은 때 (model/keepCollected) */
+  kept?: string
 }
 
 export interface LayerOutcome {

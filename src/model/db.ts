@@ -6,6 +6,8 @@ import type { Project } from './types'
 import type { PanelOutput } from '../diagrams/compose'
 import type { VersionRecord, VersionTrigger } from './versions'
 import { DB_NAME } from '../lib/previewMode'
+import { mergeProject } from './mergeProject'
+import { newId } from './project'
 
 /** 현장 사진 — 프로젝트 문서와 따로 저장 (크기가 커서) */
 export interface PhotoRecord {
@@ -160,19 +162,61 @@ db.version(7)
     }
   })
 
-/** 프로젝트마다 마지막으로 저장소와 맞춘 큰 갈래 (같은 물건이면 다시 쓰지 않음) */
+/**
+ * 프로젝트마다 마지막으로 저장소와 맞춘 모습 (이 창 기준). 같은 물건인 갈래는 다시 쓰지 않고,
+ * 그 사이 다른 창이 저장했으면 이것과 비교해 각자 바꾼 것을 합친다 (2026-12-23).
+ */
 interface Saved {
-  designs?: unknown
-  /** 저장소에 갈래마다 있는 수집 원자료 (갈래 이름 → 그때의 물건) */
-  layers: Record<string, unknown>
+  /** 그때의 프로젝트 전체 (속은 복사하지 않고 같은 물건을 가리킴 — 프로젝트는 고칠 때 새 물건이 됨) */
+  base: Project
+  /** 저장소에 갈래마다 따로 있는 수집 원자료 이름 */
+  layers: Set<string>
   /** 예전 판 'collected' 한 칸이 아직 있음 */
   legacy: boolean
+  rev: string | null
+  stamps: Record<string, string>
 }
-const savedHeavy = new Map<string, Saved>()
+const saved = new Map<string, Saved>()
+
+/** 저장할 때마다 바뀌는 표시 (kv 'sync:<id>'): 다른 창이 저장했는지, 큰 갈래 중 무엇을 바꿨는지 읽지 않고 앎 */
+interface Sync {
+  rev: string
+  /** 큰 갈래(parts의 key) → 마지막으로 쓰거나 지운 rev */
+  stamps: Record<string, string>
+}
+const syncKey = (id: string) => `sync:${id}`
+/** 지운 프로젝트 표시 — 다른 창이 다시 저장해 되살리지 않게. 이 표시 없이 프로젝트가 사라졌으면 브라우저가 저장소를 비운 것 */
+const goneKey = (id: string) => `gone:${id}`
+
+export interface ProjectMessage {
+  type: 'saved' | 'deleted'
+  id: string
+}
+
+/** 이 브라우저의 다른 창들에 알림 (자기 창에는 오지 않음) */
+const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(`${DB_NAME}:projects`)
+// 자동 시험(Node)에서 이것 때문에 끝나지 않는 일이 없게
+;(channel as unknown as { unref?: () => void } | null)?.unref?.()
+
+const tell = (m: ProjectMessage): void => {
+  try {
+    channel?.postMessage(m)
+  } catch {
+    // 알리지 못해도 저장할 때 합쳐짐
+  }
+}
+
+/** 다른 창에서 프로젝트를 저장하거나 지웠을 때 */
+export function onProjectSaved(fn: (m: ProjectMessage) => void): () => void {
+  const on = (e: MessageEvent) => fn(e.data as ProjectMessage)
+  channel?.addEventListener('message', on)
+  return () => channel?.removeEventListener('message', on)
+}
 
 export interface ProjectSummary {
   id: string
   name: string
+  createdAt: string
   updatedAt: string
   lastExportedAt: string | null
   address: string
@@ -185,6 +229,7 @@ export async function listProjects(): Promise<ProjectSummary[]> {
   return all.map((p) => ({
     id: p.id,
     name: p.brief.projectName || '이름 없는 프로젝트',
+    createdAt: p.createdAt,
     updatedAt: p.updatedAt,
     lastExportedAt: p.lastExportedAt,
     address: p.site.address?.road || p.site.address?.parcel || p.site.parcels[0]?.addr || '',
@@ -194,8 +239,8 @@ export async function listProjects(): Promise<ProjectSummary[]> {
 }
 
 export async function getProject(id: string): Promise<Project | undefined> {
-  const [rec, parts] = await db.transaction('r', [db.projects, db.parts], () =>
-    Promise.all([db.projects.get(id), db.parts.where('projectId').equals(id).toArray()]),
+  const [rec, parts, mark] = await db.transaction('r', [db.projects, db.parts, db.kv], () =>
+    Promise.all([db.projects.get(id), db.parts.where('projectId').equals(id).toArray(), db.kv.get(syncKey(id))]),
   )
   if (!rec) return undefined
   const p = { ...rec } as unknown as Record<string, unknown>
@@ -208,48 +253,142 @@ export async function getProject(id: string): Promise<Project | undefined> {
   }
   // 갈래마다 쓴 것이 예전 한 칸보다 새것
   p.collected = { ...(legacy ?? {}), ...layers }
-  savedHeavy.set(id, { designs: p.designs, layers, legacy: legacy !== null })
-  return p as unknown as Project
+  const out = p as unknown as Project
+  const sync = mark?.value as Sync | undefined
+  saved.set(id, { base: { ...out }, layers: new Set(Object.keys(layers)), legacy: legacy !== null, rev: sync?.rev ?? null, stamps: sync?.stamps ?? {} })
+  return out
 }
 
-export async function putProject(project: Project): Promise<void> {
-  const rec = project as unknown as Record<string, unknown>
-  const light: Record<string, unknown> = { ...rec }
-  for (const k of HEAVY) delete light[k]
-  const id = project.id
-  const prev = savedHeavy.get(id)
-  const collected = (rec.collected ?? {}) as Record<string, unknown>
-  await db.transaction('rw', [db.projects, db.parts], async () => {
-    await db.projects.put(light as unknown as Project)
-    if (!prev || !('designs' in prev) || prev.designs !== rec.designs) {
-      if (rec.designs === undefined) await db.parts.delete(`${id}|designs`)
-      else await db.parts.put({ id: `${id}|designs`, projectId: id, key: 'designs', value: rec.designs })
+/** 다른 창이 저장한 프로젝트 (트랜잭션 안에서). 바뀌지 않은 큰 갈래는 읽지 않고 이 창의 물건을 그대로 씀 */
+async function readTheirs(id: string, prev: Saved, sync: Sync): Promise<{ project: Project; layers: Set<string> } | null> {
+  const rec = await db.projects.get(id)
+  if (!rec) return null
+  const collected: Record<string, unknown> = { ...prev.base.collected }
+  const layers = new Set(prev.layers)
+  let designs: unknown = prev.base.designs
+  for (const key of new Set([...Object.keys(prev.stamps), ...Object.keys(sync.stamps)])) {
+    if (prev.stamps[key] === sync.stamps[key]) continue
+    const part = await db.parts.get(`${id}|${key}`)
+    if (key === 'designs') designs = part?.value
+    else {
+      const k = key.slice(LAYER_PREFIX.length)
+      if (part) {
+        collected[k] = part.value
+        layers.add(k)
+      } else {
+        delete collected[k]
+        layers.delete(k)
+      }
     }
-    // 저장소에 있는 갈래: 맞춰 둔 적이 없으면 저장소에서 읽어 봄
-    let stored: Record<string, unknown>
-    let legacy: boolean
-    if (prev) {
-      stored = prev.layers
-      legacy = prev.legacy
-    } else {
+  }
+  const project = { ...rec, collected } as Project
+  if (designs !== undefined) (project as unknown as Record<string, unknown>).designs = designs
+  return { project, layers }
+}
+
+/**
+ * 다른 창이 저장한 것을 이 창의 프로젝트에 합쳐 돌려줌 (저장은 하지 않음). 새로 가져올 것이 없으면 null.
+ * @param current 합칠 때의 최신 프로젝트 (읽는 사이 더 고쳤을 수 있어 함수로 받음)
+ */
+export async function pullProject(id: string, current: () => Project | null): Promise<Project | null> {
+  const prev = saved.get(id)
+  if (!prev) return null
+  const got = await db.transaction('r', [db.projects, db.parts, db.kv], async () => {
+    const sync = (await db.kv.get(syncKey(id)))?.value as Sync | undefined
+    if (!sync || sync.rev === prev.rev) return null
+    const theirs = await readTheirs(id, prev, sync)
+    return theirs && { ...theirs, sync }
+  })
+  const ours = current()
+  // 읽는 사이 이 창이 저장했으면 거기서 이미 합침
+  if (!got || !ours || ours.id !== id || saved.get(id) !== prev) return null
+  saved.set(id, { base: got.project, layers: got.layers, legacy: false, rev: got.sync.rev, stamps: got.sync.stamps })
+  const merged = mergeProject(prev.base, ours, got.project)
+  return merged === ours ? null : merged
+}
+
+/**
+ * 프로젝트를 저장한다. 그 사이 다른 창이 저장했으면 합쳐서 저장하고, 합친 것을 돌려준다(그대로면 넘긴 것과 같은 물건).
+ * 다른 창에서 지운 프로젝트면 저장하지 않고 gone.
+ * replace: 합치지 않고 넘긴 것으로 통째로 바꿈 (파일로 덮어쓰기)
+ */
+export async function putProject(project: Project, opts?: { replace?: boolean }): Promise<{ project: Project; gone?: boolean }> {
+  const id = project.id
+  const rev = newId()
+  let gone = false
+  let next: Saved | null = null
+  await db.transaction('rw', [db.projects, db.parts, db.kv], async () => {
+    const [mark, deleted] = await Promise.all([db.kv.get(syncKey(id)), db.kv.get(goneKey(id))])
+    const sync = mark?.value as Sync | undefined
+    // 앞선 저장이 끝난 뒤의 모습 (저장이 겹치면 이 창의 앞 저장을 남의 것으로 보지 않게 여기서 읽음)
+    let prev = opts?.replace ? undefined : saved.get(id)
+    if (prev && deleted) {
+      gone = true
+      return
+    }
+    // 맞춰 둔 표시까지 사라졌으면 브라우저가 저장소를 비운 것 — 바뀐 갈래만이 아니라 모두 다시 씀
+    if (prev && !sync && (prev.rev || !(await db.projects.get(id)))) prev = undefined
+
+    let out = project
+    let base = prev?.base
+    let layers = prev?.layers
+    let legacy = prev?.legacy ?? false
+    if (prev && sync && sync.rev !== prev.rev) {
+      const theirs = await readTheirs(id, prev, sync)
+      if (theirs) {
+        out = mergeProject(prev.base, project, theirs.project)
+        base = theirs.project
+        layers = theirs.layers
+        legacy = false
+      }
+    }
+    // 저장소에 있는 갈래: 맞춰 둔 적이 없으면 저장소에서 읽어 봄 (내용은 모르므로 모두 다시 씀)
+    if (!layers) {
       const keys = (await db.parts.where('projectId').equals(id).primaryKeys()) as string[]
-      stored = {}
-      for (const k of keys) if (k.startsWith(`${id}|${LAYER_PREFIX}`)) stored[k.slice(`${id}|${LAYER_PREFIX}`.length)] = NOT_SAME
+      layers = new Set(keys.filter((k) => k.startsWith(`${id}|${LAYER_PREFIX}`)).map((k) => k.slice(`${id}|${LAYER_PREFIX}`.length)))
       legacy = keys.includes(`${id}|collected`)
     }
-    // 바뀐 갈래만 (큰 갈래도 하나씩 — 한 번에 원자료 전체를 복사하지 않음)
-    for (const [k, v] of Object.entries(collected)) {
-      if (stored[k] === v && k in stored) continue
-      await db.parts.put({ id: `${id}|${LAYER_PREFIX}${k}`, projectId: id, key: `${LAYER_PREFIX}${k}`, value: v })
+
+    const stamps = { ...sync?.stamps }
+    const light: Record<string, unknown> = { ...(out as unknown as Record<string, unknown>) }
+    for (const k of HEAVY) delete light[k]
+    await db.projects.put(light as unknown as Project)
+    if (!base || base.designs !== out.designs) {
+      if (out.designs === undefined) await db.parts.delete(`${id}|designs`)
+      else await db.parts.put({ id: `${id}|designs`, projectId: id, key: 'designs', value: out.designs })
+      stamps.designs = rev
     }
-    for (const k of Object.keys(stored)) if (!(k in collected)) await db.parts.delete(`${id}|${LAYER_PREFIX}${k}`)
+    // 바뀐 갈래만 (큰 갈래도 하나씩 — 한 번에 원자료 전체를 복사하지 않음)
+    const collected = out.collected ?? {}
+    for (const [k, v] of Object.entries(collected)) {
+      if (base && layers.has(k) && base.collected?.[k] === v) continue
+      await db.parts.put({ id: `${id}|${LAYER_PREFIX}${k}`, projectId: id, key: `${LAYER_PREFIX}${k}`, value: v })
+      stamps[`${LAYER_PREFIX}${k}`] = rev
+    }
+    for (const k of layers)
+      if (!(k in collected)) {
+        await db.parts.delete(`${id}|${LAYER_PREFIX}${k}`)
+        stamps[`${LAYER_PREFIX}${k}`] = rev
+      }
     if (legacy) await db.parts.delete(`${id}|collected`)
+    await db.kv.put({ key: syncKey(id), value: { rev, stamps } satisfies Sync })
+    if (deleted) await db.kv.delete(goneKey(id))
+    next = { base: { ...out }, layers: new Set(Object.keys(collected)), legacy: false, rev, stamps }
   })
-  savedHeavy.set(id, { designs: rec.designs, layers: { ...collected }, legacy: false })
+  if (gone || !next) return { project, gone }
+  saved.set(id, next)
+  tell({ type: 'saved', id })
+  const out = (next as Saved).base
+  return { project: sameTop(out, project) ? project : out }
 }
 
-/** 저장소 내용을 모르는 갈래 (늘 다시 씀) */
-const NOT_SAME = Symbol('다시 씀')
+/** 맨 윗 칸이 모두 같은 물건인지 (합쳐진 것이 없는지) */
+function sameTop(a: Project, b: Project): boolean {
+  const ra = a as unknown as Record<string, unknown>
+  const rb = b as unknown as Record<string, unknown>
+  const ka = Object.keys(ra)
+  return ka.length === Object.keys(rb).length && ka.every((k) => ra[k] === rb[k])
+}
 
 /**
  * '과거와 현재' 단계를 없앰 (2026-12-12 사용자 결정: 굳이 필요 없음) — 예전에 그 단계에서 올린 옛 항공사진과
@@ -275,14 +414,17 @@ export async function dropRemovedPast(project: Project): Promise<Project> {
 }
 
 export async function deleteProject(id: string): Promise<void> {
-  savedHeavy.delete(id)
-  await db.transaction('rw', [db.projects, db.parts, db.photos, db.versions, db.panelImages], async () => {
+  saved.delete(id)
+  await db.transaction('rw', [db.projects, db.parts, db.photos, db.versions, db.panelImages, db.kv], async () => {
     await db.projects.delete(id)
     await db.parts.where('projectId').equals(id).delete()
     await db.photos.where('projectId').equals(id).delete()
     await db.versions.where('projectId').equals(id).delete()
     await db.panelImages.where('projectId').equals(id).delete()
+    await db.kv.delete(syncKey(id))
+    await db.kv.put({ key: goneKey(id), value: new Date().toISOString() })
   })
+  tell({ type: 'deleted', id })
 }
 
 // ───────────────────────── 조사 버전 ─────────────────────────
