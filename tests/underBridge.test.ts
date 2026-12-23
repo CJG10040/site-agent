@@ -70,6 +70,10 @@ describe('다리 밑 도로', () => {
     for (let x = -60; x < 120; x += 4) expect(Math.abs(m.zAt(x + 4, uy) - m.zAt(x, uy)) / 4, `x ${x}`).toBeLessThan(0.16)
   })
 
+  test('땅이 상판을 뚫고 나오지 않음 — 양 끝에서도 (2026-12-23 광운교 끝: 도로가 풀·맨땅으로 끊겨 보였음)', () => {
+    for (let x = 24.5; x < 36; x += 1) for (let y = -103.5; y < -16; y += 0.5) expect(m.zAt(x, y) - dk.zTop(x, y), `${x},${y}`).toBeLessThan(0.02)
+  })
+
   test('교각이 밑길을 막지 않음', () => {
     for (const p of dk.piers) for (let t = -p.half; t <= p.half; t += 0.5) expect(Math.abs(p.c[1] + p.along[0] * t - uy)).toBeGreaterThan(3)
   })
@@ -174,6 +178,14 @@ describe('고가 입구', () => {
     expect(r).toBeGreaterThan(10)
     expect(r).toBeLessThanOrEqual(18.5)
   })
+  test('가로지르는 길과 만나면 그 길 가장자리 앞에서 멈춤 — 교차로 한가운데까지 가지 않음', () => {
+    const lines: XY[][] = [[[0, 40], [0, -40]], [[-60, -40], [0, -40]], [[0, -40], [60, -40]], [[0, -40], [0, -120]]]
+    const width = (i: number) => (i === 1 || i === 2 ? 20 : 8)
+    // 끝(y 0)에서 교차로 가운데(y -40)까지 40m, 가로지르는 길 반 폭 10m + 정지선 자리 4m
+    expect(openRun(roadNet(lines), [0, 0], [0, -1], 8, 200, width)).toBeCloseTo(26, 0)
+    expect(openRun(roadNet(lines), [0, -30], [0, -1], 8, 200, width)).toBe(0)
+  })
+
   test('곧게 이어지면 끝까지, 휘면 휘는 곳 앞까지', () => {
     expect(openRun(roadNet([[[0, -50], [0, 150]]]), [0, 0], [0, 1], 10, 60)).toBeCloseTo(60, 0)
     const bend = openRun(roadNet([[[0, -50], [0, 20], [40, 50]]]), [0, 0], [0, 1], 10, 60)

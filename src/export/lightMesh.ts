@@ -3,6 +3,7 @@
 //   ① 테두리에서 거의 곧은 점을 빼고(2cm 안) ② 가는 삼각형이 줄게 변을 뒤집고(제약 들로네) ③ 실제 높이와 tol 넘게 어긋나는 데만 점을 더 넣음.
 
 import earcut from 'earcut'
+import { ROAD_FIT } from './modelQuality'
 import type { Poly, SiteModel, XY } from './siteModel'
 
 export interface LightMesh {
@@ -20,15 +21,24 @@ export interface LightOpts {
   step: number
   /** 이보다 짧은 변은 더 나누지 않음 (m) */
   min: number
+  /** 테두리 점을 빼도 되는 어긋남 (m) — 없으면 2cm */
+  flat?: number
+}
+
+/** 면 품질 '도로'에 맞춰 더 촘촘히 (modelQuality.ts). 보통이면 그대로 */
+const finer = (o: LightOpts, m: Pick<SiteModel, 'quality'>): LightOpts => {
+  const k = ROAD_FIT[m.quality?.road ?? 'normal']
+  return k === 1 ? o : { ...o, tol: o.tol * k, flat: FLAT * k }
 }
 
 /** 땅에 얹는 면을 나누는 잣대. 2cm: 도로 위 표시(도로 면보다 3~4cm 위)가 도로에 묻히지 않게 */
-export const groundOpts = (m: Pick<SiteModel, 'samp'>, tol = 0.02): LightOpts => {
+export const groundOpts = (m: Pick<SiteModel, 'samp' | 'quality'>, tol = 0.02): LightOpts => {
   const cell = m.samp.ground?.g.cell ?? 10
-  return { tol, step: cell / 2, min: cell * 0.4 }
+  return finer({ tol, step: cell / 2, min: cell * 0.4 }, m)
 }
 /** 상판과 그 위에 얹는 면 */
 export const DECK_OPTS: LightOpts = { tol: 0.02, step: 2, min: 1 }
+export const deckOpts = (m: Pick<SiteModel, 'quality'>): LightOpts => finer(DECK_OPTS, m)
 /** 도로 바로 위 1.5cm에 얹는 얇은 면 (어린이보호구역) */
 export const THIN = 0.01
 
@@ -245,7 +255,7 @@ const nxt = (e: number) => (e % 3 === 2 ? e - 2 : e + 1)
 const prv = (e: number) => (e % 3 === 0 ? e + 2 : e - 1)
 
 export function lightMesh(poly: Poly, z: (x: number, y: number) => number, o: LightOpts): LightMesh {
-  const slim: Poly = { outer: trimRing(poly.outer), holes: poly.holes.map((h) => trimRing(h)) }
+  const slim: Poly = { outer: trimRing(poly.outer, o.flat), holes: poly.holes.map((h) => trimRing(h, o.flat)) }
   // 아주 가는 면이 뒤집히거나 없어지면 원래 테두리로
   const want = Math.abs(area(poly.outer)) - poly.holes.reduce((s, h) => s + Math.abs(area(h)), 0)
   let net = new Net(slim)
@@ -361,7 +371,7 @@ export function rimOf(m: LightMesh): [number, number][] {
 
 /** 선을 높이가 tol 넘게 어긋나는 데만 나눔 (난간 등) */
 export function lightLine(p: XY[], z: (x: number, y: number) => number, o: LightOpts): [number, number, number][] {
-  const line = trimLine(p)
+  const line = trimLine(p, o.flat)
   const out: [number, number, number][] = []
   const go = (a: [number, number, number], b: [number, number, number]) => {
     const [sx, sy, sz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]

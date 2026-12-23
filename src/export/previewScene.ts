@@ -5,11 +5,13 @@
 
 import { ownGroundZ } from './samplers'
 import * as THREE from 'three'
-import { DECK_OPTS, groundOpts, lightMesh, rimOf, SINK, THIN, type LightOpts } from './lightMesh'
+import { deckOpts, groundOpts, lightMesh, rimOf, SINK, THIN, type LightOpts } from './lightMesh'
 import { dashesOf, densify, offsetLine, triangulate, type Poly, type SiteModel, type XY } from './siteModel'
 import { gableGeometry, parapetGeometry } from './roofs'
 import { SHAPE_LABEL, treeShapeTris, type TreeShape } from './trees'
 import { belowAtFn, deckZ, lineZ, markZ, pieceZ, railZ, underRoadZ } from './bridges'
+import { TREE_SPLIT } from './modelQuality'
+import { gridNormals, slopeNormal, soften } from './softNormals'
 import { deckTris } from './bridgeMesh'
 import { BANK_LIFT, gridTris } from './drape'
 import { railTieTris, railTris, slabTris } from './railMesh'
@@ -90,11 +92,13 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     g.computeVertexNormals()
     return g.getAttribute('normal').array as Float32Array
   }
-  const addMesh = (positions: number[], color: string, extra: PreviewMat = {}, name = '') => {
+  const addMesh = (positions: number[], color: string, extra: PreviewMat = {}, name = '', soft?: ArrayLike<number>) => {
     if (!positions.length) return
     const position = new Float32Array(positions)
+    const normal = normalsOf(position)
+    if (soft) soften(normal, soft)
     // 그림자 (2026-12-03): 모든 면이 받고, 서 있는 것(건물·지붕·다리·고가·교각·난간)만 드리움 — 그림자가 없으면 고가가 땅 위 도로와 한 덩어리로 보였음
-    items.push({ kind: 'mesh', name, color, mat: extra, position, normal: normalsOf(position), cast: CASTS.test(name), receive: true })
+    items.push({ kind: 'mesh', name, color, mat: extra, position, normal, cast: CASTS.test(name), receive: true })
     triangles += positions.length / 9
   }
   const addLines = (segs: number[], color: string, name = '') => {
@@ -113,11 +117,18 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   /** 면 → 지형에 얹은 삼각형 */
   const ground = groundOpts(m)
   const thin = groundOpts(m, THIN)
-  const drapedPolys = (polys: Poly[], lift: number, o: LightOpts, out: number[]) => {
+  const drapedPolys = (polys: Poly[], lift: number, o: LightOpts, out: number[], soft?: number[]) => {
     for (const p of polys) {
       const { pts, zs, tris } = lightMesh(p, z, o)
       for (const k of tris) out.push(pts[k][0], pts[k][1], zs[k] + lift)
+      if (soft) pushSoft(soft, pts, tris)
     }
+  }
+  /** 꼭짓점마다 땅의 기울기 방향 (softNormals.ts) — 삼각형 꼭짓점 순서대로 */
+  const gap = m.samp.ground?.g.cell ?? 10
+  const pushSoft = (soft: number[], pts: XY[], tris: number[]) => {
+    const n = pts.map(([x, y]) => slopeNormal(z, x, y, gap))
+    for (const k of tris) soft.push(n[k][0], n[k][1], n[k][2])
   }
 
   // ── 지형 면
@@ -125,6 +136,12 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   const sgd = m.siteGround
   if (t) {
     const pos: number[] = []
+    const soft: number[] = []
+    const nor = gridNormals(t)
+    const dir = (r: number, c: number) => {
+      const i = (r * t.cols + c) * 3
+      soft.push(nor[i], nor[i + 1], nor[i + 2])
+    }
     const at = (r: number, c: number): [number, number, number] | null => {
       const v = t.z[r * t.cols + c]
       return Number.isNaN(v) ? null : [t.x0 + c * t.cell, t.y0 - r * t.cell, v]
@@ -137,11 +154,21 @@ export function previewSpec(m: SiteModel): PreviewSpec {
         const br = at(r + 1, c + 1)
         // 대지 자리는 따로 (siteGround.ts)
         const cut = sgd ? sgd.skip[r * t.cols + c] : 0
-        if (tl && bl && br && !(cut & 1)) pos.push(...tl, ...bl, ...br)
-        if (tl && br && tr && !(cut & 2)) pos.push(...tl, ...br, ...tr)
+        if (tl && bl && br && !(cut & 1)) {
+          pos.push(...tl, ...bl, ...br)
+          dir(r, c)
+          dir(r + 1, c)
+          dir(r + 1, c + 1)
+        }
+        if (tl && br && tr && !(cut & 2)) {
+          pos.push(...tl, ...br, ...tr)
+          dir(r, c)
+          dir(r + 1, c + 1)
+          dir(r, c + 1)
+        }
       }
     if (sgd) for (const v of sgd.rim) pos.push(v)
-    addMesh(pos, COLORS.terrain, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }, '지형 면')
+    addMesh(pos, COLORS.terrain, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }, '지형 면', soft)
     if (sgd) {
       addMesh([...sgd.top, ...sgd.side], COLORS.siteGround, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }, '대지 땅')
       addMesh(sgd.wall, COLORS.siteWall, { side: DOUBLE }, '대지 둘레 벽')
@@ -151,8 +178,9 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   // ── 얹은 면들
   const layer = (polys: Poly[], color: string, lift: number, name: string, o = ground) => {
     const out: number[] = []
-    drapedPolys(polys, lift, o, out)
-    addMesh(out, color, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name)
+    const soft: number[] = []
+    drapedPolys(polys, lift, o, out, soft)
+    addMesh(out, color, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name, soft)
   }
   layer(m.parks.flatMap((a) => a.polys), COLORS.park, 0.05, '공원·녹지')
   // 지하주차장 출입구: 경사로 자리를 어두운 면으로 (땅은 매끈하게 — 2026-12-03)
@@ -161,11 +189,13 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   const fit = (polys: Poly[], color: string, lift: number, name: string) => {
     if (!t) return layer(polys, color, lift, name, thin)
     const out: number[] = []
+    const soft: number[] = []
     for (const p of polys) {
       const { pts, tris } = gridTris(p, t)
       for (const k of tris) out.push(pts[k][0], pts[k][1], z(pts[k][0], pts[k][1]) + lift)
+      pushSoft(soft, pts, tris)
     }
-    addMesh(out, color, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name)
+    addMesh(out, color, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name, soft)
   }
   const bankOf = (kind?: string) => m.banks.filter((a) => a.kind === kind).flatMap((a) => a.polys)
   fit(bankOf('berm'), COLORS.berm, BANK_LIFT.berm, '고수부지 잔디')
@@ -179,32 +209,34 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   Z = m.zAt
   {
     const out: number[] = []
-    drapedPolys(m.roads, 0.08, ground, out)
+    const soft: number[] = []
+    drapedPolys(m.roads, 0.08, ground, out, soft)
     // 고가 밑도 도로
     for (const d of m.decks) {
       if (d.kind !== 'overpass') continue
       Z = underRoadZ(d, m.zAt)
-      drapedPolys(d.polys, 0.08, ground, out)
+      drapedPolys(d.polys, 0.08, ground, out, soft)
       Z = m.zAt
-      drapedPolys(d.skirt ?? [], 0.08, ground, out)
+      drapedPolys(d.skirt ?? [], 0.08, ground, out, soft)
     }
     Z = m.zAt
-    addMesh(out, COLORS.road, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, '도로 면')
+    addMesh(out, COLORS.road, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, '도로 면', soft)
   }
   {
     // 다리·고가 위 도로 면 (상판 높이)
     const out: number[] = []
+    const soft: number[] = []
     for (const o of m.roadsOnDeck) {
       Z = (x, y) => deckZ(o.deck, x, y)
-      drapedPolys([o.poly], 0.08, DECK_OPTS, out)
+      drapedPolys([o.poly], 0.08, deckOpts(m), out, soft)
     }
     Z = m.zAt
-    addMesh(out, COLORS.deckRoad, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, '도로 면 (다리·고가 위)')
+    addMesh(out, COLORS.deckRoad, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, '도로 면 (다리·고가 위)', soft)
     // 상판·교각·난간
     const slab: number[] = []
     const rail: number[] = []
     for (const d of m.decks) {
-      const g = deckTris(d, m.zAt)
+      const g = deckTris(d, m.zAt, deckOpts(m))
       // 큰 배열을 펼쳐 넘기면 호출 스택을 넘음 (2026-11-16 동운고가 425m)
       for (const v of g.slab) slab.push(v)
       for (const v of g.piers) slab.push(v)
@@ -265,16 +297,18 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     }
   }
   /** 윗면 + 옆면 (도로 면에서 h만큼 올라옴) */
-  const raisedTris = (polys: Poly[], h: number, o: LightOpts, out: number[]) => {
+  const raisedTris = (polys: Poly[], h: number, o: LightOpts, out: number[], soft?: number[]) => {
     for (const p of polys) {
       const face = lightMesh(p, z, o)
       const { pts, zs, tris } = face
       for (const k of tris) out.push(pts[k][0], pts[k][1], zs[k] + R + h)
+      if (soft) pushSoft(soft, pts, tris)
       // 옆면은 윗면 테두리와 같은 점으로, 밑은 도로 면에 살짝 묻히게
       for (const [a, b] of rimOf(face)) {
         const [A, B] = [pts[a], pts[b]]
         const [lo, hi] = [R - SINK, R + h]
         out.push(...A, zs[a] + lo, ...B, zs[b] + lo, ...B, zs[b] + hi, ...A, zs[a] + lo, ...B, zs[b] + hi, ...A, zs[a] + hi)
+        for (let k = 0; soft && k < 18; k++) soft.push(0)
       }
     }
   }
@@ -282,13 +316,14 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   const raised = (polys: Poly[], color: string, name: string, o = ground) => {
     if (!polys.length) return
     const out: number[] = []
-    raisedTris(polys, H, o, out)
-    addMesh(out, color, { side: DOUBLE, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name)
+    const soft: number[] = []
+    raisedTris(polys, H, o, out, soft)
+    addMesh(out, color, { side: DOUBLE, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name, soft)
   }
   raised(m.walks, COLORS.walk, '인도')
   for (const o of m.walksOnDeck) {
     Z = (x, y) => deckZ(o.deck, x, y)
-    raised([o.poly], COLORS.walk, '인도 (다리 위)', DECK_OPTS)
+    raised([o.poly], COLORS.walk, '인도 (다리 위)', deckOpts(m))
   }
   // 보도·교통섬·횡단보도는 고가 위에 없음 → 고가 자리면 밑 땅에 (2026-12-22)
   const below = belowAtFn(m.samp.decks, m.zAt)
@@ -548,7 +583,8 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   for (const shape of ['cone', 'broad', 'round'] as TreeShape[]) {
     const list = m.trees.filter((t) => t.shape === shape)
     if (!list.length) continue
-    const { crown, trunk } = treeShapeTris(shape)
+    // 화면에서는 두 번까지만 나눔 — 수천 그루가 저마다 그려져 무거움 (라이노는 블록이라 하나만 듦)
+    const { crown, trunk } = treeShapeTris(shape, Math.min(2, TREE_SPLIT[m.quality?.tree ?? 'normal']))
     const crownP = new Float32Array(crown)
     const trunkP = new Float32Array(trunk)
     // 배치 행렬: InstancedMesh.setMatrixAt과 같게 (matrix.toArray(배열, i × 16))

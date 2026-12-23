@@ -3,7 +3,7 @@
 // 평평한 데는 큰 삼각형으로 (lightMesh.ts, 2026-12-23) — 예전엔 4m·2m마다 무조건 나눠 점이 빽빽했음.
 
 import { deckZ, type Deck } from './bridges'
-import { DECK_OPTS, lightLine, lightMesh, rimOf } from './lightMesh'
+import { DECK_OPTS, lightLine, lightMesh, rimOf, type LightOpts } from './lightMesh'
 import { densify, type XY } from './siteModel'
 
 export interface DeckTris {
@@ -14,14 +14,15 @@ export interface DeckTris {
 
 const quad = (out: number[], a: number[], b: number[], c: number[], d: number[]) => out.push(...a, ...b, ...c, ...a, ...c, ...d)
 
-export function deckTris(d: Deck, zAt: (x: number, y: number) => number): DeckTris {
+/** @param o 면을 나누는 잣대 (lightMesh.deckOpts — 면 품질을 따름) */
+export function deckTris(d: Deck, zAt: (x: number, y: number) => number, o: LightOpts = DECK_OPTS): DeckTris {
   const slab: number[] = []
   const rail: number[] = []
   const piers: number[] = []
   const top = (x: number, y: number) => deckZ(d, x, y)
   for (const p of d.polys) {
     // 윗면·밑면
-    const face = lightMesh(p, top, DECK_OPTS)
+    const face = lightMesh(p, top, o)
     const { pts, zs, tris } = face
     for (let i = 0; i < tris.length; i += 3) {
       const [a, b, c] = [tris[i], tris[i + 1], tris[i + 2]]
@@ -45,7 +46,7 @@ export function deckTris(d: Deck, zAt: (x: number, y: number) => number): DeckTr
   // 난간: buildDecks가 고른 변 (반시계 고리의 안쪽 = 왼쪽으로 25cm 두께) — 이어진 변은 한 줄로
   const T = 0.25
   for (const line of chains(d.railSegs)) {
-    const p = lightLine(line, top, DECK_OPTS)
+    const p = lightLine(line, top, o)
     if (p.length < 2) continue
     /** 안쪽 선 (꺾인 데서 벌어지지 않게 양옆 변의 가운데 방향) */
     const q = p.map(([x, y, z], k): [number, number, number] => {

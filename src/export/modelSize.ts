@@ -7,7 +7,8 @@
 import { deckTris } from './bridgeMesh'
 import { belowAtFn, deckZ, markZ, pieceZ, underRoadZ } from './bridges'
 import { gridTris } from './drape'
-import { DECK_OPTS, groundOpts, lightMesh, rimOf, THIN, type LightOpts } from './lightMesh'
+import { deckOpts, groundOpts, lightMesh, rimOf, THIN, type LightOpts } from './lightMesh'
+import { TREE_SPLIT } from './modelQuality'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import { gableGeometry, parapetGeometry } from './roofs'
 import { barrierPosts, hatchStripes, lampBoxes, poleBoxes, ringMid, shelterBoxes, signalBoxes, signPanels } from './streetDetail'
@@ -61,7 +62,7 @@ export function drapeCountsOf(m: SiteModel): DrapeCounts {
   const piece = (p: Poly) => pieceZ(m.samp.decks, ringMid(p.outer), m.zAt)
   const safety = (k: string) => m.safety.filter((s) => s.kind === k).map((s) => s.poly)
   const water: ZFn = (x, y) => m.waterAt(x, y) ?? m.zAt(x, y)
-  const onDeck = (list: SiteModel['roadsOnDeck']): Drape[] => list.map((q) => ({ polys: [q.poly], z: on((x, y) => deckZ(q.deck, x, y)), o: DECK_OPTS }))
+  const onDeck = (list: SiteModel['roadsOnDeck']): Drape[] => list.map((q) => ({ polys: [q.poly], z: on((x, y) => deckZ(q.deck, x, y)), o: deckOpts(m) }))
   const fit = (polys: Poly[]): Drape | DrapeCount => (m.terrain ? fitCount(polys, m.terrain) : { polys, z: on(m.zAt), o: thin })
   const src: Record<DrapeKey, (Drape | DrapeCount)[]> = {
     roads: one(m.roads, on(m.zAt), ground),
@@ -353,7 +354,7 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
   for (const d of meshes('rivers')) put(draped(acc(), d))
   for (const a of m.rivers) for (const poly of a.polys) line(densifyN(poly.outer, 4, true))
   for (const d of m.decks) {
-    const g = deckTris(d, m.zAt)
+    const g = deckTris(d, m.zAt, deckOpts(m))
     soup(g.slab.length + g.piers.length, true)
     soup(g.rail.length, true)
   }
@@ -420,8 +421,10 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
   if (m.trees.length) {
     // 블록 정의 (모양마다 수관·줄기 메시 — 작음) + 나무마다 블록 놓기
     const shapes = new Set(m.trees.map((tr) => tr.shape)).size
-    c.soupV += shapes * 280
-    c.faces += shapes * 92
+    const split = TREE_SPLIT[m.quality?.tree ?? 'normal']
+    const f = 20 * 4 ** split + 12 * split
+    c.soupV += shapes * 3 * f
+    c.faces += shapes * f
     c.objs += shapes * 2
     c.trees += m.trees.length
   }

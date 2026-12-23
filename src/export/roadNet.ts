@@ -10,6 +10,8 @@ export interface RoadNet {
   lines: XY[][]
   /** 이 점에 모이는 선 끝의 수 */
   degree: (p: XY) => number
+  /** 이 점에 모이는 선과, 이 점에서 떠나는 방향 */
+  meet: (p: XY) => { i: number; dir: XY }[]
   /** 선 i의 양 끝을, 곧게 이어지는 선을 따라 len m씩 늘인 것 (from·to = 원래 선이 놓인 거리) */
   chain: (i: number, len: number) => { pts: XY[]; from: number; to: number }
 }
@@ -76,6 +78,11 @@ export function roadNet(all: XY[][]): RoadNet {
   return {
     lines,
     degree: (p) => at(p).length,
+    meet: (p) =>
+      at(p).map(({ i, end }) => {
+        const [x, y] = heading(end ? lines[i] : [...lines[i]].reverse())
+        return { i, dir: [-x, -y] as XY }
+      }),
     chain: (i, len) => {
       const l = lines[i]
       const back = extend([...l].reverse(), i, len)
@@ -172,11 +179,17 @@ export function deckGaps(polys: Poly[], net: RoadNet): { a: number; b: number; f
   return out
 }
 
+/** 가로지르는 길의 폭을 모를 때 (m) */
+const CROSS_W = 12
+/** 교차로 가장자리 앞 정지선·횡단보도 자리 (m) */
+const STOP = 4
+
 /**
  * 고가 끝(tip)에서 바깥(dir)으로 도로중심선을 따라 곧게 갈 수 있는 거리: 옆길과 합쳐지는 마디(선 셋 이상)나, 길이 1.5m 넘게 휘는 곳까지.
- * 끝에 중심선이 없으면 null
+ * 가로지르는 길과 만나는 마디(교차로)면 그 길의 가장자리 앞에서 멈춤 — 교차로 한가운데까지 내려오면 안 됨 (2026-12-23 동운고가 남쪽 램프).
+ * widthOf = 선의 도로 폭(모르면 null). 끝에 중심선이 없으면 null
  */
-export function openRun(net: RoadNet, tip: XY, dir: XY, width: number, max: number): number | null {
+export function openRun(net: RoadNet, tip: XY, dir: XY, width: number, max: number, widthOf?: (line: number) => number | null): number | null {
   let best: { i: number; s: number; rev: boolean } | null = null
   let near = Math.max(2, width / 2)
   net.lines.forEach((l, i) => {
@@ -198,7 +211,11 @@ export function openRun(net: RoadNet, tip: XY, dir: XY, width: number, max: numb
   let base = 0
   for (let k = 1; k < pts.length; k++) {
     base += dist(pts[k - 1], pts[k])
-    if (base > s0 + 1 && net.degree(pts[k]) >= 3) return Math.min(run || base - s0, base - s0, max)
+    if (base > s0 + 1 && net.degree(pts[k]) >= 3) {
+      const across = net.meet(pts[k]).filter((e) => Math.abs(e.dir[0] * dir[0] + e.dir[1] * dir[1]) < 0.7)
+      const edge = across.length ? Math.max(...across.map((e) => (widthOf?.(e.i) ?? CROSS_W) / 2)) + STOP : 0
+      return Math.max(0, Math.min(run || base - s0, base - s0 - edge, max))
+    }
     const [dx, dy] = [pts[k][0] - tip[0], pts[k][1] - tip[1]]
     const side0 = near
     const side = Math.abs(dx * dir[1] - dy * dir[0])

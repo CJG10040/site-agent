@@ -20,6 +20,7 @@
 
 import { DEFAULT_DIMS, type ModelDims } from './modelDims'
 import { crossingPairs, inPoly, layersOf, type Poly, type XY } from './deckLevels'
+import { cut } from './drape'
 import { alongLine, deckGaps, openRun, roadNet, type DeckJoin } from './roadNet'
 
 export { inPoly }
@@ -195,6 +196,8 @@ export interface DeckOpts {
   weld?: (polys: Poly[]) => Poly[]
   /** 도로중심선 (모형 좌표) — 고가끼리 엇갈리는 곳 알아보기 */
   lines?: XY[][]
+  /** 그 도로의 폭 (m, 선마다) */
+  widths?: Map<XY[], number>
   /** 옹벽 (모형 좌표, 상단 선·높이) — 고가 접속 경사로 알아보기 */
   walls?: { pts: XY[]; h: number | null; top: boolean }[]
 }
@@ -307,8 +310,10 @@ function tipEdge(polys: Poly[], tip: XY, dir: XY): Omit<TipEdge, 'dir'> | null {
   return null
 }
 
-/** 옆 램프가 이보다 가파르면 땅에 닿는 곳을 더 내보냄 */
-const SIDE_MAX = 0.08
+/** 옆 램프의 가장 가파른 평균 경사 (동운고가 남쪽 램프가 약 12~14%) — 이보다 가파를 때만 땅에 닿는 곳을 지도에 그려진 끝보다 더 내보냄 */
+const RAMP_MAX = 0.14
+/** 램프 폭이 이 비율 넘게 벌어지면 옆길과 합쳐지는 땅 */
+const FLARE = 1.15
 
 /** 옹벽이 끝 너머로 이만큼은 나가 있어야 접속 경사로로 봄 (m) */
 const WALL_OUT = 6
@@ -334,6 +339,27 @@ function wallLiftAt(walls: NonNullable<DeckOpts['walls']>, tip: XY, dir: XY): nu
     }
   }
   return best
+}
+
+/** 램프 조각이 끝 쪽에서 벌어지기 시작하는 거리 (머리에서, m) — 끝까지 고르면 len */
+function flareAt(p: Poly, from: XY, dir: XY, len: number): number {
+  const across = (s: number) => {
+    const ts: number[] = []
+    p.outer.forEach((a, i) => {
+      const b = p.outer[(i + 1) % p.outer.length]
+      const [sa, sb] = [a, b].map((q) => (q[0] - from[0]) * dir[0] + (q[1] - from[1]) * dir[1] - s)
+      if (sa > 0 === sb > 0) return
+      const k = sa / (sa - sb)
+      ts.push(-(a[0] + (b[0] - a[0]) * k - from[0]) * dir[1] + (a[1] + (b[1] - a[1]) * k - from[1]) * dir[0])
+    })
+    return ts.length > 1 ? Math.max(...ts) - Math.min(...ts) : 0
+  }
+  const steps = Array.from({ length: Math.max(1, Math.floor(len - 1)) }, (_, k) => k + 0.5)
+  const ws = steps.map(across)
+  const usual = [...ws].sort((a, b) => a - b)[ws.length >> 1]
+  let k = steps.length
+  while (k > 0 && ws[k - 1] > FLARE * usual) k--
+  return k === steps.length ? len : steps[k]
 }
 
 const widthAcross = (p: Poly) => axisOf(p.outer, null)?.W ?? 0
@@ -1076,6 +1102,7 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
     }
   // 중심선이 이어 주는 조각 사이 틈을 메움 — 좁은 쪽 조각을 넓은 쪽까지 늘임
   const net = roadNet(opts.lines ?? [])
+  const widthOf = (i: number) => opts.widths?.get(net.lines[i]) ?? null
   {
     const flat = ovs.flatMap((s, i) => s.polys.map((p, k) => ({ i, k, p })))
     for (const g of deckGaps(flat.map((q) => q.p), net)) {
@@ -1116,7 +1143,7 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
   /** 접속 경사로의 끝 높이·길이: 중심선이 옆길과 합쳐지거나 휘는 곳을 넘지 않게 (짧으면 그만큼 낮게) */
   const landing = (tip: XY, dir: XY, width: number, h: number): { h: number; L: number } => {
     const L = rampLen(tip, dir, h)
-    const run = openRun(net, tip, dir, width, L)
+    const run = openRun(net, tip, dir, width, L, widthOf)
     return run === null || run >= L ? { h, L } : { h: (h * run) / L, L: run }
   }
   const merged = [...groups.values()].flatMap((g): Item[] => {
@@ -1144,7 +1171,7 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
     )
     if (!ax || ax.L < 1) continue
     let { u, v, L, W } = ax
-    const { c } = ax
+    let { c } = ax
     // 다리 축: 양 끝 너머가 도로인 쪽이 건너는 방향 — 2026-11-16 고침: 광천1교는 바닥 모양이 길이(65m)보다 폭(82m)이 넓어
     // 하천을 따라가는 쪽을 축으로 잡아 교각·난간 방향이 틀렸음
     if (s.deck === 'bridge' && opts.onRoad) {
@@ -1268,15 +1295,31 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
       const top = main ? main.zTop(from[0], from[1]) : zAt(from[0], from[1]) + dm.overH + d.thick
       const drop = top - zAt(tip[0], tip[1])
       let { h, L: run } = landing(tip, dir, 2 * hw, Math.max(0, Math.min(wallLiftAt(opts.walls ?? [], tip, dir), drop - 1)))
-      // 조각이 짧아 너무 가파르면(램프 최대 경사 넘게) 옆길과 합쳐지는 곳까지 같은 경사로 이어 내려옴
-      const steep = Math.max(SIDE_MAX, dm.overGrade / 100)
+      // 지도에 그려진 끝에서 땅에 닿게. 그러면 너무 가파를 때만(14% 넘게) 옆길과 합쳐지는 곳까지 이어 내려옴 (교차로는 넘지 않음)
+      // (2026-12-23까지는 8%만 넘어도 늘여, 지도에는 교차로 앞에서 끝나는 램프가 교차로 한가운데까지 나왔음)
+      const steep = Math.max(RAMP_MAX, dm.overGrade / 100)
       if (h <= 0.5 && drop / len > steep) {
-        const room = openRun(net, tip, dir, 2 * hw, drop / steep - len)
+        const room = openRun(net, tip, dir, 2 * hw, drop / steep - len, widthOf)
         if (room !== null && room > 3) [h, run] = [(drop * room) / (len + room), room]
       }
+      // 끝에서 폭이 벌어지는 데는 옆길과 합쳐진 땅 (2026-12-23 사용자가 항공사진에 표시한 삼각형) → 그 앞에서 내려앉고 나머지는 땅의 도로로
+      let end = len
+      if (h <= 0.5) {
+        const flat = Math.max(flareAt(s.polys[0], from, dir, len), drop / RAMP_MAX)
+        const [a, b] = dir
+        const part = flat < len - 2 ? cut(s.polys[0].outer, a, b, a * from[0] + b * from[1] + flat) : []
+        const ax2 = part.length > 2 ? axisOf(part, null) : null
+        if (ax2 && ax2.u[0] * dir[0] + ax2.u[1] * dir[1]) {
+          end = flat
+          s.polys = [{ outer: part, holes: [] }]
+          s.pieces = s.polys
+          ;({ c, u, v, L, W } = ax2)
+        }
+      }
+      const foot: XY = end < len ? [from[0] + dir[0] * end, from[1] + dir[1] * end] : tip
       if (h > 0.5) approaches.push({ tip, dir, width: 2 * hw, h, L: run })
-      zSpec = { t: 'slope', from, dir, L: len, z0: top, z1: zAt(tip[0], tip[1]) + (h > 0.5 ? h : 0) }
-      tipEnds.push({ tip, dir, width: 2 * hw }, { tip: from, dir, width: 2 * hw })
+      zSpec = { t: 'slope', from, dir, L: end, z0: top, z1: zAt(foot[0], foot[1]) + (h > 0.5 ? h : 0) }
+      tipEnds.push({ tip: foot, dir, width: 2 * hw }, { tip: from, dir, width: 2 * hw })
     } else {
       // 램프: 조각들을 합친 바닥에서 길을 따라 잰 가지 끝까지의 거리 × 6% (rampField)
       const g = dm.overGrade / 100

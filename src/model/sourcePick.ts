@@ -5,6 +5,7 @@
 //          1:5,000에 없거나 훨씬 덜 자세한 것(횡단보도·정류장·가로수·가로등·담장·교통섬)은 1:1,000, 횡단보도는 정밀도로지도가 있으면 정밀도로지도.
 //  - 바뀐 곳 자동(기본 켬): 1:1,000을 고른 항목도 '바뀐 곳'(lib/sourceChange) 안은 1:1,000을 빼고 1:5,000으로 바꿔 넣는다(1:5,000에 없는 항목은 빼기만).
 //    선(등고선·옹벽·담장·도로중심선 등)은 바뀐 곳 경계에서 잘라 나눈다. 5,000m²가 넘는 면(도로경계처럼 큰 면)은 바꾸지 않는다.
+//  - 하천(2026-12-23 사용자): 새 1:5,000이 있으면 늘 1:5,000(1:1,000은 고를 수 없음), 도엽 선에서 잘라 두 해가 겹치지 않게.
 //  - 1:1,000 도엽 밖은 지금처럼 1:5,000 (안 씀을 고르면 빼기). 1:5,000 도엽이 없는 1:1,000 범위는 1:5,000을 골라도 1:1,000.
 //  - 표고점 보태기(2026-12-03 사용자 결정): 표고점을 1:1,000으로 골라도, 1:1,000 등고선·표고점이 40m 안에 없는 곳은 1:5,000 표고점을 더한다
 //    (평지 도엽은 1:1,000 등고선이 몇 개뿐이라 지형이 비었음 — 유스퀘어 동쪽 도엽 등고선 5개·표고점 3개, 같은 곳 1:5,000 표고점은 수십 개).
@@ -89,6 +90,8 @@ export function sourcesFor(key: PickKey, ctx: PickCtx): SourceId[] {
   if (ctx.cover5000.length && (BASE5000.includes(key) || (since !== undefined && ctx.v5000 >= since))) out.push('5000')
   if (key === 'crosswalk' && ctx.hasHd) out.push('hd')
   out.push(key === 'bldg' ? 'vworld' : 'off')
+  // 하천은 늘 새 자료 (2026-12-23 사용자: "하천은 최신값을 쓰는 게 맞는지") — 옛 하천은 지금 도로·둔치와 어긋남. 예전에 1:1,000을 골라 둔 프로젝트도 저절로 바뀜
+  if (key === 'water' && ctx.newer5000 && out.includes('5000')) return out.filter((s) => s !== '1000')
   return out
 }
 
@@ -227,6 +230,7 @@ export function selectNgii(project: Project, st: PickState, key: NgiiKey): Feat[
   const pick = picks[pickOf(key)]
   if (pick === 'off' || pick === 'vworld') return []
   const feats = (project.collected[ngiiLayer(key)]?.features ?? []) as Feat[]
+  if (key === 'water') return oneWater(feats, ctx, pick === '1000')
   const out: Feat[] = []
   const keep1000 = pick === '1000' || pick === 'hd'
   for (const f of feats) {
@@ -267,6 +271,32 @@ export function selectNgii(project: Project, st: PickState, key: NgiiKey): Feat[
     }
   }
   return out
+}
+
+/**
+ * 하천·호수 면: 고른 축척의 도엽 안은 그 자료만, 밖은 다른 축척을 도엽 선에서 잘라 이음 (2026-12-23).
+ * 하천은 도엽 여러 장에 걸친 큰 면이라, 대표점 하나로 고르면 두 해의 물이 겹쳐 들어갔음 (유스퀘어 1km 안 5,800㎡).
+ */
+function oneWater(feats: Feat[], ctx: PickCtx, old: boolean): Feat[] {
+  const cover = old ? ctx.cover1000 : ctx.cover5000
+  const is1000 = (f: Feat) => (ctx.scaleOf.get(String(f.properties.sheet)) ?? 5000) === 1000
+  return feats.flatMap((f) => {
+    if (!f.geometry) return []
+    if (is1000(f) === old || !cover.length) return [f]
+    const [w, s, e, n] = bboxOf(f.geometry)
+    const hits = cover.filter((b) => b[0] < e && b[2] > w && b[1] < n && b[3] > s)
+    if (!hits.length) return [f]
+    if (hits.some((b) => b[0] <= w && b[2] >= e && b[1] <= s && b[3] >= n)) return []
+    try {
+      const sheet = (b: Bounds) => turfFeature<Polygon>({ type: 'Polygon', coordinates: [[[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [b[0], b[1]]]] })
+      const left = difference(featureCollection<Polygon | MultiPolygon>([turfFeature(f.geometry as Polygon | MultiPolygon), ...hits.map(sheet)]))
+      return left && turfArea(left) > 20 ? [{ ...f, geometry: left.geometry as Geometry }] : []
+    } catch {
+      // 자르지 못하면 예전처럼 대표점으로
+      const rep = repPoint(f.geometry)
+      return rep && !inAny(cover, rep) ? [f] : []
+    }
+  })
 }
 
 /** 1:1,000 등고선·표고점에서 이만큼 떨어진 1:5,000 표고점만 보탬(m) */

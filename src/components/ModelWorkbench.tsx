@@ -14,6 +14,7 @@ import type { PreviewSpec } from '../export/previewMesh'
 import { LAYER_MAT, materialSet, RENDER_HELP, texturesOf, type MaterialStyle, type MatId } from '../export/renderMaterials'
 import type { SiteModel } from '../export/siteModel'
 import { siteModelToDxf } from '../export/toDxf'
+import { groundCell, QUALITIES, qualityLabel, qualityNote, qualityOf, type Quality } from '../export/modelQuality'
 import { changedContour, changedDimLabels, changedRender } from '../model/modelSettingsDiff'
 import { downloadBlob } from '../model/project'
 import type { ContourSettings, RenderLevel, RenderModelSettings } from '../model/types'
@@ -130,9 +131,12 @@ export default function ModelWorkbench({ page, views, data, baseName, meta, half
   // 재질·항공사진은 내려받을 때만 쓰여 생성과 상관없음.
   const dimsKey = JSON.stringify(modelDims ?? {})
   const lawKey = JSON.stringify(law)
-  const baseSig = `${half}|${dimsKey}|${lawKey}|${rs.siteFlat ? 'flat' : ''}`
+  const quality = qualityOf(rs)
+  /** 수치지도·실측이 있으면 땅을 잘게 나눌 수 있음 (없으면 공개 지형 10m 그대로) */
+  const fine = !!(data.ngii || data.survey)
+  const baseSig = `${half}|${dimsKey}|${lawKey}|${rs.siteFlat ? 'flat' : ''}|${Object.values(quality).join('·')}`
   /** 만든 모형이 어떤 자료·설정으로 만들어졌는지 (항목만 바뀌면 다시 만들지 않고 거르기만) */
-  const [built, setBuilt] = useState<{ data: DiagramData; base: string; items: string[]; itemsKey: string; half: number; level: RenderLevel } | null>(null)
+  const [built, setBuilt] = useState<{ data: DiagramData; base: string; items: string[]; itemsKey: string; half: number; level: RenderLevel; quality: Quality } | null>(null)
   const buildRun = useRef(0)
   useEffect(
     () => () => {
@@ -146,7 +150,7 @@ export default function ModelWorkbench({ page, views, data, baseName, meta, half
   const generate = async () => {
     if (building || busy) return
     const run = ++buildRun.current
-    const next = { data, base: baseSig, items: [...rs.items], itemsKey, half, level: rs.level }
+    const next = { data, base: baseSig, items: [...rs.items], itemsKey, half, level: rs.level, quality }
     setMsg(null)
     setPreviewStopped(false)
     if (model && built && built.data === data && built.base === baseSig) {
@@ -161,7 +165,7 @@ export default function ModelWorkbench({ page, views, data, baseName, meta, half
     try {
       // ⑪ 건축 가능 영역 (못 그려도 모형은 그대로)
       const envelope = law ? await envelopeForModel(data, law).catch(() => null) : null
-      const m = await buildModelFor(data, half, { dims: modelDims, siteFlat: !!rs.siteFlat, envelope, signal: ac.signal, sizes: true, onStep: (s) => run === buildRun.current && setStage(s) })
+      const m = await buildModelFor(data, half, { dims: modelDims, siteFlat: !!rs.siteFlat, quality, envelope, signal: ac.signal, sizes: true, onStep: (s) => run === buildRun.current && setStage(s) })
       if (run !== buildRun.current) return
       setModel(m)
       setBuilt(next)
@@ -238,7 +242,10 @@ export default function ModelWorkbench({ page, views, data, baseName, meta, half
   const bLevel = built?.level ?? rs.level
   const bCustom = built ? built.itemsKey !== [...itemsOfLevel(bLevel)].sort().join(',') : custom
   const levelLabel = LEVELS.find((l) => l.id === bLevel)?.label ?? ''
-  const name = `${baseName}_3D_${radiusLabel(bHalf)}_${levelLabel}${bCustom ? '_고침' : ''}`
+  // 품질을 올렸으면 파일 이름에 (부분마다 다르면 '품질고침')
+  const bq = [...new Set(Object.values(built?.quality ?? quality))]
+  const qLabel = bq.length > 1 ? '_품질고침' : bq[0] === 'normal' ? '' : `_품질${qualityLabel(bq[0])}`
+  const name = `${baseName}_3D_${radiusLabel(bHalf)}_${levelLabel}${bCustom ? '_고침' : ''}${qLabel}`
 
   // 렌더 재질 (2026-11-16): 방식은 학생이 고름, 항공사진은 키가 있을 때만
   const material: MaterialStyle = rs.material ?? 'tex'
@@ -350,10 +357,10 @@ export default function ModelWorkbench({ page, views, data, baseName, meta, half
     title: tab === 'render' ? '모형 설정 — 렌더링 모델' : '모형 설정 — 콘타 모형',
     badge: changedList.length || null,
     changed: true,
-    tip: changedList.length ? `바꾼 것: ${changedList.join(', ')}` : tab === 'render' ? '내 대지 · 항목 켜고 끄기 · 렌더 재질 · 어림 치수' : '재료 판 크기 · 도로 표현 · 어림 치수',
+    tip: changedList.length ? `바꾼 것: ${changedList.join(', ')}` : tab === 'render' ? '내 대지 · 항목 켜고 끄기 · 부분별 면 품질 · 렌더 재질 · 어림 치수' : '재료 판 크기 · 도로 표현 · 어림 치수',
     body: () =>
       tab === 'render' ? (
-        <RenderSettings key="render" rs={rs} onChange={setRender} counts={counts} hasKey={hasKey} disabled={!!busy} onTextures={canGet && withTextures ? () => void downloadTextures() : null} dims={modelDims} onDims={setDims} />
+        <RenderSettings key="render" rs={rs} onChange={setRender} counts={counts} hasKey={hasKey} half={half} fine={fine} disabled={!!busy} onTextures={canGet && withTextures ? () => void downloadTextures() : null} dims={modelDims} onDims={setDims} />
       ) : (
         <ContourMoreSettings key="contour" s={contourNow} onChange={onContour} dims={modelDims} onDims={setDims} />
       ),
@@ -463,7 +470,7 @@ export default function ModelWorkbench({ page, views, data, baseName, meta, half
               />
               {half > 1000 && (
                 <p className="notice error small">
-                  반경 1km를 넘으면 모형이 커서(넓이 {Math.round((half / 1000) ** 2 * 10) / 10}배) 만들기·미리보기가 느리고 라이노 파일이 수백 MB가 될 수 있습니다. 지형은 10m 칸으로 넣습니다 — 디테일 단계를 낮추거나 재질을 '재질 없음'으로 받으면 가볍습니다.
+                  반경 1km를 넘으면 모형이 커서(넓이 {Math.round((half / 1000) ** 2 * 10) / 10}배) 만들기·미리보기가 느리고 라이노 파일이 수백 MB가 될 수 있습니다. 지형은 {fine ? groundCell(half, quality.ground) : 10}m 칸으로 넣습니다 — 디테일 단계나 면 품질을 낮추거나 재질을 '재질 없음'으로 받으면 가볍습니다.
                 </p>
               )}
             </div>
@@ -487,6 +494,28 @@ export default function ModelWorkbench({ page, views, data, baseName, meta, half
               </div>
               <p className="muted small">
                 {levelNote} <OpenSide id="settings">{custom ? '켜고 끈 항목 있음' : '항목 고르기'}</OpenSide>
+              </p>
+            </div>
+
+            <div>
+              <h3>면 품질</h3>
+              <div className="segmented small" role="radiogroup" aria-label="면 품질">
+                {QUALITIES.map((q) => (
+                  <button
+                    key={q.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={(rs.quality ?? 'normal') === q.id}
+                    className={(rs.quality ?? 'normal') === q.id ? 'on' : ''}
+                    disabled={!!busy}
+                    onClick={() => setRender({ ...rs, quality: q.id, qualityBy: undefined })}
+                  >
+                    {q.label}
+                  </button>
+                ))}
+              </div>
+              <p className="muted small">
+                땅 {qualityNote('ground', quality.ground, half, fine)} · 도로 {qualityNote('road', quality.road, half, fine)} <OpenSide id="settings">{rs.qualityBy ? '부분별로 고른 것 있음' : '부분별로 고르기'}</OpenSide>
               </p>
             </div>
 

@@ -14,7 +14,7 @@ const areaOf = (r: XY[]) => {
 }
 
 /** 고리를 반평면 ax + by ≤ c 로 자름 */
-function cut(r: XY[], a: number, b: number, c: number): XY[] {
+export function cut(r: XY[], a: number, b: number, c: number): XY[] {
   const out: XY[] = []
   for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
     const p = r[j]
