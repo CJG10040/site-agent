@@ -3,6 +3,7 @@
 // 단계를 옮길 때마다 화면이 멈췄음. 프로젝트를 고치면 고친 맨 윗 칸만 새 물건이 되므로(useProject applyUpdate),
 // 계산이 읽은 맨 윗 칸이 모두 같은 물건이면 결과도 같다 — 그때는 앞의 결과를 그대로 돌려준다.
 
+import { surveySig } from '../model/survey'
 import type { Project } from '../model/types'
 import { buildDiagramData, type DiagramData } from './data'
 
@@ -18,14 +19,17 @@ interface Entry {
 const MAX = 4
 const recent: Entry[] = []
 
+/** 잰 높이는 땅을 바꾸는 값이 같으면 같은 것 — 빈 점을 더하거나 방식만 바꿔도 모형을 '다시 생성'하라고 하지 않게 */
+const sameHeights = (a: unknown, b: unknown) => surveySig(a as Project['survey']) === surveySig(b as Project['survey'])
+
 function sameAs(e: Entry, project: Project): boolean {
   const rec = project as unknown as Record<PropertyKey, unknown>
   if (e.all) {
     const keys = Reflect.ownKeys(rec)
     if (keys.length !== e.keys.length || keys.some((k, i) => k !== e.keys[i])) return false
-    return keys.every((k) => e.reads.get(k) === rec[k])
+    return keys.every((k) => e.reads.get(k) === rec[k] || (k === 'survey' && sameHeights(e.reads.get(k), rec[k])))
   }
-  for (const [k, v] of e.reads) if (rec[k] !== v) return false
+  for (const [k, v] of e.reads) if (rec[k] !== v && !(k === 'survey' && sameHeights(v, rec[k]))) return false
   return true
 }
 

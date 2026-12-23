@@ -4,6 +4,7 @@
 import type { NgiiData } from '../diagrams/data'
 import type { TerrainGrid } from './terrain'
 import { fineTerrain } from './terrainFine'
+import { withSurvey } from './surveyFit'
 
 export interface FineJob {
   id: number
@@ -12,12 +13,25 @@ export interface FineJob {
   half: number
 }
 
+/** 만들어 둔 격자에 잰 높이만 맞춤 (2026-12-23 실측 높이) */
+export interface FitJob {
+  id: number
+  fit: TerrainGrid
+}
+
 export type FineReply = { id: number; ok: true; grid: TerrainGrid | null } | { id: number; ok: false; message: string }
 
-self.onmessage = (ev: MessageEvent<FineJob>) => {
-  const { id, n, center, half } = ev.data
+self.onmessage = (ev: MessageEvent<FineJob | FitJob>) => {
+  const { id } = ev.data
   const post = (m: FineReply, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer)
   try {
+    if ('fit' in ev.data) {
+      const g = withSurvey(ev.data.fit)
+      const step = g.survey?.step
+      post({ id, ok: true, grid: g }, [g.z.buffer, ...(g.survey ? [g.survey.raw.buffer] : []), ...(step ? [step.inner.buffer, step.outer.buffer] : [])])
+      return
+    }
+    const { n, center, half } = ev.data
     const grid = fineTerrain(n, center, half)
     post({ id, ok: true, grid }, grid ? [grid.z.buffer] : [])
   } catch (e) {

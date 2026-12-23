@@ -18,7 +18,8 @@ export interface RiverInput {
   /** 원래 지형 (해발) */
   Z0: Float32Array
   water: Uint8Array
-  banks: Uint8Array
+  /** 하천 자리 (물 + 하천경계, 연못·저수지는 뺌 — riverCells) */
+  river: Uint8Array
   /** 옹벽·석축·제방 선 (kind 앞 두 글자로 갈래를 가름) */
   walls: { pts: XY[]; top: boolean; h: number | null; kind: string }[]
   /** 절토·성토 상단·하단 선 (높이 없음) */
@@ -43,7 +44,60 @@ export interface RiverGround {
   /** 벽 선이 지나는 칸 사이의 높이 차 (칸 i와 오른쪽 / 아래 칸) */
   tE: Float32Array
   tS: Float32Array
+  /** 1m 넘는 제방·옹벽 상단 선 (높은 쪽이 왼쪽인지)과 성토 상단 선(어느 쪽인지 모름) — 고수부지가 끝나는 자리를 정함 */
+  tops: { pts: XY[]; highLeft?: boolean }[]
 }
+
+/** 제방·옹벽 상단 선이 지나는 칸 */
+export interface TopCells {
+  /** 상단 높이 (선이 없는 칸은 −∞) */
+  z: Float32Array
+  /** 높은 쪽 방향 (칸 좌표) */
+  x: Float32Array
+  y: Float32Array
+}
+
+export function topCells(p: { W: number; H: number; cell: number; ox: number; oy: number; Z: Float32Array; tops: RiverGround['tops'] }): TopCells {
+  const { W, H, cell, ox, oy, Z, tops } = p
+  const out = { z: new Float32Array(W * H).fill(-Infinity), x: new Float32Array(W * H), y: new Float32Array(W * H) }
+  const at = (x: number, y: number) => {
+    const [c, r] = [Math.round((x - ox) / cell), Math.round((oy - y) / cell)]
+    return c < 0 || r < 0 || c >= W || r >= H ? -1 : r * W + c
+  }
+  for (const t of tops) {
+    const line = along(t.pts, cell / 2)
+    const side = (q: XY, left: XY, s: number) => Math.max(...[cell, cell * 1.6].map((d) => at(q[0] + left[0] * s * d, q[1] + left[1] * s * d)).map((j) => (j < 0 ? -Infinity : Z[j])))
+    const s = (t.highLeft ?? line.reduce((a, { p: q, left }) => a + Math.sign(side(q, left, 1) - side(q, left, -1)), 0) > 0) ? 1 : -1
+    let last = -1
+    for (const { p: q, left } of line) {
+      const i = at(q[0], q[1])
+      if (i < 0) {
+        last = -1
+        continue
+      }
+      const z = Math.max(Z[i], side(q, left, s))
+      // 비스듬히 지나는 선 사이로 새지 않게 모서리 칸도
+      const turn = last >= 0 && last % W !== i % W && Math.floor(last / W) !== Math.floor(i / W) ? [Math.floor(last / W) * W + (i % W)] : []
+      for (const k of [i, ...turn])
+        if (z > out.z[k]) {
+          out.z[k] = z
+          out.x[k] = left[0] * s
+          out.y[k] = -left[1] * s
+        }
+      last = i
+    }
+  }
+  return out
+}
+
+/** 고수부지는 제방 마루보다 이만큼(m) 넘게 낮음 */
+const BELOW = 1.2
+/** 제방·옹벽 뒤 땅은 이 거리(m) 안에 더 높은 제방·옹벽이 또 있어야 고수부지 */
+const BEHIND = 60
+/** 뒤에 제방·옹벽 선이 없는 자리(다리 어귀 등)는 물가에서 이만큼(m)만 */
+const SHORE = 25
+/** 고수부지에서 이보다 좁게(m) 삐져나온 가지는 뺌 */
+const THIN = 12
 
 /** 하천에서 이 거리(m) 안, 벽·제방에서 이 거리 안만 */
 const REACH = 100
@@ -78,6 +132,42 @@ export function chamfer(src: Uint8Array, W: number, H: number): Float32Array {
       if (r + 1 < H && c > 0) d[i] = Math.min(d[i], d[i + W - 1] + 1.414)
     }
   return d
+}
+
+/** 하천으로 볼 가장 짧은 길이 (m) — 이보다 작은 외딴 물은 연못 */
+const RIVER_MIN = 60
+
+/** 하천 자리: 물·하천경계 가운데 연못·저수지와 외딴 작은 물을 뺌 (공원 연못 둘레에 고수부지·제방이 생기지 않게).
+ *  이어진 덩어리마다 보고, 자료 가장자리에 닿은 덩어리는 잘린 하천일 수 있어 남김 */
+export function riverCells(p: { W: number; H: number; cell: number; water: Uint8Array; banks: Uint8Array; ponds: Uint8Array; edge: (i: number) => boolean }): Uint8Array {
+  const { W, H, cell, water, banks, ponds, edge } = p
+  const out = new Uint8Array(W * H)
+  const seen = new Uint8Array(W * H)
+  const on = (i: number) => banks[i] || (water[i] && !ponds[i])
+  for (let s = 0; s < W * H; s++) {
+    if (seen[s] || !on(s)) continue
+    const part = [s]
+    seen[s] = 1
+    let [c0, c1, r0, r1, cut] = [W, 0, H, 0, false]
+    for (let k = 0; k < part.length; k++) {
+      const i = part[k]
+      const [c, r] = [i % W, Math.floor(i / W)]
+      c0 = Math.min(c0, c)
+      c1 = Math.max(c1, c)
+      r0 = Math.min(r0, r)
+      r1 = Math.max(r1, r)
+      cut ||= edge(i)
+      for (let y = Math.max(0, r - 1); y <= Math.min(H - 1, r + 1); y++)
+        for (let x = Math.max(0, c - 1); x <= Math.min(W - 1, c + 1); x++) {
+          const j = y * W + x
+          if (seen[j] || !on(j)) continue
+          seen[j] = 1
+          part.push(j)
+        }
+    }
+    if (cut || Math.hypot(c1 - c0 + 1, r1 - r0 + 1) * cell >= RIVER_MIN) for (const i of part) out[i] = 1
+  }
+  return out
 }
 
 const ringArea = (r: XY[]) => r.reduce((a, p, i) => a + p[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * p[1], 0) / 2
@@ -123,14 +213,8 @@ export function riverGround(inp: RiverInput): RiverGround | null {
   const N = W * H
   const col = (x: number) => (x - ox) / cell
   const row = (y: number) => (oy - y) / cell
-  const river = new Uint8Array(N)
-  let any = false
-  for (let i = 0; i < N; i++)
-    if (inp.water[i] || inp.banks[i]) {
-      river[i] = 1
-      any = true
-    }
-  if (!any) return null
+  const river = inp.river
+  if (!river.some((v) => v)) return null
   const dRiver = chamfer(river, W, H)
   const cellAt = (x: number, y: number) => {
     const c = Math.round(col(x))
@@ -410,7 +494,7 @@ export function riverGround(inp: RiverInput): RiverGround | null {
     w[i] = t * t * (3 - 2 * t)
     Z[i] = Z0[i] + (Z[i] - Z0[i]) * w[i]
   }
-  return { Z, w, slopes, tE, tS }
+  return { Z, w, slopes, tE, tS, tops: [...banks.filter((b) => b.h >= 1).map((b) => ({ pts: b.pts, highLeft: !b.lowLeft })), ...fills.filter((w) => w.top).map((w) => ({ pts: w.pts }))] }
 }
 
 /** 켤레기울기로 풂: Σ w (z_j − z_i − t)² + Σ a (z − b)² 가 가장 작은 z (D 칸만) */
@@ -527,9 +611,10 @@ function nearest(src: Uint8Array, W: number, H: number): Int32Array {
   return id
 }
 
-/** 고수부지·둔치 잔디 자리: 하천에서 땅을 따라 번져 나가되 제방 마루(130m 안 가장 높은 단)보다 1.2m 넘게 낮은 데까지 — 옹벽·제방에서 멈춤. 칸 표시 1 */
-export function bermCells(p: { W: number; H: number; cell: number; Z: Float32Array; keep: Float32Array; river: Uint8Array; top: Float32Array; ridge: Float32Array; stop: Uint8Array; road: Uint8Array; house: Uint8Array }): Uint8Array {
-  const { W, H, cell, Z, keep, river, top, ridge, stop, road, house } = p
+/** 고수부지·둔치 잔디 자리: 하천에서 땅을 따라 번져 나가되 제방 마루(130m 안 가장 높은 단)보다 1.2m 넘게 낮은 데까지 — 하천에서 볼 때 마지막 제방·옹벽에서 멈춤.
+ *  하천에서 떨어진 조각과 좁은 가지(골목으로 새어 나간 것)는 뺌. 칸 표시 1 */
+export function bermCells(p: { W: number; H: number; cell: number; Z: Float32Array; keep: Float32Array; river: Uint8Array; top: Float32Array; ridge: Float32Array; tops: TopCells; stop: Uint8Array; road: Uint8Array; house: Uint8Array }): Uint8Array {
+  const { W, H, cell, Z, keep, river, top, ridge, tops, stop, road, house } = p
   const out = new Uint8Array(W * H)
   const todo: number[] = []
   // 가장 가까운 하천 칸 (제방 뒤 시가지로 번지지 않게: 그쪽을 바라볼 때 사이에 1m 넘게 솟은 데나 제방 마루(ridge)가 있으면 제방 뒤)
@@ -541,16 +626,29 @@ export function bermCells(p: { W: number; H: number; cell: number; Z: Float32Arr
     if (j < 0) return true
     const [c0, r0, c1, r1] = [i % W, Math.floor(i / W), j % W, Math.floor(j / W)]
     const n = Math.max(Math.abs(c1 - c0), Math.abs(r1 - r0))
+    /** 하천 쪽에서 올라서는 벽인지 */
+    const up = (q: number) => tops.z[q] > -Infinity && tops.x[q] * (c0 - c1) + tops.y[q] * (r0 - r1) > 0
+    let over = false
     for (let k = 1; k < n; k++) {
       const q = Math.round(r0 + ((r1 - r0) * k) / n) * W + Math.round(c0 + ((c1 - c0) * k) / n)
       if (Z[q] > Z[i] + 1 || (keep[q] > 0.5 && Z[q] > ridge[q] - 0.8)) return true
+      over ||= up(q)
     }
-    return false
+    // 벽을 올라선 땅: 그 뒤에 더 높은 벽이 또 있으면 둔치 단, 없으면 제방 위 (도로·시가지)
+    const L = Math.hypot(c1 - c0, r1 - r0)
+    if (!over && L * cell <= SHORE) return false
+    for (let k = 1; (k * L) / n <= (over ? BEHIND : WIDE) / cell; k++) {
+      const [c, r] = [Math.round(c0 - ((c1 - c0) * k) / n), Math.round(r0 - ((r1 - r0) * k) / n)]
+      if (c < 0 || r < 0 || c >= W || r >= H) break
+      const q = r * W + c
+      if (tops.z[q] > Z[i] + BELOW && up(q)) return false
+    }
+    return true
   }
   // 건물에서 8m 안은 둔치가 아님 (집 사이 빈 땅으로 번지지 않게)
   const toHouse = chamfer(house, W, H)
   const go = (i: number, from: number) => {
-    if (toHouse[i] * cell < 8 || out[i] || river[i] || stop[i] || (keep[i] < 0.3 && far(i)) || !(Z[i] < top[i] - 1.2) || (from >= 0 && !river[from] && Z[i] - Z[from] > 0.4 * cell) || hidden(i)) return
+    if (toHouse[i] * cell < 8 || out[i] || river[i] || stop[i] || (keep[i] < 0.3 && far(i)) || !(Z[i] < top[i] - BELOW) || (from >= 0 && !river[from] && Z[i] - Z[from] > 0.4 * cell) || hidden(i)) return
     out[i] = 1
     todo.push(i)
   }
@@ -585,5 +683,29 @@ export function bermCells(p: { W: number; H: number; cell: number; Z: Float32Arr
     }
     if (built && !shore) for (const i of part) out[i] = 0
   }
+  // 좁은 가지 떼기: 하천·다리 밑과 합친 모양을 깎았다가 다시 불림
+  const all = new Uint8Array(W * H)
+  const none = new Uint8Array(W * H)
+  for (let i = 0; i < W * H; i++) {
+    all[i] = out[i] || river[i] || stop[i] ? 1 : 0
+    none[i] = all[i] ? 0 : 1
+  }
+  const deep = chamfer(none, W, H)
+  const core = new Uint8Array(W * H)
+  const r = THIN / 2 / cell
+  for (let i = 0; i < W * H; i++) core[i] = deep[i] > r ? 1 : 0
+  const back = chamfer(core, W, H)
+  for (let i = 0; i < W * H; i++) if (out[i] && back[i] > r + 0.5) out[i] = 0
+  // 하천·다리 밑에서 이어지지 않는 조각 떼기
+  const tied = new Uint8Array(W * H)
+  const next: number[] = []
+  const tie = (j: number) => {
+    if (!out[j] || tied[j]) return
+    tied[j] = 1
+    next.push(j)
+  }
+  for (let i = 0; i < W * H; i++) if (river[i] || stop[i]) sides(i, tie)
+  while (next.length) sides(next.pop()!, tie)
+  for (let i = 0; i < W * H; i++) if (!tied[i]) out[i] = 0
   return out
 }

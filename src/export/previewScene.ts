@@ -3,12 +3,13 @@
 // 화면은 previewMesh.ts의 sceneFromSpec으로 그 배열을 그대로 three.js 물체로 놓기만 한다 (예전 buildPreview와 같은 장면).
 // 좌표: x 동쪽, y 북쪽, z 위 (m) — 카메라 up을 z로.
 
+import { ownGroundZ } from './samplers'
 import * as THREE from 'three'
+import { DECK_OPTS, groundOpts, lightMesh, rimOf, SINK, THIN, type LightOpts } from './lightMesh'
 import { dashesOf, densify, offsetLine, triangulate, type Poly, type SiteModel, type XY } from './siteModel'
 import { gableGeometry, parapetGeometry } from './roofs'
-import { WALK_EDGE } from './streetDetail'
 import { SHAPE_LABEL, treeShapeTris, type TreeShape } from './trees'
-import { belowAtFn, deckZ, lineZ, markZ, pieceZ, underRoadZ } from './bridges'
+import { belowAtFn, deckZ, lineZ, markZ, pieceZ, railZ, underRoadZ } from './bridges'
 import { deckTris } from './bridgeMesh'
 import { BANK_LIFT, gridTris } from './drape'
 import { railTieTris, railTris, slabTris } from './railMesh'
@@ -110,14 +111,12 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     for (let i = 0; i + 1 < d.length; i++) out.push(d[i][0], d[i][1], z(d[i][0], d[i][1]) + lift, d[i + 1][0], d[i + 1][1], z(d[i + 1][0], d[i + 1][1]) + lift)
   }
   /** 면 → 지형에 얹은 삼각형 */
-  const drapedPolys = (polys: Poly[], lift: number, edge: number, out: number[]) => {
+  const ground = groundOpts(m)
+  const thin = groundOpts(m, THIN)
+  const drapedPolys = (polys: Poly[], lift: number, o: LightOpts, out: number[]) => {
     for (const p of polys) {
-      const { pts, tris } = triangulate(p, edge)
-      for (let i = 0; i < tris.length; i += 3)
-        for (const k of [tris[i], tris[i + 1], tris[i + 2]]) {
-          const [x, y] = pts[k]
-          out.push(x, y, z(x, y) + lift)
-        }
+      const { pts, zs, tris } = lightMesh(p, z, o)
+      for (const k of tris) out.push(pts[k][0], pts[k][1], zs[k] + lift)
     }
   }
 
@@ -150,18 +149,17 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   }
 
   // ── 얹은 면들
-  const edge = Math.min(6, Math.max(3, (t?.cell ?? 10) * 1.5))
-  const layer = (polys: Poly[], color: string, lift: number, name: string, e = edge) => {
+  const layer = (polys: Poly[], color: string, lift: number, name: string, o = ground) => {
     const out: number[] = []
-    drapedPolys(polys, lift, e, out)
+    drapedPolys(polys, lift, o, out)
     addMesh(out, color, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name)
   }
   layer(m.parks.flatMap((a) => a.polys), COLORS.park, 0.05, '공원·녹지')
   // 지하주차장 출입구: 경사로 자리를 어두운 면으로 (땅은 매끈하게 — 2026-12-03)
-  layer(m.garages, COLORS.garage, 0.07, '지하주차장 출입구', 3)
+  layer(m.garages, COLORS.garage, 0.07, '지하주차장 출입구')
   // 둔치·고수부지·제방·산책로는 지형 칸대로 잘라 꼭 맞게 (2026-12-23, drape.ts)
   const fit = (polys: Poly[], color: string, lift: number, name: string) => {
-    if (!t) return layer(polys, color, lift, name, Math.min(edge, 3))
+    if (!t) return layer(polys, color, lift, name, thin)
     const out: number[] = []
     for (const p of polys) {
       const { pts, tris } = gridTris(p, t)
@@ -175,19 +173,20 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   fit(bankOf('levee'), COLORS.levee, BANK_LIFT.levee, '제방 비탈')
   fit(m.trails, COLORS.trail, BANK_LIFT.trail, '천변 산책로')
   addMesh(m.wallFaces.flatMap((w) => w.tris), COLORS.wallFace, { side: DOUBLE }, '옹벽·석축 벽체')
+  addMesh(m.wallFaces.flatMap((w) => w.back), COLORS.terrain, { side: DOUBLE }, '옹벽 뒤 땅')
   Z = (x, y) => m.waterAt(x, y) ?? m.zAt(x, y)
-  layer(m.rivers.flatMap((a) => a.polys), COLORS.river, 0, '하천 물', Math.min(edge, 4))
+  layer(m.rivers.flatMap((a) => a.polys), COLORS.river, 0, '하천 물')
   Z = m.zAt
   {
     const out: number[] = []
-    drapedPolys(m.roads, 0.08, edge, out)
+    drapedPolys(m.roads, 0.08, ground, out)
     // 고가 밑도 도로
     for (const d of m.decks) {
       if (d.kind !== 'overpass') continue
       Z = underRoadZ(d, m.zAt)
-      drapedPolys(d.polys, 0.08, edge, out)
+      drapedPolys(d.polys, 0.08, ground, out)
       Z = m.zAt
-      drapedPolys(d.skirt ?? [], 0.08, edge, out)
+      drapedPolys(d.skirt ?? [], 0.08, ground, out)
     }
     Z = m.zAt
     addMesh(out, COLORS.road, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, '도로 면')
@@ -197,7 +196,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     const out: number[] = []
     for (const o of m.roadsOnDeck) {
       Z = (x, y) => deckZ(o.deck, x, y)
-      drapedPolys([o.poly], 0.08, edge, out)
+      drapedPolys([o.poly], 0.08, DECK_OPTS, out)
     }
     Z = m.zAt
     addMesh(out, COLORS.deckRoad, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, '도로 면 (다리·고가 위)')
@@ -265,23 +264,36 @@ export function previewSpec(m: SiteModel): PreviewSpec {
       out.push(x1, y1, z1 + lo, x2, y2, z2 + lo, x2, y2, z2 + hi, x1, y1, z1 + lo, x2, y2, z2 + hi, x1, y1, z1 + hi)
     }
   }
-  /** 올라온 면: 윗면 + 옆면 */
-  const raised = (polys: Poly[], color: string, name: string, e = Math.min(edge, 3)) => {
+  /** 윗면 + 옆면 (도로 면에서 h만큼 올라옴) */
+  const raisedTris = (polys: Poly[], h: number, o: LightOpts, out: number[]) => {
+    for (const p of polys) {
+      const face = lightMesh(p, z, o)
+      const { pts, zs, tris } = face
+      for (const k of tris) out.push(pts[k][0], pts[k][1], zs[k] + R + h)
+      // 옆면은 윗면 테두리와 같은 점으로, 밑은 도로 면에 살짝 묻히게
+      for (const [a, b] of rimOf(face)) {
+        const [A, B] = [pts[a], pts[b]]
+        const [lo, hi] = [R - SINK, R + h]
+        out.push(...A, zs[a] + lo, ...B, zs[b] + lo, ...B, zs[b] + hi, ...A, zs[a] + lo, ...B, zs[b] + hi, ...A, zs[a] + hi)
+      }
+    }
+  }
+  /** 올라온 면: 인도·교통섬 */
+  const raised = (polys: Poly[], color: string, name: string, o = ground) => {
     if (!polys.length) return
     const out: number[] = []
-    drapedPolys(polys, R + H, e, out)
-    for (const p of polys) for (const r of [p.outer, ...p.holes]) sideTris(r, R, R + H, out)
+    raisedTris(polys, H, o, out)
     addMesh(out, color, { side: DOUBLE, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name)
   }
-  raised(m.walks, COLORS.walk, '인도', WALK_EDGE)
+  raised(m.walks, COLORS.walk, '인도')
   for (const o of m.walksOnDeck) {
     Z = (x, y) => deckZ(o.deck, x, y)
-    raised([o.poly], COLORS.walk, '인도 (다리 위)', WALK_EDGE)
+    raised([o.poly], COLORS.walk, '인도 (다리 위)', DECK_OPTS)
   }
   // 보도·교통섬·횡단보도는 고가 위에 없음 → 고가 자리면 밑 땅에 (2026-12-22)
   const below = belowAtFn(m.samp.decks, m.zAt)
   Z = below
-  raised(m.hdPaths, COLORS.hdPath, '보도 면', WALK_EDGE)
+  raised(m.hdPaths, COLORS.hdPath, '보도 면')
   raised(
     m.safety.filter((s) => s.kind === 'island').map((s) => s.poly),
     COLORS.island,
@@ -292,25 +304,25 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     for (const s of m.safety) if (s.kind === 'island') for (const r of [s.poly.outer, ...s.poly.holes]) ribbonTris(r, 0.3, R + H + 0.01, rim, true)
     addMesh(rim, '#96938c', { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }, '교통섬 연석')
   }
-  layer(m.zebra.length ? m.zebra : m.crosswalks, COLORS.crosswalk, R + 0.03, '횡단보도 줄무늬', 3)
+  layer(m.zebra.length ? m.zebra : m.crosswalks, COLORS.crosswalk, R + 0.03, '횡단보도 줄무늬', thin)
   // 도로 위 표시·차선은 다리·고가 위면 상판 높이로, 고가를 가로지르는 밑 길의 것은 땅에
-  const flat = (polys: Poly[], name: string, e: number) => {
+  const flat = (polys: Poly[], name: string) => {
     const out: number[] = []
     for (const p of polys) {
       Z = markZ(m.samp.decks, p, m.roadAt, below, m.zAt)
-      drapedPolys([p], R + 0.04, e, out)
+      drapedPolys([p], R + 0.04, thin, out)
     }
     Z = below
     addMesh(out, COLORS.mark, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }, name)
   }
-  flat(m.marks, '노면표시', Math.min(edge, 3))
-  flat(m.arrows, '노면표시 화살표', 3)
+  flat(m.marks, '노면표시')
+  flat(m.arrows, '노면표시 화살표')
   layer(
     m.safety.filter((s) => s.kind === 'school').map((s) => s.poly),
     COLORS.school,
     R + 0.015,
     '어린이보호구역',
-    Math.min(edge, 3),
+    thin,
   )
   Z = m.roadAt
   {
@@ -318,7 +330,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     // 상판 가장자리에 걸친 것은 조각(빗금 한 줄·테두리 한 토막)마다 상판이나 땅 한쪽에
     for (const p of [...m.hatch, ...m.yellowMarks]) {
       Z = pieceZ(m.samp.decks, ringMid(p.outer), m.zAt)
-      drapedPolys([p], R + 0.03, 3, out)
+      drapedPolys([p], R + 0.03, thin, out)
     }
     for (const sz of m.safety)
       if (sz.kind === 'painted')
@@ -417,7 +429,9 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   // ── 담장·가드레일 (세운 면)
   {
     const out: number[] = []
+    const was = Z
     for (const w of m.fences) {
+      Z = railZ(m.samp.decks, w, m.zAt)
       const h = /가드|펜스|레일/.test(w.kind) ? m.dims.fenceGuard : m.dims.fenceWall
       const d = densify(w.pts, 3, false)
       for (let i = 0; i + 1 < d.length; i++) {
@@ -428,6 +442,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
         out.push(x1, y1, z1, x2, y2, z2, x2, y2, z2 + h, x1, y1, z1, x2, y2, z2 + h, x1, y1, z1 + h)
       }
     }
+    Z = was
     addMesh(out, COLORS.fence, { side: DOUBLE }, '담장·가드레일')
   }
 
@@ -440,7 +455,10 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     for (const w of m.walls) drapedSegs(w.pts, 0.1, wl)
     addLines(wl, COLORS.wall, '옹벽·석축')
     const site: number[] = []
+    const was = Z
+    Z = ownGroundZ(m.samp.ground, m.zAt)
     for (const p of m.site) drapedSegs(p.outer, 0.3, site, true)
+    Z = was
     addLines(site, COLORS.site, '대지 경계')
   }
 
@@ -504,19 +522,20 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     for (const c of ['red', 'yellow', 'white', 'blue'] as SignColor[]) addMesh(sc[c], SIGN_HEX[c], { side: DOUBLE }, '교통안전표지')
     const bar: number[] = []
     for (const b of m.barriers) {
+      Z = railZ(m.samp.decks, b, m.zAt)
       for (const pb of barrierPosts(b.pts, m.dims)) boxTris([pb], z(pb.c[0], pb.c[1]) + R, bar)
       sideTris(b.pts, R + barrierRail(m.dims)[0], R + barrierRail(m.dims)[1], bar, false)
     }
+    Z = m.roadAt
     addMesh(bar, COLORS.barrier, { side: DOUBLE }, '방호시설')
     const bump: number[] = []
-    drapedPolys(m.bumps, R + m.dims.bumpH, 1.5, bump)
-    for (const p of m.bumps) for (const r of [p.outer, ...p.holes]) sideTris(r, R, R + m.dims.bumpH, bump)
+    raisedTris(m.bumps, m.dims.bumpH, thin, bump)
     addMesh(bump, COLORS.bump, { side: DOUBLE }, '과속방지턱')
     const bs: number[] = []
     drapedPolys(
       m.bumps.flatMap((p) => hatchStripes(p)),
       R + m.dims.bumpH + 0.005,
-      1.5,
+      thin,
       bs,
     )
     addMesh(bs, COLORS.crosswalk, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }, '과속방지턱 줄')

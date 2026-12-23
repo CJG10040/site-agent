@@ -7,6 +7,7 @@
 // 좌표·단위·지구 기준점은 ⑩ 렌더링 모델과 같음(대지 중심 = 원점, 미터, 높이 0 = 대지 중심 지면) → 다시 올리면 옮기지 않고 제자리.
 // 파일 안 문서 문자열 'site-agent:starter'에 어느 레이어가 어느 필지인지 적어, 올릴 때 앱이 알아봄.
 
+import { ownGroundZ } from './samplers'
 import type { RhinoModule } from 'rhino3dm'
 import { densify, triangulate, type Poly, type SiteModel, type XY } from './siteModel'
 import { free, loadRhino, setSiteOrigin, write3dm } from './to3dm'
@@ -84,7 +85,7 @@ export function floorHeight(polys: Poly[], zAt: (x: number, y: number) => number
  */
 export function starterPlan(m: SiteModel, pnus: string[]): StarterPlan {
   const floors: StarterFloor[] = []
-  if (m.site.length) floors.push({ key: 'site', label: '내 대지', polys: m.site, ...floorHeight(m.site, m.zAt), layer: DESIGN_LAYER })
+  if (m.site.length) floors.push({ key: 'site', label: '내 대지', polys: m.site, ...floorHeight(m.site, ownGroundZ(m.samp.ground, m.zAt)), layer: DESIGN_LAYER })
   const used = new Set<string>()
   for (const pnu of pnus) {
     const p = m.parcels.find((q) => q.pnu === pnu && !q.onSite)
@@ -220,10 +221,11 @@ export async function starterTo3dm(m: SiteModel, plan: StarterPlan, meta: { titl
       for (const p of f.polys) addFace(flat, p, 1e9, () => f.z)
       addMesh(flat, floorFlat(f), `${f.label} 바닥 (평평)`, user)
       for (const p of f.polys) for (const r of [p.outer, ...p.holes]) addCurve(r.map(([x, y]) => [x, y, f.z]), floorFlat(f), `${f.label} 경계`)
+      const zOf = f.key === 'site' ? ownGroundZ(m.samp.ground, m.zAt) : m.zAt
       const drape = newMesh()
-      for (const p of f.polys) addFace(drape, p, drapeEdge, m.zAt)
+      for (const p of f.polys) addFace(drape, p, drapeEdge, zOf)
       addMesh(drape, floorDrape(f), `${f.label} 바닥 (땅 모양)`, user)
-      for (const p of f.polys) for (const r of [p.outer, ...p.holes]) addCurve(densify(r, 2, true).map(([x, y]) => [x, y, m.zAt(x, y)]), floorDrape(f), `${f.label} 경계 (땅 위)`)
+      for (const p of f.polys) for (const r of [p.outer, ...p.holes]) addCurve(densify(r, 2, true).map(([x, y]) => [x, y, zOf(x, y)]), floorDrape(f), `${f.label} 경계 (땅 위)`)
       const [cx, cy] = polyCenter(f.polys)
       const dot = attrs(floorFlat(f))
       objs.addTextDot(`${f.label} · 바닥 ${f.z.toFixed(1)}m`, [cx, cy, f.z], dot)

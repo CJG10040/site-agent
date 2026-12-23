@@ -6,8 +6,8 @@ import type { MaterialStyle } from './renderMaterials'
 import type { DiagramData } from '../diagrams/data'
 import { wgs84ToUtmk } from '../lib/proj'
 import { terrainAround, type TerrainGrid } from '../lib/terrain'
-import { compositeGrid, fineHalfFor } from '../lib/terrainFine'
-import { fineTerrainAsync } from '../lib/terrainFineAsync'
+import { compositeGrid } from '../lib/terrainFine'
+import { siteFineAsync } from '../lib/siteFine'
 import { buildModelInWorker, JobCancelled } from './modelJob'
 import { modelDataOf, ringArea, type Poly, type SiteModel } from './siteModel'
 
@@ -49,9 +49,9 @@ export async function buildModelFor(
 ): Promise<SiteModel> {
   opts.onStep?.('지형 격자 준비')
   let grid: TerrainGrid | null
-  if (data.ngii) {
-    // 2m 지형 격자(일꾼)와 바탕 지형을 함께 받음
-    const [fine, base] = await Promise.all([fineTerrainAsync(data.ngii, data.center, fineHalfFor(data.R)), terrainAround(data.center[0], data.center[1], data.R).catch(() => null)])
+  if (data.ngii || data.survey) {
+    // 2m 지형 격자(일꾼)와 바탕 지형을 함께 받음 (잰 높이는 모형 칸에서 땅을 다듬은 뒤에 맞춤 — siteModel)
+    const [fine, base] = await Promise.all([siteFineAsync(data), terrainAround(data.center[0], data.center[1], data.R).catch(() => null)])
     // 칸: 반경 300m까지 2m · 600m까지 4m · 1km까지 5m · 그보다 넓으면 10m (반경 3km에서 지형 면이 수백 MB가 되지 않게)
     grid = compositeGrid(base, fine, data.center, half + 20, half <= 300 ? 2 : half <= 600 ? 4 : half <= 1000 ? 5 : 10)
   } else {

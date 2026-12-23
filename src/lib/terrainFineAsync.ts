@@ -5,7 +5,7 @@
 import type { NgiiData } from '../diagrams/data'
 import type { TerrainGrid } from './terrain'
 import { fineCacheGet, fineCachePut, fineKey } from './terrainFine'
-import type { FineJob, FineReply } from './terrainFine.worker'
+import type { FineJob, FineReply, FitJob } from './terrainFine.worker'
 import { workerLoadFailed } from './siteVersion'
 
 let worker: Worker | null = null
@@ -47,16 +47,10 @@ function getWorker(): Worker {
   return w
 }
 
-/** fineTerrainCached와 같은 결과를, 화면을 멈추지 않고. 일꾼이 실패하면 오류로 끝남 (화면에서 다시 계산하지 않음) */
-export function fineTerrainAsync(n: NgiiData | null, center: [number, number], half: number): Promise<TerrainGrid | null> {
-  if (!n) return Promise.resolve(null)
-  const key = fineKey(n, center, half)
-  const hit = fineCacheGet(key)
-  if (hit !== undefined) return Promise.resolve(hit)
-  const p0 = pending.get(key)
-  if (p0) return p0
+/** 일꾼에 일 하나를 맡김 */
+function ask(work: Omit<FineJob, 'id'> | Omit<FitJob, 'id'>): Promise<TerrainGrid | null> {
   const id = ++seq
-  const p = new Promise<TerrainGrid | null>((resolve, reject) => {
+  return new Promise<TerrainGrid | null>((resolve, reject) => {
     let w: Worker
     try {
       w = getWorker()
@@ -66,14 +60,29 @@ export function fineTerrainAsync(n: NgiiData | null, center: [number, number], h
       return
     }
     waiting.set(id, { resolve, reject })
-    const job: FineJob = { id, n, center, half }
     try {
-      w.postMessage(job)
+      w.postMessage({ id, ...work })
     } catch (e) {
       waiting.delete(id)
       reject(fineWorkerError(e instanceof Error ? e.message : String(e)))
     }
   })
+}
+
+/** 격자에 실어 둔 잰 높이(surveyIn)를 일꾼에서 맞춤 — 큰 대지에서 화면이 멈추지 않게 */
+export function fitSurveyAsync(grid: TerrainGrid): Promise<TerrainGrid | null> {
+  return ask({ fit: grid })
+}
+
+/** fineTerrainCached와 같은 결과를, 화면을 멈추지 않고. 일꾼이 실패하면 오류로 끝남 (화면에서 다시 계산하지 않음) */
+export function fineTerrainAsync(n: NgiiData | null, center: [number, number], half: number): Promise<TerrainGrid | null> {
+  if (!n) return Promise.resolve(null)
+  const key = fineKey(n, center, half)
+  const hit = fineCacheGet(key)
+  if (hit !== undefined) return Promise.resolve(hit)
+  const p0 = pending.get(key)
+  if (p0) return p0
+  const p = ask({ n, center, half })
     .then((grid) => {
       fineCachePut(key, grid)
       return fineCacheGet(key) ?? null

@@ -100,14 +100,22 @@ describe('고가와 밑 도로', () => {
     expect(m.walksOnDeck.filter((o) => o.deck.kind === 'overpass')).toEqual([])
     expect(crossesUnder(m.decks, [[-200, 50], [200, 50]])).toBe(true)
     expect(crossesUnder(m.decks, [[0, -150], [0, 150]])).toBe(false)
-    // 미리보기에서: 고가 자리(본선 가운데)의 인도 꼭짓점은 모두 땅 가까이
+    // 미리보기에서: 고가 자리(본선 가운데)의 인도 면은 모두 땅 가까이 (꼭짓점이 드물어 면 위 1m 간격 점으로 봄)
     const spec = previewSpec(m)
     const at = (name: string, pick: (x: number, y: number) => boolean) => {
       const out: number[] = []
       for (const it of spec.items) {
         if (it.name !== name) continue
         const p = it.position
-        for (let i = 0; i < p.length; i += 3) if (pick(p[i], p[i + 1])) out.push(p[i + 2] - m.zAt(p[i], p[i + 1]))
+        for (let i = 0; i < p.length; i += 9) {
+          const v = [0, 3, 6].map((k) => [p[i + k], p[i + k + 1], p[i + k + 2]])
+          const n = Math.max(1, Math.ceil(Math.max(...v.map((a, k) => Math.hypot(a[0] - v[(k + 1) % 3][0], a[1] - v[(k + 1) % 3][1])))))
+          for (let a = 0; a <= n; a++)
+            for (let b = 0; a + b <= n; b++) {
+              const [x, y, z] = [0, 1, 2].map((k) => v[0][k] + ((v[1][k] - v[0][k]) * a) / n + ((v[2][k] - v[0][k]) * b) / n)
+              if (pick(x, y)) out.push(z - m.zAt(x, y))
+            }
+        }
       }
       return out
     }

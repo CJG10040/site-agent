@@ -9,6 +9,7 @@ import { filterModel, itemCounts, itemsOfLevel, upgradeItems } from '../src/expo
 import { packModel, unpackModel } from '../src/export/modelTransfer'
 import { previewSpec } from '../src/export/previewScene'
 import { buildSiteModel, modelDataOf, type Poly, type SiteModel, type XY } from '../src/export/siteModel'
+import { riverCells } from '../src/export/riverGround'
 import { wallFaces } from '../src/export/wallFaces'
 import { fineTerrain } from '../src/lib/terrainFine'
 import { fakeSiteProject } from './fixtures/fakeSite'
@@ -163,6 +164,73 @@ describe('벽체', () => {
     const w = (y: number, kind = '옹벽', top = true) => ({ pts: [[-20, y], [20, y]] as XY[], kind, h: 3, top })
     expect(wallFaces([w(0), w(0.5)], step, 2, () => false).faces.length).toBe(1)
     expect(wallFaces([w(0, '제방'), w(0, '옹벽', false), w(30)], step, 2, () => false).faces).toEqual([])
+  })
+
+  test('직접 잰 자리(2026-12-23): 벽 윗면이 잰 값을 덮지 않고, 20m 밖과 벽 앞 점은 그대로', () => {
+    // 벽을 따라 땅이 물결쳐 고르게 다듬은 윗면과 실제 땅이 다름
+    const wavy = (x: number, y: number) => (y > 0 ? 3 + 0.4 * Math.sin(x) : 0)
+    const w = [{ pts: [[-40, 0], [40, 0]] as XY[], kind: '옹벽', h: 3, top: true }]
+    const top = (caps: { a: [number, number]; b: [number, number]; za: number; zb: number }[], x: number) => {
+      const c = caps.find((q) => q.a[0] <= x && x <= q.b[0])!
+      return c.za + ((c.zb - c.za) * (x - c.a[0])) / (c.b[0] - c.a[0])
+    }
+    const was = wallFaces(w, wavy, 2, () => false).caps
+    const now = wallFaces(w, wavy, 2, () => false, [{ x: 0.7, y: 0.8, z: 2.5 }, { x: 7.3, y: 0, z: 3.4 }]).caps
+    expect(top(now, 0.7)).toBeCloseTo(2.5, 3)
+    expect(top(now, 7.3)).toBeCloseTo(3.4, 3)
+    expect(top(now, -30)).toBeCloseTo(top(was, -30), 6)
+    expect(wallFaces(w, wavy, 2, () => false, [{ x: 0.7, y: -1, z: 0.4 }, { x: 0, y: 9, z: 9 }]).caps).toEqual(was)
+  })
+})
+
+describe('비탈에 선 벽 (2026-12-23 사용자: "이렇게 큰 제방이 도시 안에도 많다")', () => {
+  /** 60% 비탈 위의 단차 s (북쪽이 높음) */
+  const slope = (s: number) => (_: number, y: number) => y * 0.6 + (y > 0 ? s : 0)
+  const wall = (h: number | null) => [{ pts: [[-20, 0], [20, 0]] as XY[], kind: '옹벽', h, top: true }]
+  /** 가운데 단면에서 보이는 벽 높이: 앞 땅에서 벽 윗면까지 */
+  const seen = (h: number | null, z: (x: number, y: number) => number, cell: number) => {
+    const f = wallFaces(wall(h), z, cell, () => false).faces
+    if (!f.length) return 0
+    const t = f[0].tris
+    let [top, y] = [-Infinity, 0]
+    for (let i = 0; i < t.length; i += 3) if (Math.abs(t[i]) < 1.5 && t[i + 2] > top) [top, y] = [t[i + 2], t[i + 1]]
+    return top - z(0, y - 0.5)
+  }
+  test('양옆 땅의 높이 차를 다 벽으로 세우지 않고 지도에 적힌 높이쯤으로 (칸이 커도)', () => {
+    for (const cell of [2, 5, 10]) {
+      expect(seen(1, slope(1), cell), `칸 ${cell}`).toBeGreaterThan(0.6)
+      expect(seen(1, slope(1), cell), `칸 ${cell}`).toBeLessThan(2.4)
+    }
+  })
+  test('적힌 높이가 없으면 비탈을 뺀 단차만큼, 단차 없는 비탈에는 세우지 않음', () => {
+    expect(seen(null, slope(2), 5)).toBeGreaterThan(1.4)
+    expect(seen(null, slope(2), 5)).toBeLessThan(3)
+    expect(seen(null, slope(0), 5)).toBe(0)
+  })
+  test('평평한 땅의 단차는 적힌 높이 그대로, 벽 뒤 땅은 따로', () => {
+    const f = wallFaces(wall(3), (_, y) => (y > 0 ? 3 : 0), 2, () => false).faces[0]
+    const zs = f.tris.filter((_, i) => i % 3 === 2)
+    expect(Math.max(...zs)).toBeCloseTo(3.1, 1)
+    expect(f.back.length).toBeGreaterThan(0)
+  })
+})
+
+describe('하천인 물만 둔치·제방을 나눔', () => {
+  const [W, H, cell] = [100, 60, 2]
+  const box = (c0: number, r0: number, c1: number, r1: number) => {
+    const a = new Uint8Array(W * H)
+    for (let r = r0; r < r1; r++) a.fill(1, r * W + c0, r * W + c1)
+    return a
+  }
+  const none = new Uint8Array(W * H)
+  const edge = (i: number) => i % W === 0 || i % W === W - 1 || i < W || i >= W * (H - 1)
+  const count = (a: Uint8Array) => a.reduce((s, v) => s + v, 0)
+  test('저수지·연못과 짧은 외딴 물은 빼고, 가장자리에서 잘린 물과 긴 하천은 남김', () => {
+    const pond = box(10, 10, 60, 40)
+    expect(count(riverCells({ W, H, cell, water: pond, banks: none, ponds: pond, edge }))).toBe(0)
+    expect(count(riverCells({ W, H, cell, water: box(20, 20, 40, 28), banks: none, ponds: none, edge }))).toBe(0)
+    expect(count(riverCells({ W, H, cell, water: box(0, 20, 15, 28), banks: none, ponds: none, edge }))).toBe(120)
+    expect(count(riverCells({ W, H, cell, water: box(10, 20, 80, 28), banks: none, ponds: none, edge }))).toBe(560)
   })
 })
 

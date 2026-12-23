@@ -4,6 +4,7 @@
 import { meshToMassing, type Massing } from '../lib/massing'
 import type { EnvResult } from '../sources/env'
 import { buildingEditSig, lastEditAt } from './edits'
+import { surveySig } from './survey'
 import type { DesignScheme, Project } from './types'
 
 /** 지금 보는 설계안 (없거나 지워졌으면 null = 현황) */
@@ -104,10 +105,18 @@ export function storeDesignEnv(p: Project, e: EnvResult, id?: string): void {
 
 type EnvLike = Pick<EnvResult, 'computedAt' | 'editSig'>
 
-/** 이 결과가 지금의 더하거나 뺀 건물로 계산한 것인지 */
-export function envFresh(e: EnvLike | null | undefined, p: Pick<Project, 'edits'>): boolean {
+/** 환경 계산이 기댄 것의 서명: 더하거나 뺀 건물 + 잰 높이(있을 때만 — 예전 결과가 그대로 최신으로 남게) */
+export function envEditSig(p: Pick<Project, 'edits' | 'survey'>): string {
+  const h = surveySig(p.survey)
+  return buildingEditSig(p) + (h ? `|h:${h}` : '')
+}
+
+/** 이 결과가 지금의 더하거나 뺀 건물·잰 높이로 계산한 것인지 */
+export function envFresh(e: EnvLike | null | undefined, p: Pick<Project, 'edits' | 'survey'>): boolean {
   if (!e) return false
-  if (e.editSig !== undefined) return e.editSig === buildingEditSig(p)
+  if (e.editSig !== undefined) return e.editSig === envEditSig(p)
+  // 서명이 없던 때의 결과는 잰 높이를 모름
+  if (surveySig(p.survey)) return false
   // 예전 결과(서명 없음): 마지막으로 고친 때보다 나중에 계산했으면 최신으로 봄
   const t = lastEditAt(p)
   return !t || e.computedAt >= t
@@ -127,7 +136,7 @@ export interface EnvNeed {
 }
 
 /** 다시 계산할 것들 — 현황 계산을 한 번도 안 했으면 비움(④ 수집에서 함) */
-export function envNeeds(p: Pick<Project, 'collected' | 'designs' | 'edits'>): EnvNeed[] {
+export function envNeeds(p: Pick<Project, 'collected' | 'designs' | 'edits' | 'survey'>): EnvNeed[] {
   const now = envAt(p, ENV_KEY)
   if (!now) return []
   const out: EnvNeed[] = []

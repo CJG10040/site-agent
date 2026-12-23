@@ -5,81 +5,89 @@
 // to3dm.ts에서 그리는 방식을 바꾸면 여기도 같이 고칠 것 — tests/modelSize.test.ts가 가짜 대지로 예상과 실제를 비교함.
 
 import { deckTris } from './bridgeMesh'
+import { belowAtFn, deckZ, markZ, pieceZ, underRoadZ } from './bridges'
 import { gridTris } from './drape'
+import { DECK_OPTS, groundOpts, lightMesh, rimOf, THIN, type LightOpts } from './lightMesh'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import { gableGeometry, parapetGeometry } from './roofs'
-import { barrierPosts, hatchStripes, lampBoxes, poleBoxes, shelterBoxes, signalBoxes, signPanels } from './streetDetail'
-import { WALK_EDGE } from './streetDetail'
-import { dashesOf, offsetLine, triangulate, type Poly, type SiteModel, type XY } from './siteModel'
+import { barrierPosts, hatchStripes, lampBoxes, poleBoxes, ringMid, shelterBoxes, signalBoxes, signPanels } from './streetDetail'
+import { dashesOf, offsetLine, type Poly, type SiteModel, type XY } from './siteModel'
 
-/** 땅에 얹는 면 묶음마다 메시 하나씩 (꼭짓점·면 수) — 하천·공원·상판 위 조각처럼 물체마다 메시가 따로면 여럿 */
-export type DrapeCounts = Record<DrapeKey, { v: number; f: number }[]>
+/** 땅에 얹는 면 묶음마다 메시 하나씩 (꼭짓점·면 수, 테두리 옆면의 점·변 수) — 하천·공원·상판 위 조각처럼 물체마다 메시가 따로면 여럿 */
+type DrapeCount = { v: number; f: number; rv: number; rf: number }
+export type DrapeCounts = Record<DrapeKey, DrapeCount[]>
 
 const DRAPE_KEYS = ['roads', 'overpass', 'walks', 'roadsOnDeck', 'walksOnDeck', 'parks', 'garages', 'banks', 'trails', 'rivers', 'hdPaths', 'zebra', 'crosswalks', 'marks', 'arrows', 'islands', 'hatch', 'yellowMarks', 'school', 'bumps', 'bumpStripes'] as const
 type DrapeKey = (typeof DRAPE_KEYS)[number]
 
-/** to3dm.ts의 DRAPE_EDGE와 같음 (지형 항목을 끄면 to3dm은 10m 칸으로 보고 더 크게 나눠 — 그땐 예상이 조금 큼) */
-const drapeEdgeOf = (m: Pick<SiteModel, 'terrain'>) => Math.min(6, Math.max(3, (m.terrain?.cell ?? 10) * 1.5))
+type ZFn = (x: number, y: number) => number
+/** 메시 하나: 면마다 [높이, 나누는 잣대] */
+type Drape = { polys: Poly[]; z: (p: Poly) => ZFn; o: LightOpts }
 
-/** 지형 칸대로 자르는 면 (drape.ts) 표시 */
-const FIT = 0
-
-function fitCount(polys: Poly[], t: NonNullable<SiteModel['terrain']>): { v: number; f: number } {
-  let v = 0
-  let f = 0
+function fitCount(polys: Poly[], t: NonNullable<SiteModel['terrain']>): DrapeCount {
+  const c = { v: 0, f: 0, rv: 0, rf: 0 }
   for (const p of polys) {
     const g = gridTris(p, t)
-    v += g.pts.length
-    f += g.tris.length / 3
+    c.v += g.pts.length
+    c.f += g.tris.length / 3
   }
-  return { v, f }
+  return c
 }
 
-function triCount(polys: Poly[], maxEdge: number): { v: number; f: number } {
-  let v = 0
-  let f = 0
-  for (const p of polys) {
-    const t = triangulate(p, maxEdge)
-    v += t.pts.length
-    f += t.tris.length / 3
+function drapeCount(d: Drape): DrapeCount {
+  const c = { v: 0, f: 0, rv: 0, rf: 0 }
+  for (const p of d.polys) {
+    const t = lightMesh(p, d.z(p), d.o)
+    c.v += t.pts.length
+    c.f += t.tris.length / 3
+    const rim = rimOf(t)
+    c.rf += rim.length
+    c.rv += new Set(rim.flat()).size
   }
-  return { v, f }
+  return c
 }
 
 /**
- * 땅에 얹는 면을 to3dm.ts와 같은 크기로 삼각형 나누기 해 센다 (반경 1km 0.5초 · 3km 5초 안팎 — 모형 일꾼에서 한 번).
+ * 땅에 얹는 면을 to3dm.ts와 같게(같은 높이·같은 잣대) 삼각형 나누기 해 센다 — 모형 일꾼에서 한 번.
  * 항목을 꺼도(filterModel) 도형은 그대로라 다시 셀 필요 없음.
  */
 export function drapeCountsOf(m: SiteModel): DrapeCounts {
-  const DE = drapeEdgeOf(m)
-  const e3 = Math.min(DE, 3)
-  // [메시마다 면 목록, 삼각형 변 길이]
-  const one = (ps: Poly[]): Poly[][] => [ps]
-  const src: Record<DrapeKey, [Poly[][], number]> = {
-    roads: [one(m.roads), DE],
-    overpass: [m.decks.filter((d) => d.kind === 'overpass').flatMap((d) => [d.polys, d.skirt ?? []]).filter((q) => q.length), DE],
-    walks: [one(m.walks), WALK_EDGE],
-    roadsOnDeck: [m.roadsOnDeck.map((o) => [o.poly]), DE],
-    walksOnDeck: [m.walksOnDeck.map((o) => [o.poly]), WALK_EDGE],
-    parks: [m.parks.map((a) => a.polys), DE],
-    garages: [one(m.garages), 3],
-    banks: [m.banks.map((a) => a.polys), FIT],
-    trails: [one(m.trails), FIT],
-    rivers: [m.rivers.map((a) => a.polys), Math.min(DE, 4)],
-    hdPaths: [one(m.hdPaths), WALK_EDGE],
-    zebra: [one(m.zebra), e3],
-    crosswalks: [one(m.crosswalks), e3],
-    marks: [one(m.marks), e3],
-    arrows: [one(m.arrows), 3],
-    islands: [one(m.safety.filter((s) => s.kind === 'island').map((s) => s.poly)), e3],
-    hatch: [one(m.hatch), 3],
-    yellowMarks: [one(m.yellowMarks), 3],
-    school: [one(m.safety.filter((s) => s.kind === 'school').map((s) => s.poly)), e3],
-    bumps: [one(m.bumps), 1.5],
-    bumpStripes: [one(m.bumps.flatMap((p) => hatchStripes(p))), 1.5],
+  const ground = groundOpts(m)
+  const thin = groundOpts(m, THIN)
+  const below = belowAtFn(m.samp.decks, m.zAt)
+  const on = (z: ZFn) => () => z
+  const one = (polys: Poly[], z: (p: Poly) => ZFn, o: LightOpts): Drape[] => [{ polys, z, o }]
+  const mark = (p: Poly) => markZ(m.samp.decks, p, m.roadAt, below, m.zAt)
+  const piece = (p: Poly) => pieceZ(m.samp.decks, ringMid(p.outer), m.zAt)
+  const safety = (k: string) => m.safety.filter((s) => s.kind === k).map((s) => s.poly)
+  const water: ZFn = (x, y) => m.waterAt(x, y) ?? m.zAt(x, y)
+  const onDeck = (list: SiteModel['roadsOnDeck']): Drape[] => list.map((q) => ({ polys: [q.poly], z: on((x, y) => deckZ(q.deck, x, y)), o: DECK_OPTS }))
+  const fit = (polys: Poly[]): Drape | DrapeCount => (m.terrain ? fitCount(polys, m.terrain) : { polys, z: on(m.zAt), o: thin })
+  const src: Record<DrapeKey, (Drape | DrapeCount)[]> = {
+    roads: one(m.roads, on(m.zAt), ground),
+    overpass: m.decks.filter((d) => d.kind === 'overpass').flatMap((d) => [...one(d.polys, on(underRoadZ(d, m.zAt)), ground), ...one(d.skirt ?? [], on(m.zAt), ground)]),
+    walks: one(m.walks, on(m.zAt), ground),
+    roadsOnDeck: onDeck(m.roadsOnDeck),
+    walksOnDeck: onDeck(m.walksOnDeck),
+    parks: m.parks.flatMap((a) => one(a.polys, on(m.zAt), ground)),
+    garages: one(m.garages, on(m.zAt), ground),
+    banks: m.banks.filter((a) => a.polys.length).map((a) => fit(a.polys)),
+    trails: m.trails.length ? [fit(m.trails)] : [],
+    rivers: m.rivers.flatMap((a) => one(a.polys, on(water), ground)),
+    hdPaths: one(m.hdPaths, on(below), ground),
+    zebra: one(m.zebra, on(below), thin),
+    crosswalks: one(m.crosswalks, on(below), thin),
+    marks: one(m.marks, mark, thin),
+    arrows: one(m.arrows, mark, thin),
+    islands: one(safety('island'), on(below), ground),
+    hatch: one(m.hatch, piece, thin),
+    yellowMarks: one(m.yellowMarks, piece, thin),
+    school: one(safety('school'), on(below), thin),
+    bumps: one(m.bumps, on(m.roadAt), thin),
+    bumpStripes: one(m.bumps.flatMap((p) => hatchStripes(p)), on(m.roadAt), thin),
   }
   const out = {} as DrapeCounts
-  for (const k of DRAPE_KEYS) out[k] = src[k][0].filter((ps) => ps.length).map((ps) => (src[k][1] === FIT && m.terrain ? fitCount(ps, m.terrain) : triCount(ps, src[k][1] || e3)))
+  for (const k of DRAPE_KEYS) out[k] = src[k].filter((d) => 'v' in d || d.polys.length).map((d) => ('v' in d ? d : drapeCount(d)))
   return out
 }
 
@@ -183,7 +191,7 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
     return a
   }
   /** 땅에 얹은 면 (세어 둔 것) */
-  const draped = (a: Acc, d: { v: number; f: number } | undefined) => {
+  const draped = (a: Acc, d: DrapeCount | undefined) => {
     if (d) {
       a.v.drape += d.v
       a.f += d.f
@@ -230,13 +238,14 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
     a.f += Math.max(0, n - 1)
     return a
   }
-  /** 올라온 면 (to3dm addRaised): 윗면 + 고리마다 옆면 */
-  const raised = (polys: Poly[], k: DrapeKey) => {
-    if (!polys.length) return
-    const a = acc()
-    for (const d of meshes(k)) draped(a, d)
-    for (const p of polys) for (const r of [p.outer, ...p.holes]) sides(a, r)
-    put(a)
+  /** 올라온 면 (to3dm addRaised): 윗면 + 테두리 옆면 */
+  const rim = (a: Acc, d: DrapeCount) => {
+    a.v.strip += 2 * d.rv
+    a.f += d.rf
+    return draped(a, d)
+  }
+  const raised = (k: DrapeKey) => {
+    for (const d of meshes(k)) put(rim(acc(), d))
   }
 
   // 정보 (원점 점) + 지형 면 (세 꼭짓점이 다 있는 삼각형만)
@@ -321,20 +330,19 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
   for (const w of m.walls) {
     line(densifyN(w.pts, 4, false), true)
   }
-  for (const w of m.wallFaces) soup(w.tris.length, true)
+  for (const w of m.wallFaces) {
+    soup(w.tris.length, true)
+    soup(w.back.length)
+  }
   for (const cf of m.cutfill) line(densifyN(cf.pts, 4, false))
   for (const p of m.minor) line(densifyN(p.outer, 4, true))
 
   // 도로·필지·하천
   for (const d of meshes('roads')) put(draped(acc(), d))
   for (const d of meshes('overpass')) put(draped(acc(), d))
-  raised(m.walks, 'walks')
+  raised('walks')
   for (const d of meshes('roadsOnDeck')) put(draped(acc(), d))
-  m.walksOnDeck.forEach((o, i) => {
-    const a = draped(acc(), meshes('walksOnDeck')[i])
-    for (const r of [o.poly.outer, ...o.poly.holes]) sides(a, r)
-    put(a)
-  })
+  raised('walksOnDeck')
   for (const r of m.roadCenters) line(densifyN(r.pts, 4, false))
   for (const p of m.parcels) for (const poly of p.polys) line(densifyN(poly.outer, 4, true), true)
   for (const d of meshes('parks')) put(draped(acc(), d))
@@ -362,15 +370,12 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
   }
 
   // 1:1,000·정밀도로지도 디테일
-  raised(m.hdPaths, 'hdPaths')
+  raised('hdPaths')
   for (const d of meshes(m.zebra.length ? 'zebra' : 'crosswalks')) put(draped(acc(), d))
   for (const d of meshes('marks')) put(draped(acc(), d))
   for (const d of meshes('arrows')) put(draped(acc(), d))
   const islands = m.safety.filter((s) => s.kind === 'island')
-  raised(
-    islands.map((s) => s.poly),
-    'islands',
-  )
+  raised('islands')
   if (islands.length) {
     const a = acc()
     for (const s of islands) for (const r of [s.poly.outer, ...s.poly.holes]) ribbon(a, r, true)
@@ -451,10 +456,7 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
     put(a)
   }
   if (m.bumps.length) {
-    const a = acc()
-    for (const d of meshes('bumps')) draped(a, d)
-    for (const p of m.bumps) for (const r of [p.outer, ...p.holes]) sides(a, r)
-    put(a)
+    raised('bumps')
     for (const d of meshes('bumpStripes')) put(draped(acc(), d))
   }
   return c

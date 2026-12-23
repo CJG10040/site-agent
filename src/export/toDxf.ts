@@ -212,7 +212,7 @@ export function siteModelToDxf(m: SiteModel, meta: { title: string; address: str
     g(10, s.x)
     g(20, s.y)
     g(30, s.z)
-    text('SPOT', [s.x + 0.8, s.y + 0.8], 1.2, s.level.toFixed(1), false)
+    text('SPOT', [s.x + 0.8, s.y + 0.8], 1.2, s.own ? `${s.level.toFixed(2)} (measured)` : s.level.toFixed(1), false)
   }
   for (const w of m.walls) {
     polyline('WALL', w.pts, false)

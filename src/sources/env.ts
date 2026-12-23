@@ -9,10 +9,10 @@ import type { LocalTerrain } from '../lib/env/grid'
 import { wgs84ToUtmk } from '../lib/proj'
 import { sunAt, sunAtDate, SUN_DAYS } from '../lib/sun'
 import { sampleAt, terrainAround, terrainSourceLabel, type TerrainGrid } from '../lib/terrain'
-import { baseOffset, fineHalfFor } from '../lib/terrainFine'
-import { fineTerrainAsync } from '../lib/terrainFineAsync'
+import { baseOffset } from '../lib/terrainFine'
+import { siteFineAsync } from '../lib/siteFine'
 import { arealRings, localProj } from '../lib/xy'
-import { buildingEditSig } from '../model/edits'
+import { envEditSig } from '../model/designs'
 import type { Project } from '../model/types'
 import type { VWorldConfig } from './vworld'
 import { DIR16, prevailing } from './wind'
@@ -90,7 +90,9 @@ async function localTerrain(lon: number, lat: number, halfM: number, fine: Terra
         f.z[r * m + c] = Number.isFinite(v) ? v - z0 : NaN
       }
     t.fine = f
-    return { t, source: `국토지리정보원 수치지도${fine.version ? `(${fine.version}년)` : ''} 2m(대지 주변, 옹벽 단차 반영) + 10m 격자` }
+    const measured = fine.survey ? ' · 실측 높이 반영' : ''
+    if (fine.source !== 'map') return { t, source: `${terrainSourceLabel(grid.source, grid.version)}${measured}` }
+    return { t, source: `국토지리정보원 수치지도${fine.version ? `(${fine.version}년)` : ''} 2m(대지 주변, 옹벽 단차 반영) + 10m 격자${measured}` }
   }
   return { t, source: terrainSourceLabel(grid.source, grid.version) }
 }
@@ -152,7 +154,7 @@ export async function computeEnv(project: Project, config: VWorldConfig | null, 
     .map((b) => ({ rings: arealRings(p, b.geom), h: bldHeight(b) ?? UNKNOWN_H }))
   const unknownHeights = d.buildings.filter((b) => !b.onSite && !b.underground && bldHeight(b) === null).length
   onProgress('지형 받는 중')
-  const fine = await fineTerrainAsync(d.ngii, d.center, fineHalfFor(R))
+  const fine = await siteFineAsync(d)
   const terr = await localTerrain(lon, lat, R + 2100, fine).catch(() => null)
   const wind = d.wind
   const winds: EnvJob['winds'] = []
@@ -190,7 +192,7 @@ export async function computeEnv(project: Project, config: VWorldConfig | null, 
     center: d.center,
     R,
     computedAt: new Date().toISOString(),
-    editSig: buildingEditSig(project),
+    editSig: envEditSig(project),
     buildings: buildings.length,
     unknownHeights,
     terrainSource: terr?.source ?? null,

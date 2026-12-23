@@ -1,7 +1,7 @@
 // 대지 개요: 대지와 같은 반경 안의 주요 숫자를 한눈에.
 
 import { overlapsSite, areaM2 } from '../lib/geo'
-import { rangeText, type TerrainAnalysis } from '../lib/terrainSite'
+import { siteRangeText, type TerrainAnalysis } from '../lib/terrainSite'
 import { useName } from '../model/codes'
 import type { Project } from '../model/types'
 import type { DiagramData } from './data'
@@ -110,8 +110,8 @@ export function siteOverview(project: Project, d: DiagramData, terrain: TerrainA
     const sign = (v: number) => `${v > 0 ? '+' : ''}${fmt(v, 0)}`
     site.push({
       label: '대지 안 높낮이 차',
-      value: rangeText(terrain.site.range, !!terrain.fine).replace(/ \((10m 격자|수치지도 2m 지형) 기준\)/, '').replace('약 ', ''),
-      note: `평균 경사 ${fmt(terrain.site.meanSlope, 1)}°${terrain.grid.source === 'terrarium' || terrain.grid.source === 'mapterhorn' ? ' · 공개 지형(30m)' : terrain.grid.source === 'map' ? ' · 수치지도 2m' : ''}`,
+      value: siteRangeText(terrain).replace(/ \((10m 격자 기준|수치지도 2m 지형 기준|실측 반영)\)/, '').replace('약 ', ''),
+      note: `평균 경사 ${fmt(terrain.site.meanSlope, 1)}°${terrain.grid.source === 'terrarium' || terrain.grid.source === 'mapterhorn' ? ' · 공개 지형(30m)' : terrain.grid.source === 'map' ? ' · 수치지도 2m' : ''}${terrain.fine?.survey ? ' · 실측 반영' : ''}`,
     })
     if (terrain.high && terrain.low)
       around.push({ label: '높이 (대지 중심 = 0m)', value: `${sign(terrain.low.rel)} ~ ${sign(terrain.high.rel)}m`, note: `기복 약 ${fmt(terrain.high.rel - terrain.low.rel, 0)}m` })

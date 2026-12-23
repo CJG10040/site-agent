@@ -7,7 +7,8 @@ import type { Geometry, LineString, MultiLineString } from 'geojson'
 import { centerOf, isAreal, isLinear, siteBoundary, type Areal } from '../lib/geo'
 import { jimokOf } from '../model/codes'
 import { observationsOf } from '../model/observations'
-import type { HideEdit, HideLayer, Project, TreeEdits, TreeSettings } from '../model/types'
+import { surveyActive } from '../model/survey'
+import type { HideEdit, HideLayer, Project, SurveyState, TreeEdits, TreeSettings } from '../model/types'
 import type { EnvResult } from '../sources/env'
 import type { SpeedSnapshot } from '../sources/its'
 import type { NetworkResult } from '../sources/network'
@@ -21,6 +22,7 @@ import { checkContours, checkSpots } from '../model/spotCheck'
 import { isPlaceholderStop } from '../sources/transit'
 import type { WindResult } from '../sources/wind'
 import { centroidOf } from './frame'
+import { singleParks, type ParkSource } from './parkOverlap'
 import { wgs84ToUtmk, utmkToWgs84 } from '../lib/proj'
 import { activeDesign, designMassing, envKeyOf, placedMesh } from '../model/designs'
 
@@ -438,6 +440,8 @@ function ngiiUse(kind: string, use: string): string {
 }
 
 export interface DiagramData {
+  /** 직접 잰 높이 (있을 때만) — lib/siteFine.ts가 지형에 맞춤 */
+  survey?: SurveyState
   center: [number, number]
   R: number
   boundary: Areal
@@ -1018,14 +1022,18 @@ export function buildDiagramData(project: Project): DiagramData | null {
       })),
   )
 
-  const parks: DiagramData['parks'] = []
+  const parkSrc: ParkSource[] = []
   for (const f of [...feats('LT_C_UQ162'), ...feats('LT_C_UPISUQ153')]) {
     if (!isAreal(f.geometry)) continue
     const name = str(f.properties.uname) || str(f.properties.dgm_nm)
     // 공간시설 중 공원·녹지·광장·유원지만 (공공공지 등도 열린 땅이라 함께)
     if (f.properties.dgm_nm !== undefined && !/공원|녹지|광장|유원지|공지/.test(`${name}${str(f.properties.mls_nam)}`)) continue
-    parks.push({ geom: f.geometry, name: name || '공원·녹지', layer: 'park', extra: { kind: 'park' } })
+    parkSrc.push({ geom: f.geometry, name, props: f.properties })
   }
+  // 같은 공원이 두 자료에 있고 옛 경계도 섞여 있음 → 한 겹으로 (2026-12-23 사용자 요청, parkOverlap.ts)
+  const single = singleParks(parkSrc)
+  const parkOf = (p: ParkSource): DiagramData['parks'][number] => ({ geom: p.geom, name: p.name || '공원·녹지', layer: 'park', extra: { kind: 'park' } })
+  const parks: DiagramData['parks'] = single.kept.map(parkOf)
   // 브이월드 하천망(LT_C_WKMSTRM)은 옛 물길이 섞여 있어(2026-11-22 사용자 확인: 유스퀘어 광주천이 지금 건물 자리까지 덮음) 도판·모형에서 뺌
   for (const f of feats('LT_C_UPISUQ156')) {
     const name = str(f.properties.dgm_nm)
@@ -1170,9 +1178,10 @@ export function buildDiagramData(project: Project): DiagramData | null {
     hidden: { applied: 0, missing: [] },
     siteExisting: [],
     scenario: null,
+    ...(surveyActive(project.survey) ? { survey: project.survey } : {}),
   }
   // 학생이 뺀 자료 (다시 수집해도 위치·이름으로 다시 찾아 뺌)
-  out.hidden = applyHides(out, project.edits?.hides ?? [])
+  out.hidden = applyHides(out, project.edits?.hides ?? [], single.dropped.map(parkOf))
   // 학생이 더한 건물 (자료에 아직 없는 새 건물 — 지도에서 그리거나 라이노 '주변 변경' 레이어에서)
   for (const a of project.edits?.adds ?? []) {
     if (a.ring.length < 4) continue
@@ -1292,7 +1301,7 @@ export function featuresAt(d: DiagramData, lon: number, lat: number, tolM: numbe
 }
 
 /** 뺀 자료를 지금 자료에서 찾아 뺀다. 못 찾은 것은 missing (다시 수집으로 자료가 바뀐 경우 등) */
-function applyHides(d: DiagramData, hides: HideEdit[]): { applied: number; missing: HideEdit[] } {
+function applyHides(d: DiagramData, hides: HideEdit[], twins: DiagramData['parks'] = []): { applied: number; missing: HideEdit[] } {
   if (!hides.length) return { applied: 0, missing: [] }
   let applied = 0
   const missing: HideEdit[] = []
@@ -1321,24 +1330,29 @@ function applyHides(d: DiagramData, hides: HideEdit[]): { applied: number; missi
     return list.filter((p) => !drop.has(p))
   }
   // 도형: 가운데 점이 6m 안 (또는 기억한 점을 품은 도형 중 이름이 같은 것)
-  const dropAreas = <T extends { geom: Areal; name: string }>(layer: HideLayer, list: T[]): T[] => {
+  // gone: 겹쳐서 이미 뺀 것 — 학생이 겹친 것을 저마다 빼 두었으면 '못 찾음'이 아니라 뺀 것으로
+  const dropAreas = <T extends { geom: Areal; name: string }>(layer: HideLayer, list: T[], gone: T[] = []): T[] => {
     const hs = byLayer(layer)
     if (!hs.length) return list
     const drop = new Set<T>()
     for (const h of hs) {
-      let best: T | null = null
-      let bd = Infinity
-      for (const a of list) {
-        if (drop.has(a)) continue
-        const c = centroidOf(a.geom)
-        if (!c) continue
-        const dist = metersBetween(h.lon, h.lat, c[0], c[1])
-        const ok = dist <= 6 || (h.name && a.name === h.name && inside(h.lon, h.lat, a.geom))
-        if (ok && dist < bd) {
-          best = a
-          bd = dist
+      const nearest = (from: T[]): T | null => {
+        let best: T | null = null
+        let bd = Infinity
+        for (const a of from) {
+          if (drop.has(a)) continue
+          const c = centroidOf(a.geom)
+          if (!c) continue
+          const dist = metersBetween(h.lon, h.lat, c[0], c[1])
+          const ok = dist <= 6 || (h.name && a.name === h.name && inside(h.lon, h.lat, a.geom))
+          if (ok && dist < bd) {
+            best = a
+            bd = dist
+          }
         }
+        return best
       }
+      const best = nearest(list) ?? nearest(gone)
       if (best) {
         drop.add(best)
         applied++
@@ -1360,7 +1374,7 @@ function applyHides(d: DiagramData, hides: HideEdit[]): { applied: number; missi
   if (stHides.length) d.pois = d.pois.filter((p) => p.kind !== 'SW8' || !stHides.some((h) => sameStation(h, p)))
   if (poiHides.length) d.stations = d.stations.filter((p) => !poiHides.some((h) => sameStation(h, p)))
   d.buildings = dropAreas('building', d.buildings)
-  d.parks = dropAreas('park', d.parks)
+  d.parks = dropAreas('park', d.parks, twins)
   d.facilities = dropAreas('facility', d.facilities)
   return { applied, missing }
 }

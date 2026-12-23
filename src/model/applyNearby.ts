@@ -5,7 +5,7 @@
 // 원칙: 자료에 있는 것만 문장으로 쓰고, 계산한 값은 기준(대지 중심·직선거리 등)을 밝힌다.
 
 import { centerOf, geometryToAreaDistanceM, pointToAreaDistanceM } from '../lib/geo'
-import { rangeText } from '../lib/terrainSite'
+import { dirName8, terrainSiteText } from './terrainFacts'
 import { CLIMATE_PUBLIC_URL, CLIMATE_SERVICE, type ClimateResult, type DailyRow } from '../sources/climate'
 import type { ApiOutcome, LandAreaOutcome, LayerOutcome, TerrainSummary } from '../sources/collect'
 import { KAKAO_PUBLIC_URL, KAKAO_SOURCE, POI_CATEGORIES, type PoiCategoryResult } from '../sources/kakao'
@@ -739,21 +739,11 @@ export function addLandAreaFacts(ctx: FactContext, o: LandAreaOutcome): void {
 
 // ───────────────────────── 지형 (대지 중심 = 0m 상대 높이) ─────────────────────────
 
-const DIR8_NAMES = ['북', '북동', '동', '남동', '남', '남서', '서', '북서']
-const dirName8 = (b: number) => DIR8_NAMES[Math.round(b / 45) % 8]
-
 function bearingFrom(center: [number, number], lon: number, lat: number): { d: number; b: number } {
   const kx = 111320 * Math.cos((center[1] * Math.PI) / 180)
   const dx = (lon - center[0]) * kx
   const dy = (lat - center[1]) * 110574
   return { d: Math.hypot(dx, dy), b: ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360 }
-}
-
-function slopeWord(deg: number): string {
-  if (deg < 3) return '거의 평지'
-  if (deg < 8) return '완만한 경사'
-  if (deg < 15) return '경사지'
-  return '급경사지'
 }
 
 export function addTerrainFacts(ctx: FactContext, o: ApiOutcome<TerrainSummary>): void {
@@ -799,13 +789,10 @@ export function addTerrainFacts(ctx: FactContext, o: ApiOutcome<TerrainSummary>)
     features: [{ type: 'Feature' as const, geometry: null, properties: { ...r, high: r.high ? { ...r.high } : null, low: r.low ? { ...r.low } : null } as unknown as Record<string, unknown> }],
   }
   const conf: Card['confidence'] = ngii ? 'medium' : 'low'
-  const s = r.site
   push({
     auto_key: 'terrain-site',
     topic: '지형',
-    text: `대지 안 높낮이 차는 ${rangeText(s.range)}이고, 평균 경사는 약 ${fmt(s.meanSlope, 1)}°(${slopeWord(s.meanSlope)})이다${
-      s.aspect === null ? '. 비탈 방향은 뚜렷하지 않다' : `. 대지는 ${dirName8(s.aspect)}쪽으로 낮아지는 비탈에 있다`
-    } (50m 평활).`,
+    text: terrainSiteText(r.site, project.survey, ctx.boundary),
     sources: [src],
     confidence: conf,
   })

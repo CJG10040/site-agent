@@ -45,6 +45,8 @@ export interface StepPageProps {
   views?: SideView[]
   /** 본문이 구르는 칸 (탭을 바꿀 때 위로 올리기) */
   scrollRef?: RefObject<HTMLDivElement | null>
+  /** 판이 열리고 닫힐 때 알림 (열린 판 id, 닫히면 null) — 판이 열려 있을 때 지도를 다르게 쓰는 단계용 */
+  onSide?: (id: string | null) => void
   /** 지도가 주인공인 단계(③④⑦): 본문은 왼쪽 좁은 칸, 가운데 지도, 판은 오른쪽 */
   map?: ReactNode
   children: ReactNode
@@ -64,7 +66,7 @@ export function OpenSide({ id, children }: { id: string; children: ReactNode }) 
   )
 }
 
-export default function StepPage({ num, title, className = '', help, aside, notices, bar, barDirty, under, views = [], scrollRef, map, children }: StepPageProps) {
+export default function StepPage({ num, title, className = '', help, aside, notices, bar, barDirty, under, views = [], scrollRef, onSide, map, children }: StepPageProps) {
   const all: SideView[] = help ? [...views, { id: HELP, label: '이 단계 설명', body: () => <div className="side-help">{help}</div> }] : views
   const [open, setOpen] = useState<string | null>(null)
   /** 한 번 연 판은 닫아도 붙여 둠 */
@@ -76,6 +78,10 @@ export default function StepPage({ num, title, className = '', help, aside, noti
   useEffect(() => {
     if (open && !cur) setOpen(null)
   }, [open, cur])
+  const told = useRef(onSide)
+  told.current = onSide
+  const curId = cur?.id ?? null
+  useEffect(() => told.current?.(curId), [curId])
 
   const show = (id: string, el: HTMLElement) => {
     opener.current = el

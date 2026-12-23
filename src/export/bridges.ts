@@ -103,6 +103,9 @@ function hull(pts: XY[]): XY[] {
   return [...lo.slice(0, -1), ...up.slice(0, -1)]
 }
 
+/** 폭이 길이의 이 비율을 넘어야 (넓적해야) 짧은 쪽이 건너는 방향일 수 있음 — 광천1교 0.8 */
+const STUBBY = 0.5
+
 /** 가장 작은 둘레 사각형 (긴 축 = 속성 연장과 더 가까운 변) */
 function axisOf(pts: XY[], length: number | null): { c: XY; u: XY; v: XY; L: number; W: number } | null {
   const h = hull(pts)
@@ -1156,7 +1159,8 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
             }
         return n
       }
-      if (ends(v, u, W, L) > ends(u, v, L, W)) {
+      // 뚜렷이 길쭉한 다리는 그대로 (2026-12-23 무진교: 모형 가장자리에서 잘린 600m 다리의 끝엔 길이 없고 옆엔 밑 교차로가 있어 90° 돌아갔음)
+      if (W > STUBBY * L && ends(v, u, W, L) > ends(u, v, L, W)) {
         // 새 u = 옛 v, 새 v = 새 u를 왼쪽으로 90° 돌린 것 = -옛 u
         ;[u, v] = [v, [-u[0], -u[1]] as XY]
         ;[L, W] = [W, L]
@@ -1610,6 +1614,81 @@ export function lineZ(decks: Deck[], pts: XY[], roadAt: (x: number, y: number) =
   const order = [...score].sort((a, b) => b[1] - a[1]).map(([d]) => d)
   return (x, y) => deckAt(order, x, y)?.zTop(x, y) ?? roadAt(x, y)
 }
+
+/** 난간 변과 이만큼 안이면 상판 난간과 같은 것을 두 번 그린 것 (m) */
+const SAME_RAIL = 0.5
+
+/**
+ * 담장·가드레일·방호시설 선을 상판 위 조각(deck = 상판 번호)과 땅 조각으로 나눔 (2026-12-23 사용자: 다리 위 가드레일이 하천 바닥에 섬).
+ *  - 상판을 따라가는 토막은 그 상판 위, 가로지르거나 밑길을 따라가는 토막은 밑 땅
+ *  - 상판 난간과 겹치는 토막은 뺌 (난간은 상판이 이미 세움)
+ */
+export function railPieces(decks: Deck[], pts: XY[]): { pts: XY[]; deck?: number }[] {
+  const box = (d: Deck) => pts.some((q, i) => {
+    const o = pts[Math.min(i + 1, pts.length - 1)]
+    const [x0, y0, x1, y1] = d.bbox
+    return Math.max(q[0], o[0]) >= x0 - 1 && Math.min(q[0], o[0]) <= x1 + 1 && Math.max(q[1], o[1]) >= y0 - 1 && Math.min(q[1], o[1]) <= y1 + 1
+  })
+  const near = decks.flatMap((d, i) => (box(d) ? [i] : []))
+  if (!near.length) return [{ pts }]
+  // 1m 토막 (넣은 점은 뒤에서 다시 뺌)
+  const seq: { p: XY; own: boolean }[] = [{ p: pts[0], own: true }]
+  for (let i = 1; i < pts.length; i++) {
+    const [a, b] = [pts[i - 1], pts[i]]
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1])))
+    for (let k = 1; k <= n; k++) seq.push({ p: [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n], own: k === n })
+  }
+  const seg = seq.slice(1).map((q, i) => {
+    const a = seq[i].p
+    const len = Math.hypot(q.p[0] - a[0], q.p[1] - a[1])
+    return { mid: [(a[0] + q.p[0]) / 2, (a[1] + q.p[1]) / 2] as XY, len, dir: [(q.p[0] - a[0]) / (len || 1), (q.p[1] - a[1]) / (len || 1)] as XY }
+  })
+  const on = seg.map((): { deck: number; cos: number; twin: boolean } | null => null)
+  for (const di of near) {
+    const d = decks[di]
+    const hit = seg.map(({ mid }) => (d.polys.some((q) => inPoly(mid, q)) ? 2 : d.kind === 'bridge' && d.polys.some((q) => nearRing(mid, q.outer, 1)) ? 1 : 0))
+    for (let i = 0; i < seg.length; i++) {
+      if (!hit[i]) continue
+      let j = i
+      let [all, inn, sum] = [0, 0, 0]
+      const twin: boolean[] = []
+      for (; j < seg.length && hit[j]; j++) {
+        const { mid, len, dir } = seg[j]
+        let far = Infinity
+        let side = 0
+        for (const [a, b] of d.railSegs) {
+          const [sx, sy] = [b[0] - a[0], b[1] - a[1]]
+          const L2 = sx * sx + sy * sy || 1
+          const t = Math.max(0, Math.min(1, ((mid[0] - a[0]) * sx + (mid[1] - a[1]) * sy) / L2))
+          const e = Math.hypot(mid[0] - a[0] - sx * t, mid[1] - a[1] - sy * t)
+          if (e < far) [far, side] = [e, Math.abs(dir[0] * sx + dir[1] * sy) / Math.sqrt(L2)]
+        }
+        sum += len * Math.max(side, d.kind === 'bridge' ? Math.abs(dir[0] * d.u[0] + dir[1] * d.u[1]) : 0)
+        all += len
+        if (hit[j] === 2) inn += len
+        twin.push(d.rail > 0 && far < SAME_RAIL && side > 0.9)
+      }
+      const cos = sum / (all || 1)
+      if (cos > 0.75 && all > 2 && inn > all / 2 && !alongUnder([d], seq.slice(i, j + 1).map((q) => q.p)))
+        for (let k = i; k < j; k++) if (!on[k] || on[k]!.cos < cos) on[k] = { deck: di, cos, twin: twin[k - i] }
+      i = j
+    }
+  }
+  const out: { pts: XY[]; deck?: number }[] = []
+  for (let i = 0; i < seg.length; ) {
+    let j = i + 1
+    while (j < seg.length && on[j]?.deck === on[i]?.deck && !!on[j]?.twin === !!on[i]?.twin) j++
+    if (!on[i]?.twin) {
+      const q = seq.slice(i, j + 1).filter((v, k, a) => v.own || k === 0 || k === a.length - 1).map((v) => v.p)
+      out.push(on[i] ? { pts: q, deck: on[i]!.deck } : { pts: q })
+    }
+    i = j
+  }
+  return out
+}
+
+/** railPieces 조각의 바닥 높이 */
+export const railZ = (decks: Deck[], w: { deck?: number }, zAt: (x: number, y: number) => number) => (w.deck === undefined ? zAt : decks[w.deck].zTop)
 
 /** 노면표시(화살표 등)의 높이 함수: 길쭉한 것은 긴 축의 선으로 보고 lineZ, 아니면 도로 위 */
 export function markZ(decks: Deck[], p: Poly, roadAt: (x: number, y: number) => number, below: (x: number, y: number) => number, ground: (x: number, y: number) => number = below): (x: number, y: number) => number {

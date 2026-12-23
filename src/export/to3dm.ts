@@ -5,22 +5,22 @@
 import type { RhinoModule } from 'rhino3dm'
 import wasmUrl from 'rhino3dm/rhino3dm.wasm?url'
 import wasm64Url from 'rhino3dm/wasm64/rhino3dm.wasm?url'
-import { dashesOf, densify, modelNotes, offsetLine, triangulate, type Poly, type SiteModel, type XY } from './siteModel'
+import { DECK_OPTS, groundOpts, lightMesh, rimOf, SINK, THIN, type LightOpts } from './lightMesh'
+import { dashesOf, densify, modelNotes, offsetLine, type Poly, type SiteModel, type XY } from './siteModel'
 import { gableGeometry, parapetGeometry, ROOF_LABEL } from './roofs'
-import { WALK_EDGE } from './streetDetail'
 import { SHAPE_LABEL, SRC_LABEL, treeShapeTris, type TreeShape, type TreeSrc } from './trees'
 import { barrierPosts, barrierRail, boxMesh, densifyLine, hatchStripes, lampBoxes, poleBoxes, ribbon, ringMid, ringParts, shelterBoxes, signalBoxes, signPanels, type SignColor } from './streetDetail'
 import type { AerialTex } from './aerialTexture'
 import { LAYER_MAT, MATERIAL_STYLES, materialSet, RENDER_HELP, TEX_FILE, texPath, texturesOf, type MaterialStyle, type MatId } from './renderMaterials'
 import { textureJpeg } from './textures'
-import { belowAtFn, deckZ, lineZ, markZ, pieceZ, underRoadZ } from './bridges'
+import { belowAtFn, deckZ, lineZ, markZ, pieceZ, railZ, underRoadZ } from './bridges'
 import { deckTris } from './bridgeMesh'
 import { BANK_LIFT, gridTris } from './drape'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import { RAIL_KIND_LABEL } from '../lib/rail'
 import { HEIGHT_GRADE_LABEL, type HeightGrade } from '../lib/heightRule'
 import type { ModelDims } from './modelDims'
-import { aerialUv } from './samplers'
+import { aerialUv, ownGroundZ } from './samplers'
 
 type Rgb = [number, number, number]
 
@@ -60,6 +60,7 @@ export const LAYERS: LayerDef[] = [
   { key: 'mapContour', name: '수치지도 등고선 (원본)', color: [150, 95, 60], parent: 'terrain' },
   { key: 'spot', name: '표고점·기준점 (이름 = 해발)', color: [120, 70, 40], parent: 'terrain' },
   { key: 'wall', name: '옹벽·석축·제방', color: [70, 70, 70], parent: 'terrain' },
+  { key: 'wallBack', name: '옹벽 뒤 땅 (벽 윗면에서 지형까지)', color: [215, 205, 185], parent: 'terrain' },
   { key: 'cutfill', name: '절토·성토', color: [160, 120, 80], parent: 'terrain' },
   { key: 'garage', name: '지하주차장 출입구 (경사로 자리 표시 — 땅은 매끈하게 둠)', color: [59, 59, 62], parent: 'terrain' },
   { key: 'road', name: '도로', color: [90, 90, 90] },
@@ -362,6 +363,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
         treeUser: m.trees.some((t) => t.src === 'user'),
       }
       if (def.key in treeHas && !treeHas[def.key]) continue
+      if (def.key === 'wallBack' && !m.wallFaces.length) continue
       if (def.key === 'riverbank' && !m.banks.some((a) => !a.kind)) continue
       if ((def.key === 'berm' || def.key === 'levee') && !m.banks.some((a) => a.kind === def.key)) continue
       if (def.key === 'trail' && !m.trails.length) continue
@@ -509,17 +511,18 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       return d
     }
     /** 지형에 얹은 면들을 메시 하나로 */
-    // 지형 칸이 작으면(수치지도 2m) 얹는 면도 잘게 — 단차를 가로지르는 큰 삼각형이 땅에 묻히지 않게
-    const DRAPE_EDGE = Math.min(6, Math.max(3, (m.terrain?.cell ?? 10) * 1.5))
-    const drapedMesh = (polys: Poly[], key: string, name: string, lift: number, maxEdge = DRAPE_EDGE) => {
+    // 땅이 굽은 데만 나눔 (lightMesh.ts)
+    const ground = groundOpts(m)
+    const thin = groundOpts(m, THIN)
+    const drapedMesh = (polys: Poly[], key: string, name: string, lift: number, o: LightOpts = ground) => {
       if (!polys.length) return
       const mesh = new rhino.Mesh()
       const vs = mesh.vertices()
       const fs = mesh.faces()
       for (const p of polys) {
-        const { pts, tris } = triangulate(p, maxEdge)
+        const { pts, zs, tris } = lightMesh(p, (x, y) => Z(x, y), o)
         const base = vs.count
-        for (const [x, y] of pts) vs.add(x, y, Z(x, y) + lift)
+        pts.forEach(([x, y], i) => vs.add(x, y, zs[i] + lift))
         for (let i = 0; i < tris.length; i += 3) fs.addTriFace(base + tris[i], base + tris[i + 1], base + tris[i + 2])
       }
       mesh.normals().computeNormals()
@@ -531,10 +534,10 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       free(at)
     }
 
-    /** 지형 칸대로 잘라 땅에 꼭 맞게 얹는 면 (drape.ts) — 지형 면을 껐으면 예전대로 3m 삼각형 */
+    /** 지형 칸대로 잘라 땅에 꼭 맞게 얹는 면 (drape.ts) — 지형 면을 껐으면 lightMesh로 */
     const fitMesh = (polys: Poly[], key: string, name: string, lift: number) => {
       const t = m.terrain
-      if (!t) return drapedMesh(polys, key, name, lift, Math.min(DRAPE_EDGE, 3))
+      if (!t) return drapedMesh(polys, key, name, lift, thin)
       const mb = newMesh()
       for (const p of polys) {
         const { pts, tris } = gridTris(p, t)
@@ -590,20 +593,37 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       for (let i = 0; i + 1 < d.length; i++) mb.fs.addQuadFace(base + 2 * i, base + 2 * i + 2, base + 2 * i + 3, base + 2 * i + 1)
     }
     /** 면을 지형에 얹은 삼각형으로 */
-    const addDraped = (mb: MB, polys: Poly[], lift: number, maxEdge: number) => {
+    const addDraped = (mb: MB, polys: Poly[], lift: number, o: LightOpts, sides = false) => {
       for (const p of polys) {
-        const { pts, tris } = triangulate(p, maxEdge)
+        const face = lightMesh(p, (x, y) => Z(x, y), o)
+        const { pts, zs, tris } = face
         const base = mb.vs.count
-        for (const [x, y] of pts) mb.vs.add(x, y, Z(x, y) + lift)
+        pts.forEach(([x, y], i) => mb.vs.add(x, y, zs[i] + lift))
         for (let i = 0; i < tris.length; i += 3) mb.fs.addTriFace(base + tris[i], base + tris[i + 1], base + tris[i + 2])
+        if (!sides) continue
+        // 옆면은 윗면 테두리와 같은 자리의 점으로 (모서리가 또렷하게 꼭짓점은 따로), 밑은 도로 면에 살짝 묻히게
+        const at = new Map<number, number>()
+        const id = (i: number) => {
+          let v = at.get(i)
+          if (v === undefined) {
+            v = mb.vs.count
+            at.set(i, v)
+            mb.vs.add(pts[i][0], pts[i][1], zs[i] + R - SINK)
+            mb.vs.add(pts[i][0], pts[i][1], zs[i] + lift)
+          }
+          return v
+        }
+        for (const [a, b] of rimOf(face)) {
+          const [i, j] = [id(a), id(b)]
+          mb.fs.addQuadFace(i, j, j + 1, i + 1)
+        }
       }
     }
     /** 올라온 면 (윗면 + 옆면): 인도·교통섬 */
-    const addRaised = (polys: Poly[], key: string, name: string, edge: number) => {
+    const addRaised = (polys: Poly[], key: string, name: string, o: LightOpts = ground) => {
       if (!polys.length) return
       const mb = newMesh()
-      addDraped(mb, polys, R + H, edge)
-      for (const p of polys) for (const r of [p.outer, ...p.holes]) addSides(mb, r, R, R + H)
+      addDraped(mb, polys, R + H, o, true)
       addMeshObj(mb, key, name)
     }
 
@@ -796,7 +816,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     // ── 수치지도: 원본 등고선·표고점·옹벽·절성토·지붕 구조물
     for (const c of m.mapContours) addPolyline(c.pts.map(([x, y]) => [x, y, c.z]), 'mapContour', `해발 ${c.level}m`, { 해발: String(c.level), 구분: c.major ? '계곡선' : '주곡선' })
     for (const s of m.spots) {
-      const at = attrs('spot', `해발 ${s.level}m`, { 해발: String(s.level) })
+      const at = s.own ? attrs('spot', `실측 해발 ${s.level.toFixed(2)}m`, { 해발: s.level.toFixed(2), 자료: '직접 잼' }) : attrs('spot', `해발 ${s.level}m`, { 해발: String(s.level) })
       objs.addPoint([s.x, s.y, s.z], at)
       free(at)
     }
@@ -810,6 +830,9 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       const wm = newMesh()
       addTris(wm, w.tris)
       addMeshObj(wm, 'wall', `${w.kind}${w.h ? ` 높이 ${w.h}m` : ''} 벽체`, { 종류: w.kind, '높이(m)': w.h === null ? '모름' : String(w.h) })
+      const earth = newMesh()
+      addTris(earth, w.back)
+      addMeshObj(earth, 'wallBack', '옹벽 뒤 땅')
     }
     for (const c of m.cutfill) addPolyline(draped(c.pts, false, 0.1), 'cutfill', `${c.kind}${c.top ? ' 상단' : ' 하단'}`)
     for (const p of m.minor) addPolyline(draped(p.outer, true, 0.05), 'bldgMinor', '지붕 구조물·가건물')
@@ -827,15 +850,14 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       drapedMesh(d.skirt ?? [], 'roadSurf', '고가 옆 도로 면', 0.08)
     }
     Z = m.zAt
-    // 인도·보도 윗면은 좁고 길어 삼각형을 8m까지 (3m면 가는 띠가 잘게 쪼개져 파일이 몇 MB 커짐 — 2026-11-13 측정)
-    addRaised(m.walks, 'walk', '인도 (15cm 단차)', WALK_EDGE)
+    addRaised(m.walks, 'walk', '인도 (15cm 단차)')
     for (const o of m.roadsOnDeck) {
       Z = (x, y) => deckZ(o.deck, x, y)
-      drapedMesh([o.poly], 'roadSurf', `도로 면 (${o.deck.name || o.deck.sub} 위)`, 0.08)
+      drapedMesh([o.poly], 'roadSurf', `도로 면 (${o.deck.name || o.deck.sub} 위)`, 0.08, DECK_OPTS)
     }
     for (const o of m.walksOnDeck) {
       Z = (x, y) => deckZ(o.deck, x, y)
-      addRaised([o.poly], 'walk', `인도 (${o.deck.name || o.deck.sub} 위)`, WALK_EDGE)
+      addRaised([o.poly], 'walk', `인도 (${o.deck.name || o.deck.sub} 위)`, DECK_OPTS)
     }
     Z = m.roadAt
     for (const r of m.roadCenters) addPolyline(draped(r.pts, false, 0.12), 'roadCenter', r.width ? `폭 ${r.width}m` : '폭 모름')
@@ -846,14 +868,13 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       drapedMesh(a.polys, 'park', a.name, 0.05)
       for (const poly of a.polys) addPolyline(draped(poly.outer, true, 0.06), 'park', a.name)
     }
-    drapedMesh(m.garages, 'garage', `지하주차장 출입구 ${m.garages.length}곳`, 0.07, 3)
+    drapedMesh(m.garages, 'garage', `지하주차장 출입구 ${m.garages.length}곳`, 0.07)
     // 하천: 둔치(땅에 얹음) 위에 물(평평한 물 높이)
-    // 둔치·물은 잘게(3m) 얹어 비탈에서 땅이 뚫고 나오지 않게
     for (const a of m.banks) fitMesh(a.polys, a.kind ?? 'riverbank', a.name, BANK_LIFT[a.kind ?? 'bank'])
     fitMesh(m.trails, 'trail', '천변 산책로', BANK_LIFT.trail)
     Z = (x, y) => m.waterAt(x, y) ?? m.zAt(x, y)
     for (const a of m.rivers) {
-      drapedMesh(a.polys, 'river', a.name, 0, Math.min(DRAPE_EDGE, 4))
+      drapedMesh(a.polys, 'river', a.name, 0)
       for (const poly of a.polys) addPolyline(draped(poly.outer, true, 0.02), 'river', a.name)
     }
     Z = m.zAt
@@ -899,31 +920,33 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       addTris(pm, slabTris(p.poly, p.bottom, p.top))
       addMeshObj(pm, 'platformRoof', `${p.name || '승강장'} 승강장 지붕`, { 역: p.name, '밑면 높이(m, 어림)': p.bottom.toFixed(2) })
     }
+    Z = ownGroundZ(m.samp.ground, m.zAt)
     for (const p of m.site) {
       // 평평한 대지는 높이 0의 닫힌 평면 선 (라이노에서 바로 돌출·띄우기)
       const line = (r: XY[]) => (m.siteGround?.flat ? [...r, r[0]].map(([x, y]) => [x, y, 0]) : draped(r, true, 0.15))
       addPolyline(line(p.outer), 'site', '대지 경계')
       for (const h of p.holes) addPolyline(line(h), 'site', '대지 경계 (구멍)')
     }
+    Z = m.zAt
 
     // ── 1:1,000 수치지도·정밀도로지도 디테일 (15-F)
     if (m.crosswalks.length || m.marks.length || m.hdPaths.length || m.lanes.length || m.trees.length || m.fences.length || m.stops.length || m.lamps.length || m.curbs.length) await step('디테일 (차선·횡단보도·연석 등)', 0.56)
     // 보도·횡단보도·교통섬은 고가 위에 없음 → 고가 자리면 밑 땅에 (2026-12-22)
     const below = belowAtFn(m.samp.decks, m.zAt)
     Z = below
-    addRaised(m.hdPaths, 'hdPath', '보도 면 (15cm 단차)', WALK_EDGE)
+    addRaised(m.hdPaths, 'hdPath', '보도 면 (15cm 단차)')
     // 횡단보도: 줄무늬 (줄무늬를 못 만든 것은 면 그대로)
-    drapedMesh(m.zebra.length ? m.zebra : m.crosswalks, 'crosswalk', '횡단보도 줄무늬', R + 0.03, Math.min(DRAPE_EDGE, 3))
+    drapedMesh(m.zebra.length ? m.zebra : m.crosswalks, 'crosswalk', '횡단보도 줄무늬', R + 0.03, thin)
     // 도로 위 표시·차선은 다리·고가 위면 상판 높이로, 고가를 가로지르는 밑 길의 것은 땅에
-    for (const [polys, name, edge] of [
-      [m.marks, '노면표시', Math.min(DRAPE_EDGE, 3)],
-      [m.arrows, '노면표시 화살표·마름모', 3],
-    ] as [Poly[], string, number][]) {
+    for (const [polys, name] of [
+      [m.marks, '노면표시'],
+      [m.arrows, '노면표시 화살표·마름모'],
+    ] as [Poly[], string][]) {
       if (!polys.length) continue
       const mb = newMesh()
       for (const p of polys) {
         Z = markZ(m.samp.decks, p, m.roadAt, below, m.zAt)
-        addDraped(mb, [p], R + 0.04, edge)
+        addDraped(mb, [p], R + 0.04, thin)
       }
       addMeshObj(mb, 'mark', name)
     }
@@ -933,7 +956,6 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       m.safety.filter((s) => s.kind === 'island').map((s) => s.poly),
       'island',
       '교통섬',
-      Math.min(DRAPE_EDGE, 3),
     )
     // 교통섬 가장자리 연석 (윗면에 짙은 띠 — 멀리서도 섬이 보이게)
     if (m.safety.some((s) => s.kind === 'island')) {
@@ -947,7 +969,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       // 상판 가장자리에 걸친 것은 조각(빗금 한 줄·테두리 한 토막)마다 상판이나 땅 한쪽에
       for (const p of m.hatch) {
         Z = pieceZ(m.samp.decks, ringMid(p.outer), m.zAt)
-        addDraped(mb, [p], R + 0.03, 3)
+        addDraped(mb, [p], R + 0.03, thin)
       }
       for (const s of m.safety)
         if (s.kind === 'painted')
@@ -962,7 +984,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       const mb = newMesh()
       for (const p of m.yellowMarks) {
         Z = pieceZ(m.samp.decks, ringMid(p.outer), m.zAt)
-        addDraped(mb, [p], R + 0.03, 3)
+        addDraped(mb, [p], R + 0.03, thin)
       }
       Z = m.roadAt
       addMeshObj(mb, 'safetyPaint', '정차금지지대 (노란 테두리·빗금)')
@@ -973,7 +995,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       'schoolZone',
       '어린이보호구역 적색 포장',
       R + 0.015,
-      Math.min(DRAPE_EDGE, 3),
+      thin,
     )
     Z = m.roadAt
     // 연석: 폭 20cm 띠 (윗면 + 양옆)
@@ -1010,8 +1032,9 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       const mesh = new rhino.Mesh()
       const vs = mesh.vertices()
       const fs = mesh.faces()
+      const zOf = railZ(m.samp.decks, w, m.zAt)
       for (const [x, y] of pts) {
-        const z = m.zAt(x, y)
+        const z = zOf(x, y)
         vs.add(x, y, z)
         vs.add(x, y, z + hgt)
       }
@@ -1144,19 +1167,21 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     }
     if (m.barriers.length) {
       const mb = newMesh()
+      const was = Z
       for (const b of m.barriers) {
-        for (const pb of barrierPosts(b.pts, m.dims)) addBoxes(mb, [pb], m.roadAt(pb.c[0], pb.c[1]) + R)
+        Z = railZ(m.samp.decks, b, m.zAt)
+        for (const pb of barrierPosts(b.pts, m.dims)) addBoxes(mb, [pb], Z(pb.c[0], pb.c[1]) + R)
         addSides(mb, b.pts, R + barrierRail(m.dims)[0], R + barrierRail(m.dims)[1], false)
       }
+      Z = was
       addMeshObj(mb, 'barrier', `방호시설 ${m.barriers.length}줄 (중앙 ${m.barriers.filter((b) => b.central).length})`)
     }
     if (m.bumps.length) {
       const mb = newMesh()
-      addDraped(mb, m.bumps, R + m.dims.bumpH, 1.5)
-      for (const p of m.bumps) for (const r of [p.outer, ...p.holes]) addSides(mb, r, R, R + m.dims.bumpH)
+      addDraped(mb, m.bumps, R + m.dims.bumpH, thin, true)
       addMeshObj(mb, 'bump', `과속방지턱 ${m.bumps.length}개`)
       const st = newMesh()
-      addDraped(st, m.bumps.flatMap((p) => hatchStripes(p)), R + m.dims.bumpH + 0.005, 1.5)
+      addDraped(st, m.bumps.flatMap((p) => hatchStripes(p)), R + m.dims.bumpH + 0.005, thin)
       addMeshObj(st, 'bump', '과속방지턱 흰 줄', {}, [245, 245, 245], 'paintWhite')
     }
 

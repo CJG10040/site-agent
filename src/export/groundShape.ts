@@ -11,7 +11,7 @@
 
 import { contours } from 'd3-contour'
 import type { TerrainGrid } from '../lib/terrain'
-import { bermCells, chamfer, riverGround, WIDE, type RiverInput } from './riverGround'
+import { bermCells, chamfer, riverCells, riverGround, topCells, WIDE, type RiverGround, type RiverInput } from './riverGround'
 import { waterLevelFn, type WaterData } from './samplers'
 
 type XY = [number, number]
@@ -47,6 +47,8 @@ export interface ShapeInput {
   walks?: { pts: [number, number][]; w: number }[]
   /** 하천 둘레를 단(둔치·제방·제방 도로)으로 세울 자료 — 2026-12-23 (riverGround.ts), 없으면 예전대로 */
   river?: Pick<RiverInput, 'walls' | 'fills' | 'spots' | 'contours' | 'decks' | 'spans'>
+  /** 물 가운데 연못·저수지: 둘레에 고수부지·제방 단을 세우지 않음 (2026-12-23) */
+  ponds?: Poly[]
 }
 
 export interface ShapeResult {
@@ -217,9 +219,16 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
   const keep = new Float32Array(N)
   let levee: Poly[] = []
   let walled: { tE: Float32Array; tS: Float32Array } | null = null
+  let river: Uint8Array | null = null
+  let tops: RiverGround['tops'] = []
+  /** 모형 범위 밖 칸 */
+  const beyond = (i: number) => Math.abs(g.x0 - X0 + (c0 + (i % W) + 0.5) * cell) > half || Math.abs(ly(Math.floor(i / W))) > half
   if (inp.river && cell <= 5) {
     const mB = new Uint8Array(N)
     if (inp.banks?.length) raster(inp.banks, mB, 1)
+    const mP = new Uint8Array(N)
+    if (inp.ponds?.length) raster(inp.ponds, mP, 1)
+    river = riverCells({ W, H, cell, water: mW, banks: mB, ponds: mP, edge: (i) => beyond(i) || beyond(i + 1) || beyond(i - 1) || beyond(i + W) || beyond(i - W) })
     const off = hdOffset
     const rg = riverGround({
       W,
@@ -229,7 +238,7 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
       oy: ly(0),
       Z0,
       water: mW,
-      banks: mB,
+      river,
       ...inp.river,
       hd:
         off === null
@@ -244,6 +253,7 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
       Z.set(rg.Z)
       keep.set(rg.w)
       levee = rg.slopes
+      tops = rg.tops
       walled = rg
     }
   }
@@ -787,17 +797,16 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
   // 물 높이: 자료로 두고 계산식은 samplers.ts (colOf·rowOf와 같은 칸 위치)
   const water: WaterData | null = waterCells ? { level, W, H, cell, ox: X0 - g.x0, oy: g.y0 - Y0, c0, r0 } : null
   const berm: Poly[] = []
-  if (levee.length || keep.some((k) => k > 0.5)) {
-    const river = mW.slice()
-    if (inp.banks?.length) raster(inp.banks, river, 1)
+  if (river && (levee.length || keep.some((k) => k > 0.5))) {
     const span = new Uint8Array(N)
     raster(inp.river?.spans ?? [], span, 1)
     // 도로는 모형 범위에서 잘려 있으므로 범위 밖도 막힌 것으로 (시가지가 가장자리로 돌아 하천과 이어지지 않게)
     const wall = mRoad.slice()
-    for (let i = 0; i < N; i++) if (Math.abs(g.x0 - X0 + (c0 + (i % W) + 0.5) * cell) > half || Math.abs(ly(Math.floor(i / W))) > half) wall[i] = 1
+    for (let i = 0; i < N; i++) if (beyond(i)) wall[i] = 1
     const house = new Uint8Array(N)
     for (const p of inp.pads ?? []) raster(p, house, 1)
-    const grass = bermCells({ W, H, cell, Z, keep, river, top: crown(WIDE), ridge: crown(70), stop: span, road: wall, house })
+    const lines = topCells({ W, H, cell, ox: g.x0 - X0 + (c0 + 0.5) * cell, oy: ly(0), Z, tops })
+    const grass = bermCells({ W, H, cell, Z, keep, river, top: crown(WIDE), ridge: crown(70), tops: lines, stop: span, road: wall, house })
     // 둔치·물과 맞닿은 데는 두 칸 겹쳐 틈이 없게 (둔치·물이 위에 놓임), 가장자리는 부드럽게
     const near = chamfer(grass, W, H)
     const v = new Array<number>(N)

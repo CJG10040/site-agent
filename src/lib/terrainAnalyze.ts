@@ -4,6 +4,7 @@
 import type { Position } from 'geojson'
 import type { Areal } from './geo'
 import { utmkToWgs84, wgs84ToUtmk } from './proj'
+import { insideRings, onRing, withSurvey } from './surveyFit'
 import { sampleAt, slopeAspect, smooth, type TerrainGrid } from './terrain'
 import { compositeGrid } from './terrainFine'
 import type { TerrainAnalysis } from './terrainSite'
@@ -29,7 +30,9 @@ function polygons5179(b: Areal): Position[][][] {
 /** 받아 둔 지형 격자(base: 공개·10m, fine: 수치지도 2m)로 분석 */
 export function analyzeFrom(base: TerrainGrid | null, fine: TerrainGrid | null, center: [number, number], boundary: Areal, radiusM: number): TerrainAnalysis | null {
   // 수치지도가 있으면 5m 칸으로 섞고(대지 주변 2m 자료) 평활하지 않는다 — 옹벽 단차가 남도록
-  const grid = fine ? compositeGrid(base, fine, center, radiusM + 150, 5) : base
+  // 잰 높이는 이 5m 칸에서 다시 맞춤 — 도판의 땅이 잰 점에서 잰 값이 되게
+  const mixed = fine ? compositeGrid(base, fine, center, radiusM + 150, 5) : base
+  const grid = mixed && withSurvey(mixed)
   if (!grid) return null
   const s10 = fine ? Float32Array.from(grid.z) : smooth(grid, 10)
   const s50 = smooth(grid, 25) // 표준편차 25m ≈ 폭 50m 평활
@@ -112,6 +115,15 @@ export function analyzeFrom(base: TerrainGrid | null, fine: TerrainGrid | null, 
           n++
         }
     }
+    // 경계 위의 잰 점은 칸 가운데에 걸리지 않으므로 따로
+    if (fine.survey)
+      for (const q of fine.survey.inp.pts) {
+        const { rings } = fine.survey.inp
+        if (!onRing(rings, q.x, q.y) && !insideRings(rings, q.x, q.y)) continue
+        lo = Math.min(lo, q.z)
+        hi = Math.max(hi, q.z)
+        n++
+      }
     if (n) {
       siteMin = lo
       siteMax = hi
