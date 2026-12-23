@@ -1,7 +1,7 @@
 // 미리보기 빌드 (2026-12-12 작업 방식 3단계).
 // 열린 합치기 요청(PR)의 가지를 실제 사이트 아래 /preview/ 에 함께 올린다. 같은 주소(github.io)라 브라우저 저장소를 같이 쓰므로,
 // 미리보기 빌드는 이름이 다른 저장소(IndexedDB·localStorage)를 쓴다 — 미리보기에서 무엇을 해도 실제 사이트의 프로젝트·설정은 그대로.
-// 인증키만 같이 씀(lib/storage의 readSharedSetting).
+// 인증키만 같이 씀(lib/storage의 readSharedSetting). 자료 폴더 연결·모형 '내 기본값'·프로젝트는 실제 사이트 것을 읽기만 함(model/realSite).
 // 배포 작업(.github/workflows/deploy.yml)이 VITE_PREVIEW_PR(PR 번호)을 넣어 빌드한다(vite.config.ts가 글자 그대로 박아 넣음).
 // 보통 빌드·개발 서버·자동 시험에는 없음.
 

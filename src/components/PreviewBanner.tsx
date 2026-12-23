@@ -14,7 +14,7 @@ export default function PreviewBanner() {
         <strong className="preview-banner-title">{label}</strong>
       )}
       {PREVIEW_SHA && <span className="preview-banner-sha">{PREVIEW_SHA}</span>}
-      <span className="preview-banner-note">여기서 만든 프로젝트·설정은 실제 사이트와 따로 저장돼요 (인증키만 같이 씀)</span>
+      <span className="preview-banner-note">여기서 만든 프로젝트·설정은 실제 사이트와 따로 저장돼요 (인증키는 같이 쓰고, 자료 폴더는 읽어 옴)</span>
       <a className="preview-banner-real" href="../">
         실제 사이트로
       </a>

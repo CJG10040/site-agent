@@ -147,6 +147,50 @@ function axisOf(pts: XY[], length: number | null): { c: XY; u: XY; v: XY; L: num
   return { c, u, v, L: (useE ? ea : eb) / 2, W: (useE ? eb : ea) / 2 }
 }
 
+/** 점 c를 지나는 가로선(v 방향)이 상판 안에 있는 구간들 (c에서 잰 거리, ±W 안) */
+function deckCuts(polys: Poly[], c: XY, v: XY, W: number): [number, number][] {
+  const u: XY = [v[1], -v[0]]
+  const ts: [number, number][] = []
+  for (const p of polys) {
+    const xs: number[] = []
+    for (const r of [p.outer, ...p.holes])
+      for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+        const a = (r[j][0] - c[0]) * u[0] + (r[j][1] - c[1]) * u[1]
+        const b = (r[i][0] - c[0]) * u[0] + (r[i][1] - c[1]) * u[1]
+        if (a > 0 === b > 0) continue
+        const t = a / (a - b)
+        xs.push((r[j][0] + (r[i][0] - r[j][0]) * t - c[0]) * v[0] + (r[j][1] + (r[i][1] - r[j][1]) * t - c[1]) * v[1])
+      }
+    xs.sort((a, b) => a - b)
+    for (let k = 0; k + 1 < xs.length; k += 2) ts.push([Math.max(-W, xs[k]), Math.min(W, xs[k + 1])])
+  }
+  // 붙은 조각은 하나로
+  ts.sort((a, b) => a[0] - b[0])
+  const out: [number, number][] = []
+  for (const t of ts) {
+    const last = out[out.length - 1]
+    if (last && t[0] <= last[1] + 0.5) last[1] = Math.max(last[1], t[1])
+    else if (t[1] > t[0]) out.push([...t])
+  }
+  return out
+}
+
+/** 점 q에서 상판이 가장 좁은 방향의 가운데와 반폭 (v부터 15°씩) */
+function narrowAt(polys: Poly[], q: XY, v: XY): { c: XY; along: XY; half: number } | null {
+  let best: { c: XY; along: XY; half: number } | null = null
+  for (let k = 0; k < 12; k++) {
+    const t = (k * Math.PI) / 12
+    const w: XY = [v[0] * Math.cos(t) - v[1] * Math.sin(t), v[0] * Math.sin(t) + v[1] * Math.cos(t)]
+    const hit = deckCuts(polys, q, w, 1e4).find(([a, b]) => a <= 0 && b >= 0)
+    if (!hit) continue
+    const half = (hit[1] - hit[0]) / 2
+    if (best && half >= best.half * 0.98) continue
+    const m = (hit[0] + hit[1]) / 2
+    best = { c: [q[0] + w[0] * m, q[1] + w[1] * m], along: [w[1], -w[0]], half }
+  }
+  return best
+}
+
 function bboxOf(polys: Poly[]): [number, number, number, number] {
   let a = Infinity
   let b = Infinity
@@ -1385,7 +1429,21 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
         const sp = -pa.L + (i * 2 * pa.L) / n
         const pc: XY = [pa.c[0] + pa.u[0] * sp, pa.c[1] + pa.u[1] * sp]
         if (p && !inPoly(pc, p)) continue
-        if (zTop(pc[0], pc[1]) - d.thick - zAt(pc[0], pc[1]) > (kind === 'bridge' ? 0.5 : 1.5)) piers.push({ c: pc, along: pa.u, half: kind === 'overpass' ? Math.min(pa.W * 0.5, 4) : pa.W * 0.75, th })
+        const free = (q: XY) => zTop(q[0], q[1]) - d.thick - zAt(q[0], q[1]) > (kind === 'bridge' ? 0.5 : 1.5)
+        if (kind === 'overpass') {
+          if (free(pc)) piers.push({ c: pc, along: pa.u, half: Math.min(pa.W * 0.5, 4), th })
+          continue
+        }
+        // 그 자리에서 가로로 자른 상판 폭만큼만 — 여러 길이 붙은 다리는 전체 폭이 수백 m라 기둥이 벽처럼 강과 동네를 가로질렀음 (2026-12-23)
+        const cuts = deckCuts(s.polys, pc, pa.v, pa.W)
+        if (cuts.length === 1 && cuts[0][1] - cuts[0][0] > pa.W * 1.6) {
+          if (free(pc)) piers.push({ c: pc, along: pa.u, half: pa.W * 0.75, th })
+        } else
+          for (const [a, b] of cuts) {
+            // 갈래가 비스듬히 지나면 그 갈래를 가로지르는 가장 짧은 방향으로
+            const m = narrowAt(s.polys, [pc[0] + (pa.v[0] * (a + b)) / 2, pc[1] + (pa.v[1] * (a + b)) / 2], pa.v)
+            if (m && m.half > 0.5 && free(m.c) && !piers.some((o) => Math.hypot(o.c[0] - m.c[0], o.c[1] - m.c[1]) < d.span / 2)) piers.push({ c: m.c, along: m.along, half: m.half * 0.75, th })
+          }
       }
     }
     // 굽은 램프는 조각의 긴 축에 기둥이 안 서서 떠 보임 → 기둥에서 먼 자리를 채움 (2026-12-22)
