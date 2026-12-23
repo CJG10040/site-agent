@@ -178,6 +178,7 @@ export const LAYER_MAT: Partial<Record<string, MatId>> = {
   siteGround: 'ground',
   siteWall: 'retaining',
   wall: 'retaining',
+  wallBack: 'ground',
   roadSurf: 'asphalt',
   walk: 'paving',
   park: 'grass',

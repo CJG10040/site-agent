@@ -4,8 +4,9 @@
 //  - 접속 경사로가 옆길과 합쳐지는 곳을 넘어가지 않는지
 import { beforeAll, describe, expect, test } from 'vitest'
 import { buildDiagramData, type DiagramData } from '../src/diagrams/data'
-import { deckAt, evenDeck, inPoly, type Deck } from '../src/export/bridges'
+import { deckAt, evenDeck, inPoly, railZ, type Deck } from '../src/export/bridges'
 import { packModel, unpackModel } from '../src/export/modelTransfer'
+import { previewSpec } from '../src/export/previewScene'
 import { deckGaps, openRun, roadNet } from '../src/export/roadNet'
 import { buildSiteModel, modelDataOf, type SiteModel, type XY } from '../src/export/siteModel'
 import { fineTerrain } from '../src/lib/terrainFine'
@@ -37,6 +38,12 @@ describe('다리 밑 도로', () => {
       { geom: rect(-300, -85, 300, -25), kind: 'bank' },
     ]
     n.bridges = [{ geom: rect(24, -104, 36, -16), name: '시험교', kind: '도로교', length: 88, width: 12, height: null, deck: 'bridge', river: '시험천' }]
+    // 다리 위 가드레일(북쪽 끝은 땅까지 이어짐) · 상판 난간을 한 번 더 그린 선 · 다리 밑 옆길의 가드레일
+    n.fences = [
+      { geom: line([[32, -98], [32, 40]]), kind: '가드레일' },
+      { geom: line([[24.1, -98], [24.1, -20]]), kind: '가드레일' },
+      { geom: line([[-60, -88.5], [120, -88.5]]), kind: '가드레일' },
+    ] as typeof n.fences
     m = await buildSiteModel(modelDataOf({ ...d, ngii: n } as DiagramData), HALF, { grid: fineTerrain(n, CENTER, HALF + 20) })
     dk = m.decks.find((k) => k.kind === 'bridge')!
   })
@@ -67,9 +74,46 @@ describe('다리 밑 도로', () => {
     for (const p of dk.piers) for (let t = -p.half; t <= p.half; t += 0.5) expect(Math.abs(p.c[1] + p.along[0] * t - uy)).toBeGreaterThan(3)
   })
 
+  test('다리 위 가드레일은 상판 위에, 밑길의 가드레일은 땅에, 상판 난간과 겹친 선은 뺌 (2026-12-23 사용자: 하천 바닥에 섬)', () => {
+    /** x(또는 y) 자리를 지나는 가드레일 조각의 바닥 높이 */
+    const at = (x: number, y: number) =>
+      m.fences.filter((f) => f.pts.some((q, i) => i && Math.abs((q[0] - f.pts[i - 1][0]) * (y - q[1]) - (q[1] - f.pts[i - 1][1]) * (x - q[0])) < 1e-2 * Math.hypot(q[0] - f.pts[i - 1][0], q[1] - f.pts[i - 1][1]) && (x - q[0]) * (x - f.pts[i - 1][0]) + (y - q[1]) * (y - f.pts[i - 1][1]) <= 0)).map((f) => railZ(m.decks, f, m.zAt)(x, y))
+    for (const y of [-90, -52, -30]) expect(at(32, y), `상판 위 ${y}`).toEqual([dk.zTop(32, y)])
+    expect(at(32, 20)).toEqual([m.zAt(32, 20)])
+    for (const x of [0, 30, 60]) expect(at(x, -88.5), `밑길 ${x}`).toEqual([m.zAt(x, -88.5)])
+    for (const y of [-90, -52, -30]) expect(at(24.1, y), `겹친 난간 ${y}`).toEqual([])
+    // 미리보기에서도 다리 가운데 가드레일 밑이 상판보다 낮지 않음
+    const low = previewSpec(m)
+      .items.filter((i) => i.name === '담장·가드레일')
+      .flatMap((i) => Array.from({ length: i.position.length / 3 }, (_, k) => [i.position[k * 3], i.position[k * 3 + 1], i.position[k * 3 + 2]]))
+      .filter(([x, y]) => Math.abs(x - 32) < 0.5 && y > -70 && y < -20)
+    expect(low.length).toBeGreaterThan(0)
+    for (const [x, y, z] of low) expect(z).toBeGreaterThan(dk.zTop(x, y) - 0.1)
+  })
+
   test('일꾼을 거쳐도 상판 높이가 같음', () => {
     const back = unpackModel(structuredClone(packModel(m))).decks.find((k) => k.kind === 'bridge')!
     for (let y = -100; y < -16; y += 7) expect(back.zTop(29, y)).toBeCloseTo(dk.zTop(29, y), 5)
+  })
+})
+
+describe('모형 가장자리에서 잘린 긴 다리', () => {
+  // 무진교처럼 동서로 모형을 가로지르는 다리 — 끝은 잘려 길이 안 보이고 가운데 밑으로 큰 교차로가 지나감
+  test('방향이 90° 돌아가지 않아 난간이 긴 변에 서고 가드레일도 상판 위에 (2026-12-23)', async () => {
+    const d = buildDiagramData(fakeSiteProject()) as DiagramData
+    const n = fakeNgii({ contours: [10, 11, 12].map((z, i) => ({ pts: circle(420 - i * 120).map(([x, y]): XY => [x + 60, y + 60]), z })) })
+    n.roads = [rect(-400, 70, 400, 96), rect(-22, -300, 22, 300)]
+    n.centers = [
+      { geom: line([[-400, 83], [400, 83]]), width: 26, lanes: 6, name: '' },
+      { geom: line([[0, -300], [0, 300]]), width: 44, lanes: 8, name: '' },
+    ]
+    n.bridges = [{ geom: rect(-400, 70, 400, 96), name: '긴다리', kind: '도로교', length: 800, width: 26, height: null, deck: 'bridge', river: '' }]
+    n.fences = [{ geom: line([[-240, 83], [240, 83]]), kind: '가드레일' }] as typeof n.fences
+    const m = await buildSiteModel(modelDataOf({ ...d, ngii: n } as DiagramData), HALF, { grid: fineTerrain(n, CENTER, HALF + 20) })
+    const dk = m.decks.find((k) => k.name === '긴다리')!
+    expect(Math.abs(dk.u[0])).toBeGreaterThan(0.95)
+    for (const [a, b] of dk.railSegs) expect(Math.abs(b[0] - a[0])).toBeGreaterThan(Math.abs(b[1] - a[1]))
+    expect(m.fences.filter((f) => f.pts.some((q) => Math.abs(q[1] - 83) < 0.1)).map((f) => m.decks[f.deck!]?.name)).toEqual(['긴다리'])
   })
 })
 

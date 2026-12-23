@@ -20,7 +20,7 @@ import { centroidOf } from '../diagrams/frame'
 import { parcelFinder } from '../lib/parcelFind'
 import type { RoofTitle } from '../sources/buildingRegister'
 import { gableFloorRule, pitchedFits, roofKindOf, ruleRoof, type ModelRoof } from './roofs'
-import { buildDecks, deckAt, inPoly as polyHas, nextTo, roadAtFn, type Deck, type DeckSrc, type UnderRoad } from './bridges'
+import { buildDecks, deckAt, inPoly as polyHas, nextTo, railPieces, roadAtFn, type Deck, type DeckSrc, type UnderRoad } from './bridges'
 import { crossingPairs, layersOf } from './deckLevels'
 import { wallFaces, type WallFace } from './wallFaces'
 import { roadNet, underPaths } from './roadNet'
@@ -34,6 +34,7 @@ export const RAIL_GAUGE = 1.435
 export const ROOF_THICK = 0.3
 import { shapeGround } from './groundShape'
 import { DIM_DEFS, dimsOf, modelBldHeight, TREE_DIM, type ModelDims } from './modelDims'
+import { hangLoose, type Loose, type Pole } from './signPoles'
 import { groundZ, waterAtFn, type GroundData, type WaterData } from './samplers'
 import { localProj, toLonLat } from '../lib/xy'
 import { garageRings, structureZones } from '../lib/structures'
@@ -170,13 +171,14 @@ export interface SiteModel {
   signs: { x: number; y: number; h: number; ph: number; pw: number; cat: number; axis: XY }[]
   /** 지주 (신호등·표지판이 달린 기둥): top = 기둥 높이, arms = 차량 신호등까지 뻗은 팔, kinds = 무엇이 달렸나 */
   poles: { x: number; y: number; top: number; arms: { to: XY; h: number }[]; kinds: ('signal' | 'sign')[] }[]
-  /** 방호시설 (가드레일·중앙분리대 등): central = 중앙분리대 */
-  barriers: { pts: XY[]; central: boolean }[]
+  /** 방호시설 (가드레일·중앙분리대 등): central = 중앙분리대, deck = 올라선 상판(samp.decks 번호, 없으면 땅) */
+  barriers: { pts: XY[]; central: boolean; deck?: number }[]
   /** 과속방지턱 */
   bumps: Poly[]
   /** 지하주차장 출입구 (2026-12-03): 경사로 자리를 어두운 면으로 표시 — 땅은 매끈하게 두고 (lib/structures) */
   garages: Poly[]
-  fences: { pts: XY[]; kind: string }[]
+  /** 담장·가드레일: deck = 올라선 상판(samp.decks 번호, 없으면 땅) */
+  fences: { pts: XY[]; kind: string; deck?: number }[]
   /** 철도 선로 (2026-12-03): 2m 간격 점 + 점마다 바닥 높이 z(철교 위는 상판 윗면, 그 밖은 땅을 앞뒤 약 16m로 고른 높이) — 자갈 둑·레일은 railMesh */
   rails: ModelRail[]
   /** 승강장: 윗면 top = 가까운 선로 바닥 + 자갈 둑 + 레일 + 승강장 높이(어림), 밑 bottom = 땅 */
@@ -1228,6 +1230,7 @@ export async function buildSiteModel(
         noRoad: deckSrc.filter((b) => b.deck === 'bridge').flatMap((b) => b.polys),
         water: rivers.flatMap((r) => r.polys),
         banks: banks.flatMap((b) => b.polys),
+        ponds: ngWater.filter((w) => w.kind === 'lake').flatMap((w) => w.polys),
         hd: hdPts,
         depthScale: riverDepth,
         waterCarve: dm.waterCarve,
@@ -1721,7 +1724,9 @@ export async function buildSiteModel(
   /** 달린 지주 위치: 지주 자료 → 없으면 저장해 둔 떨어진 거리 */
   const postOf = (postid: string, xy: XY, px: number | null, py: number | null): XY | null =>
     (postid && postXY.get(postid)) || (px !== null && py !== null ? [xy[0] + px, xy[1] + py] : null)
-  const poleMap = new Map<string, { x: number; y: number; top: number; arms: { to: XY; h: number }[]; kinds: Set<'signal' | 'sign'> }>()
+  const poleMap = new Map<string, Pole>()
+  /** 지주를 모르는 것 — 다 모은 뒤 가로대에 매닮 (signPoles) */
+  const loose: Loose[] = []
   const pole = (key: string, at: XY) => {
     let p = poleMap.get(key)
     if (!p) {
@@ -1741,10 +1746,14 @@ export async function buildSiteModel(
       const arm = ps ? Math.hypot(xy[0] - ps[0], xy[1] - ps[1]) : 0
       const axis = ps && arm > 1 ? unitXY([xy[0] - ps[0], xy[1] - ps[1]]) : across(xy[0], xy[1])
       signals.push({ x: xy[0], y: xy[1], h: hh, vehicle: l.vehicle, axis })
-      const pl = pole(l.postid || `light@${xy[0].toFixed(1)},${xy[1].toFixed(1)}`, ps ?? xy)
+      if (!ps) {
+        loose.push({ at: xy, low: hh, top: hh + 0.5, bar: hh + 0.25, axis, kind: 'signal' })
+        continue
+      }
+      const pl = pole(l.postid || `light@${xy[0].toFixed(1)},${xy[1].toFixed(1)}`, ps)
       pl.kinds.add('signal')
-      pl.top = Math.max(pl.top, hh + (l.vehicle ? 0.5 : 0.5))
-      if (ps && arm > 1) pl.arms.push({ to: xy, h: hh + 0.25 })
+      pl.top = Math.max(pl.top, hh + 0.5)
+      if (arm > 1) pl.arms.push({ to: xy, h: hh + 0.25 })
     }
     for (const s of hdd.signs) {
       const xy = f([s.lon, s.lat])
@@ -1755,20 +1764,24 @@ export async function buildSiteModel(
       const axis: XY = s.az !== null ? [Math.sin((s.az * Math.PI) / 180), Math.cos((s.az * Math.PI) / 180)] : across(xy[0], xy[1])
       signs.push({ x: xy[0], y: xy[1], h: hh, ph, pw, cat: s.cat, axis })
       const ps = postOf(s.postid, xy, s.px, s.py)
-      const pl = pole(s.postid || `sign@${xy[0].toFixed(1)},${xy[1].toFixed(1)}`, ps ?? xy)
+      if (!ps) {
+        loose.push({ at: xy, low: hh, top: hh + ph, bar: hh + ph - 0.1, axis, kind: 'sign' })
+        continue
+      }
+      const pl = pole(s.postid || `sign@${xy[0].toFixed(1)},${xy[1].toFixed(1)}`, ps)
       pl.kinds.add('sign')
       pl.top = Math.max(pl.top, hh + ph)
-      const arm = ps ? Math.hypot(xy[0] - ps[0], xy[1] - ps[1]) : 0
-      if (ps && arm > 1) pl.arms.push({ to: xy, h: hh + ph - 0.1 })
+      if (Math.hypot(xy[0] - ps[0], xy[1] - ps[1]) > 1) pl.arms.push({ to: xy, h: hh + ph - 0.1 })
     }
     // 아무것도 안 달린 지주도 (어림 치수 poleH, 기본 3.5m)
     for (const [pid, xy] of postXY) if (!poleMap.has(pid) && inSquare(xy)) pole(pid, xy)
+    hangLoose(poleMap, loose, dm.poleH, (x, y) => onRoad(x, y) && !walks.some((q) => polyHas([x, y], q)))
   }
   const poles = [...poleMap.values()].filter((p) => inSquare([p.x, p.y])).map((p) => ({ ...p, kinds: [...p.kinds] }))
-  const barriers = hdd ? hdd.barriers.flatMap((b) => linesOfGeom(b.geom).flatMap((q) => clipLine(q, half)).map((pts) => ({ pts, central: b.central }))) : []
+  const barriers = hdd ? hdd.barriers.flatMap((b) => linesOfGeom(b.geom).flatMap((q) => clipLine(q, half)).flatMap((l) => railPieces(decks, l)).map((q) => ({ ...q, central: b.central }))) : []
   const bumps = hdd ? clipPolys(hdd.bumps.flatMap((g) => polysOf(g, f)), half) : []
   const garages = n ? clipPolys(n.garages.flatMap((g) => garageRings(g.geom, f).map((outer) => ({ outer, holes: [] }))), half) : []
-  const fences = n ? n.fences.flatMap((w) => linesOfGeom(w.geom).flatMap((l) => clipLine(l, half)).map((pts) => ({ pts, kind: w.kind }))) : []
+  const fences = n ? n.fences.flatMap((w) => linesOfGeom(w.geom).flatMap((l) => clipLine(l, half)).flatMap((l) => railPieces(decks, l)).map((q) => ({ ...q, kind: w.kind }))) : []
   const { rails, platforms, platformRoofs } = railModel()
   /** 철도 (2026-12-03 사용자 결정: 자갈 둑 + 레일 두 줄, 승강장 + 지붕) */
   function railModel(): Pick<SiteModel, 'rails' | 'platforms' | 'platformRoofs'> {
