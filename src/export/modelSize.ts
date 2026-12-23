@@ -57,7 +57,7 @@ function drapeCount(d: Drape): DrapeCount {
 export function drapeCountsOf(m: SiteModel): DrapeCounts {
   const ground = groundOpts(m)
   const thin = groundOpts(m, THIN)
-  const below = belowAtFn(m.samp.decks, m.zAt)
+  const below = belowAtFn(m.samp.decks, m.zAt, m.samp.low)
   const on = (z: ZFn) => () => z
   const one = (polys: Poly[], z: (p: Poly) => ZFn, o: LightOpts): Drape[] => [{ polys, z, o }]
   const mark = (p: Poly) => markZ(m.samp.decks, p, m.roadAt, below, m.zAt)

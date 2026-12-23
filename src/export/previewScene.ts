@@ -61,7 +61,8 @@ const COLORS = {
   deck: '#8f8b84',
   rail: '#e4e1da',
   /** 다리·고가 위 도로 면 — 땅 위 도로보다 조금 밝게 (위에서 볼 때 고가가 땅 도로와 한 면으로 보이지 않게) */
-  deckRoad: '#bdbab3',
+  /** 다리·고가 위 아스팔트도 땅 위와 같은 색 (2026-12-23 — 밝게 두면 다리 끝에 비스듬한 색 경계가 졌음) */
+  deckRoad: '#a3a19c',
   contour: '#a9865c',
   wall: '#6f6a64',
   curb: '#808080',
@@ -348,7 +349,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     raised([o.poly], COLORS.walk, '인도 (다리 위)', deckOpts(m))
   }
   // 보도·교통섬·횡단보도는 고가 위에 없음 → 고가 자리면 밑 땅에 (2026-12-22)
-  const below = belowAtFn(m.samp.decks, m.zAt)
+  const below = belowAtFn(m.samp.decks, m.zAt, m.samp.low)
   Z = below
   raised(m.hdPaths, COLORS.hdPath, '보도 면')
   raised(
