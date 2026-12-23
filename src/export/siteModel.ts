@@ -966,7 +966,7 @@ export async function buildSiteModel(
     }
     ;(kind === 'bank' ? banks : rivers).push({ polys: w.polys, name: kind === 'bank' ? '하천 둔치 (수치지도 하천경계)' : kind === 'lake' ? '호수·저수지 (수치지도)' : '하천 물 (수치지도 실폭하천)' })
   }
-  const vwRivers: { polys: Poly[]; name: string; src: string }[] = []
+  const vwRivers: { polys: Poly[]; /** 모형 범위로 자르기 전 */ wide: Poly[]; name: string; src: string }[] = []
   // 올린 수치지도 도엽 (경위도 사각형 → 모형 좌표 네모)
   const sheetQuads: Poly[] = (n?.sheets ?? []).flatMap((sh) => {
     const [w0, s0, e0, n0] = sh.bounds
@@ -998,7 +998,7 @@ export async function buildSiteModel(
           return polys.every((q) => covered(innerPt(q))) ? [] : [p]
         }
       })
-    if (keep.length) vwRivers.push({ polys: keep, name: a.name, src: a.extra.src ?? 'wkmstrm' })
+    if (keep.length) vwRivers.push({ polys: keep, wide: keep === polys ? polysOf(a.geom, f) : keep, name: a.name, src: a.extra.src ?? 'wkmstrm' })
   }
   const vwWater = vwRivers.filter((r) => r.src !== 'upis')
   for (const r of vwRivers) {
@@ -1007,10 +1007,11 @@ export async function buildSiteModel(
     else if (vwWater.some((w) => w.polys.some((q) => r.polys.some((p) => polyHas(innerPt(q), p))))) banks.push({ polys: r.polys, name: `${r.name} 둔치 (도시계획 하천)` })
     // 하천 구역은 둑에서 둑까지 → 강을 따라 난 길과 둑 사이는 둔치로 (2026-12-23, floodplain.ts)
     else if (!vwWater.length) {
-      const { water, banks: dry } = splitZone(
-        r.polys,
+      const parts = splitZone(
+        clipPolys(r.wide, half + 400),
         centers.map((c) => ({ pts: c.pts, w: c.width && c.width > 2 ? c.width : 6 })),
       )
+      const [water, dry] = parts.banks.length ? [clipPolys(parts.water, half), clipPolys(parts.banks, half)] : [r.polys, []]
       if (water.length) rivers.push({ polys: water, name: r.name })
       if (dry.length) banks.push({ polys: dry, name: `${r.name} 둔치` })
     }

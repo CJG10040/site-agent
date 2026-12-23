@@ -33,7 +33,7 @@ const polysOf = (g: { type: string; coordinates: unknown } | null | undefined): 
     .map(([outer, ...holes]) => ({ outer: orient(outer, true), holes: holes.map((h) => orient(h, false)) }))
 
 /**
- * @param zone 하천 구역 (모형 좌표, m)
+ * @param zone 하천 구역 (모형 좌표, m). 모형 가장자리에서 잘린 강은 방향을 잘못 읽으므로 조금 넓게 넣고 결과를 자름
  * @param lines 길 중심선과 폭
  * @returns 강을 따라 난 길이 없으면 구역 그대로 물
  */
@@ -104,12 +104,6 @@ export function splitZone(zone: Poly[], lines: { pts: XY[]; w: number }[]): { wa
         run.push({ x, y, u, left, right, along: reach(x, y, u[0], u[1]) + reach(x, y, -u[0], -u[1]) > left + right })
       }
       i = j
-      // 비스듬히 건너는 다리: 들어올 때와 나갈 때 가까운 둑이 서로 반대쪽이고, 강폭의 세 배 안에서 건넘
-      const side = (s: (typeof run)[number]) => s.left / (s.left + s.right || 1)
-      const [s0, s1] = [side(run[0]), side(run[run.length - 1])]
-      const wide = run.map((s) => s.left + s.right).sort((a, b) => a - b)[run.length >> 1]
-      const ends = i < q.length - 1 && !inside(q[0][0], q[0][1])
-      if (ends && Math.min(s0, s1) < 0.25 && Math.max(s0, s1) > 0.75 && run.length * CELL < 3 * wide) continue
       // 구불구불한 자리에서 엇갈리지 않게 앞뒤 다수로
       const along = run.map((_, k) => {
         let n = 0
@@ -119,6 +113,18 @@ export function splitZone(zone: Poly[], lines: { pts: XY[]; w: number }[]): { wa
           if (run[m].along) yes++
         }
         return yes * 2 > n
+      })
+      // 비스듬히 건너는 다리: 한쪽 둑 옆에서 강폭의 세 배 안에 반대쪽 둑 옆으로 넘어감
+      const wide = run.map((s) => s.left + s.right).sort((a, b) => a - b)[run.length >> 1]
+      const last = [-1, -1]
+      run.forEach((s, k) => {
+        const side = s.left / (s.left + s.right || 1)
+        const now = side < 0.25 ? 0 : side > 0.75 ? 1 : -1
+        if (now < 0) return
+        const from = last[1 - now]
+        // (둑에 닿는 양 끝 자락까지)
+        if (from > last[now] && (k - from) * CELL < 3 * wide) along.fill(false, from * CELL < wide ? 0 : from, (run.length - k) * CELL < wide ? run.length : k + 1)
+        last[now] = k
       })
       for (let a = 0; a < run.length; a++) {
         if (!along[a]) continue
