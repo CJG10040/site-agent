@@ -119,3 +119,35 @@ describe('라이노 모듈 64비트판', () => {
     expect(() => fresh.write3dm({ toByteArray: () => whole.slice(0, 1000) })).toThrow(/2GB까지만.*최신 크롬·엣지·파이어폭스/)
   })
 })
+
+describe('석축·옹벽 (2026-12-23)', () => {
+  test('석축은 돌 무늬 재질과 무늬 자리로, 옹벽은 콘크리트로 — 땅 면은 격자 점을 같이 씀', async () => {
+    const d = fakeData()
+    const n = d.ngii!
+    const line = (y: number) => ({ type: 'LineString' as const, coordinates: [ll(-90, y), ll(-10, y)] })
+    n.walls = [
+      { geom: line(100), kind: '석축', h: 3, top: true },
+      { geom: line(60), kind: '옹벽', h: 2, top: true },
+    ] as typeof n.walls
+    const m = await buildSiteModel(modelDataOf(d), HALF, { grid: fineTerrain(n, CENTER, HALF + 20) })
+    expect(m.wallFaces.map((w) => w.sort).sort()).toEqual(['concrete', 'stone'])
+    const rhino = await loadRhino()
+    const doc = rhino.File3dm.fromByteArray(await siteModelTo3dm(m, META, undefined, { materials: 'tex' }))
+    const mats = doc.materials()
+    const found: Record<string, { mat: string; uv: number; v: number }> = {}
+    let ground = 0
+    for (let i = 0; i < doc.objects().count; i++) {
+      const o = doc.objects().get(i)
+      const a = o.attributes()
+      const g = o.geometry() as InstanceType<typeof rhino.Mesh>
+      if (/벽면|윗머리/.test(a.name)) found[a.name] = { mat: a.materialIndex >= 0 ? (mats.get(a.materialIndex)?.name ?? '') : '', uv: g.textureCoordinates().count, v: g.vertices().count }
+      if (a.name === '지형') ground = g.vertices().count
+    }
+    expect(Object.keys(found).sort()).toEqual(['석축 높이 3m 벽면', '석축 높이 3m 윗머리', '옹벽 높이 2m 벽면', '옹벽 높이 2m 윗머리'])
+    const face = found['석축 높이 3m 벽면']
+    expect(face.mat).toContain('석축 돌면')
+    expect(face.uv).toBe(face.v)
+    expect(found['옹벽 높이 2m 벽면'].mat).not.toContain('돌면')
+    if (ground) expect(ground).toBeLessThan(m.terrain!.cols * m.terrain!.rows * 1.2)
+  }, 60_000)
+})

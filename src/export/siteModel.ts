@@ -1536,7 +1536,15 @@ export async function buildSiteModel(
   const walls = stepAt.length ? mapWalls.flatMap((w) => keepLine(w.pts, 1, (x, y) => !stepAt.some((q) => Math.hypot(q[0] - x, q[1] - y) < WALL_NEAR + 0.5)).map((pts) => ({ ...w, pts }))) : mapWalls
   // 벽 윗면이 덮는 자리에서도 잰 높이 그대로 (평평하게 한 대지의 점은 뺌)
   const pinned = fit && surveyIn ? surveyIn.pts.filter((q) => q.out === null && !(flat && ownPts.includes(q))).map((q) => ({ x: q.x - X0, y: q.y - Y0, z: q.z - z0 })) : []
-  const runs = terrain ? wallRuns(walls, wasAt, terrain.cell, onRoad, pinned) : []
+  /** 지도의 표고점 (모형 좌표). off = 고치기 전 땅과 어긋난 높이 — 크게 어긋나는 점은 상판·지붕 위 등이라 뺌 */
+  const mapSpots = (n?.spots ?? []).flatMap((s) => {
+    const [x, y] = f([s.lon, s.lat])
+    const q = { x, y, z: s.z - z0, off: Math.abs(wasAt(x, y) - (s.z - z0)) }
+    return Math.abs(x) <= half && Math.abs(y) <= half && q.off < 0.7 ? [q] : []
+  })
+  const wetBoxes = rivers.flatMap((r) => r.polys).map((p) => ({ p, b: bboxOf(p.outer) }))
+  const wetOn = (x: number, y: number) => wetBoxes.some(({ p, b }) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && polyHas([x, y], p))
+  const runs = terrain ? wallRuns(walls, wasAt, terrain.cell, onRoad, pinned, mapSpots, { on: wetOn, at: waterAt }) : []
   /** 잰 높이로 단이 선 대지 경계가 지나는 칸은 그대로 */
   const stepCells = terrain && layers ? cellsOnRings(terrain, sitePolys.flatMap((p) => [p.outer, ...p.holes])) : null
   const unbent = sg?.z.slice() ?? null
@@ -1546,12 +1554,9 @@ export async function buildSiteModel(
     // 지도의 표고점: 고치기 전 땅이 맞히던 점은 벽 둘레에서도 그 높이 그대로 (벽면 위에 찍힌 점과 크게 어긋나는 점은 뺌)
     const first = bendGround(terrain, runs, at, pinned, avoid)
     const bentZ = first && patchZ(first)
-    const held = (n?.spots ?? []).flatMap((s) => {
-      const [x, y] = f([s.lon, s.lat])
-      const z = s.z - z0
-      const now = bentZ?.(x, y) ?? terrainZ(terrain, x, y)
-      const off = Math.abs(now - z)
-      return Math.abs(wasAt(x, y) - z) < 0.3 && off > 0.02 && off < 0.6 && !runs.some((w) => onBand(w, x, y)) ? [{ x, y, z }] : []
+    const held = mapSpots.filter(({ x, y, z, off }) => {
+      const now = Math.abs((bentZ?.(x, y) ?? terrainZ(terrain, x, y)) - z)
+      return off < 0.3 && now > 0.02 && now < 0.6 && !runs.some((w) => onBand(w, x, y))
     })
     const patch = held.length ? bendGround(terrain, runs, at, [...held, ...pinned], avoid) : first
     // 고친 칸은 원래 격자에도 (높이 함수가 보는 것)

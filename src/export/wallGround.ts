@@ -56,6 +56,8 @@ const MIN = 0.3
 /** 지도에 적힌 높이보다 이만큼까지는 더 높게 재어져도 벽으로 (비, m) — 적힌 높이는 0.5m 단위 */
 const OVER = 1.2
 const OVER_M = 0.3
+/** 벽 높이에 맞추는 둘레 (칸) */
+const REACH = 1.45
 /** 벽면이 차지하는 가장 좁은 폭 (m) */
 const SLIM: Record<WallSort, number> = { concrete: 0.08, stone: 0.12, levee: 0.3 }
 
@@ -122,23 +124,30 @@ function rayTo(ix: SegIndex, p: XY, n: XY, r: number, self: number): number {
  * 상단 선마다 벽 구간 (윗선·아랫선·위아래 높이)
  * @param zAt 고치기 전 땅 높이 (모형 높이)
  * @param fixed 직접 잰 자리의 높이 — 벽 윗면이 덮는 자리면 윗선을 그 높이에 맞춤
+ * @param water 벽면은 지도의 물가를 넘지 않음
+ * @param spots 지도의 표고점 — 벽 바로 옆 점은 윗선·아랫선 높이와 벽면 폭의 근거로 씀 (직접 잰 자리 둘레에서는 안 씀)
  */
-export function wallRuns(walls: WallLine[], zAt: (x: number, y: number) => number, cell: number, onRoad: (x: number, y: number) => boolean, fixed: { x: number; y: number; z: number }[] = []): WallRun[] {
+type Pin = { x: number; y: number; z: number }
+/** 지도의 물: 그 자리가 물인지, 물 높이 */
+type Water = { on: (x: number, y: number) => boolean; at: (x: number, y: number) => number | null }
+
+export function wallRuns(walls: WallLine[], zAt: (x: number, y: number) => number, cell: number, onRoad: (x: number, y: number) => boolean, fixed: Pin[] = [], spots: Pin[] = [], water: Water = { on: () => false, at: () => null }): WallRun[] {
   const out: WallRun[] = []
   const tops = new SegIndex()
   const lows: Record<WallSort, SegIndex> = { stone: new SegIndex(), concrete: new SegIndex(), levee: new SegIndex() }
-  // 같은 자리에 두 번 그린 선(도엽 겹침)은 한 번만
+  // 같은 자리에 두 번 그린 선(도엽 겹침)은 한 번만 — 옹벽·석축과 제방은 서로 다른 것이라 붙어 있어도 둘 다
   const use: { p: XY[]; id: number }[] = []
-  const seen = new SegIndex()
+  const seen = [new SegIndex(), new SegIndex()]
   walls.forEach((w, id) => {
     if (w.pts.length < 2) return
     if (!w.top) return lows[sortOfWall(w.kind)].add(w.pts, id)
     const p = densifyLine(w.pts, 2)
     if (p.length < 2) return
-    const twin = p.filter((q) => [...seen.near(q[0], q[1], 1.2)].some((s) => toSeg(q[0], q[1], s.a, s.b).d < 1.2))
+    const same = seen[sortOfWall(w.kind) === 'levee' ? 1 : 0]
+    const twin = p.filter((q) => [...same.near(q[0], q[1], 1.2)].some((s) => toSeg(q[0], q[1], s.a, s.b).d < 1.2))
     if (twin.length > p.length * 0.7) return
     use.push({ p, id })
-    seen.add(p, id)
+    same.add(p, id)
     tops.add(p, id)
   })
   for (const { p, id } of use) {
@@ -172,15 +181,21 @@ export function wallRuns(walls: WallLine[], zAt: (x: number, y: number) => numbe
       return best
     })
     let wide = smooth(p.map((_, i) => (Number.isFinite(drawn[i]) ? Math.max(SLIM[sort], drawn[i]) : batterWidth(sort, tall[i]))))
-    // 옆 벽·아래 차도를 침범하지 않게
+    // 옆 벽·아래 차도·물을 침범하지 않게
+    const shore = new Uint8Array(p.length)
     wide = wide.map((v, i) => {
       const [x, y] = p[i]
       let m = Math.max(SLIM[sort], Math.min(v, gap[i] * 0.45))
-      for (let d = 0.1; d < m; d += 0.15)
-        if (onRoad(x + dir[i][0] * (d + 0.1), y + dir[i][1] * (d + 0.1))) {
-          m = Math.max(SLIM[sort], d - 0.05)
-          break
-        }
+      // (선이 이미 물 위에 그려졌으면 물가를 알 수 없음)
+      const dry = !water.on(x, y)
+      for (let d = 0.1; d < m; d += 0.15) {
+        const [u, v] = [x + dir[i][0] * (d + 0.1), y + dir[i][1] * (d + 0.1)]
+        const wet = dry && water.on(u, v)
+        if (!wet && !onRoad(u, v)) continue
+        m = Math.max(SLIM[sort], d - 0.05)
+        shore[i] = wet ? 1 : 0
+        break
+      }
       return m
     })
     // ── 벽 위·아래 높이
@@ -199,7 +214,31 @@ export function wallRuns(walls: WallLine[], zAt: (x: number, y: number) => numbe
       hi[i] = c + (hi[i] - c) * part[i]
       lo[i] = c - (c - lo[i]) * part[i]
     }
-    pinTop(p, dir, cell * 0.7 + 0.3, hi, fixed)
+    const edge = cell * 0.7 + 0.3
+    const near = spotsBy(p, dir, spots.filter((s) => !fixed.some((q) => Math.hypot(q.x - s.x, q.y - s.y) < PIN)), (sort === 'levee' ? 5 : 3) + far)
+    // 윗선 바로 뒤의 표고점은 벽 위 땅, 아랫선 바로 앞의 표고점은 벽 아래 땅
+    const at = (v: number[], q: Near) => lerp(v[q.i], v[q.i + 1], q.t)
+    // — 벽 높이에 맞춘 땅이 그 점에서 크게 어긋날 때만 (조금 어긋난 것은 그 점만 고침)
+    const miss = (q: Near, v: number, e: number, up: boolean) => {
+      const g = zAt(q.x, q.y)
+      const now = (up ? g < v : g > v) ? v : lerp(v, g, Math.max(0, Math.min(1, e / (cell * REACH))))
+      return Math.abs(now - q.z) > 0.25 && Math.abs(q.z - v) < 1.5
+    }
+    pull(p, hi, near.filter((q) => q.off < 0.1 && q.far < far + 0.3 && miss(q, at(hi, q), q.far, true)), PIN_MAP)
+    // 벽면에 걸친 표고점: 이미 그만큼 내려와 있으므로 비탈을 그만큼 세움 (넓히지는 않음)
+    for (const q of near) {
+      const [h, l, w0] = [at(hi, q), at(lo, q), at(wide, q)]
+      if (q.off < 0.3 || q.far > w0 || h - l < MIN || q.z > h - 0.2 || q.z < l - 1) continue
+      const fit = Math.max(SLIM[sort], (q.far * (h - l)) / (h - Math.max(q.z, l)))
+      if (fit < w0) wide = wide.map((v, i) => Math.max(SLIM[sort], Math.min(v, fit + Math.max(0, Math.abs(q.run[i] - q.s) - 2) * 0.3)))
+    }
+    pull(p, lo, near.filter((q) => q.off > 0.1 && q.far > at(wide, q) - 0.05 && q.far < at(wide, q) + far && miss(q, at(lo, q), q.far - at(wide, q), false)), PIN_MAP)
+    // 물가에서 끝나는 벽면은 물 바닥이 아니라 물 높이까지
+    p.forEach(([x, y], i) => {
+      const lv = shore[i] ? water.at(x + dir[i][0] * (wide[i] + 0.6), y + dir[i][1] * (wide[i] + 0.6)) : null
+      if (lv !== null) lo[i] = Math.max(lo[i], Math.min(lv - 0.05, hi[i]))
+    })
+    pinTop(p, dir, edge, hi, fixed)
     // ── 안쪽으로 꺾인 데서는 두 비탈이 골에서 만남: 아랫선이 다른 쪽 비탈을 넘지 않게 좁히고, 좁힌 만큼 덜 내려감
     const tight = p.map((q, i) => (wide[i] < 0.5 ? wide[i] : inward(p, q, dir[i], wide[i])))
     const foot = p.map((q, i): XY => [q[0] + dir[i][0] * tight[i], q[1] + dir[i][1] * tight[i]])
@@ -273,26 +312,49 @@ function wallPart(p: XY[], dir: XY[], far: number, hi: number[], lo: number[], z
 
 /** 벽 윗면(띠 폭 d)이 덮는 잰 자리에서 윗면 높이를 잰 값으로, 선을 따라 PIN m에 걸쳐 원래 높이로 돌아감 */
 const PIN = 20
-function pinTop(p: XY[], dir: XY[], d: number, hi: number[], fixed: { x: number; y: number; z: number }[]): void {
+/** 지도의 표고점은 그 둘레만 (둔치의 패인 자리 한 점이 도랑이 되지 않게) */
+const PIN_MAP = 8
+function pinTop(p: XY[], dir: XY[], d: number, hi: number[], fixed: Pin[]): void {
+  // 벽 앞(낮은 쪽)에 있는 점은 윗면이 덮지 않음
+  pull(p, hi, spotsBy(p, dir, fixed, d).filter((q) => q.off <= 0.1))
+}
+
+/** 선 둘레의 점: 가장 가까운 자리(i + t), 거리, 낮은 쪽으로 나간 거리(off), 선을 따라간 자리(s) */
+interface Near {
+  x: number
+  y: number
+  i: number
+  t: number
+  s: number
+  far: number
+  off: number
+  z: number
+  run: number[]
+}
+function spotsBy(p: XY[], dir: XY[], pts: Pin[], d: number): Near[] {
   const run = [0]
   for (let i = 1; i < p.length; i++) run.push(run[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]))
-  const pins = fixed.flatMap((q) => {
-    let best: { i: number; t: number; s: number; far: number; z: number } | null = null
+  return pts.flatMap((q) => {
+    let best: Near | null = null
     for (let i = 0; i + 1 < p.length; i++) {
-      const { d: far, t } = toSeg(q.x, q.y, p[i], p[i + 1])
+      const { d: far, t, raw } = toSeg(q.x, q.y, p[i], p[i + 1])
       const [dx, dy] = [q.x - lerp(p[i][0], p[i + 1][0], t), q.y - lerp(p[i][1], p[i + 1][1], t)]
-      // 벽 앞(낮은 쪽)에 있는 점은 윗면이 덮지 않음
-      if (far > d || dx * dir[i][0] + dy * dir[i][1] > 0.1) continue
-      if (!best || far < best.far) best = { i, t, s: lerp(run[i], run[i + 1], t), far, z: q.z }
+      // 선의 끝을 넘어간 점은 이 벽의 것이 아님
+      if (far > d || (i === 0 && raw < -0.05) || (i + 2 === p.length && raw > 1.05)) continue
+      if (!best || far < best.far) best = { x: q.x, y: q.y, i, t, s: lerp(run[i], run[i + 1], t), far, off: dx * dir[i][0] + dy * dir[i][1], z: q.z, run }
     }
     return best ? [best] : []
   })
+}
+
+/** 점마다 그 자리의 값(v)을 점의 높이로, 선을 따라 len m에 걸쳐 원래 값으로 돌아감 */
+function pull(p: XY[], v: number[], pins: Near[], len = PIN): void {
   if (!pins.length) return
   // 점과 점 사이에 낀 자리도 맞게 몇 번 되풀이
   for (let k = 0; k < 40; k++)
     for (const q of pins) {
-      const off = q.z - lerp(hi[q.i], hi[q.i + 1], q.t)
-      for (let i = 0; i < p.length; i++) hi[i] += off * Math.max(0, 1 - Math.abs(run[i] - q.s) / PIN)
+      const off = q.z - lerp(v[q.i], v[q.i + 1], q.t)
+      for (let i = 0; i < p.length; i++) v[i] += off * Math.max(0, 1 - Math.abs(q.run[i] - q.s) / len)
     }
 }
 
@@ -343,7 +405,7 @@ export function settleGround(t: ModelTerrain, runs: WallRun[], avoid: (k: number
   const rowOf = (y: number) => (y0 - y) / cell
 
   // 위쪽은 벽 위 높이보다 낮지 않게, 아래쪽은 벽 아래 높이보다 높지 않게, 벽면 안은 벽면 높이로
-  const near = cell * 1.45
+  const near = cell * REACH
   const above = new Map<number, { d: number; z: number }>()
   const below = new Map<number, { d: number; z: number }>()
   const inside = new Map<number, number>()

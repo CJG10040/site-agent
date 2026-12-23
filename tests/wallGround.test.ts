@@ -66,10 +66,47 @@ describe('벽면의 폭', () => {
 })
 
 describe('세울 벽 고르기', () => {
+  test('비탈은 지도의 물가를 넘지 않고, 물 바닥이 아니라 물 높이에서 끝남', () => {
+    const z = (_: number, y: number) => (y > 0 ? 3 : -1)
+    const pond = { on: (_: number, y: number) => y < -2.5, at: () => 0.4 }
+    const r = wallRuns([wall('제방', 3)], z, 2, free, [], [], pond)[0]
+    expect(width(r)).toBeLessThan(2.6)
+    expect(width(r)).toBeGreaterThan(2)
+    expect(r.lo[r.lo.length >> 1]).toBeCloseTo(0.35, 1)
+    expect(width(wallRuns([wall('제방', 3)], z, 2, free)[0])).toBeGreaterThan(5)
+  })
+
   test('단차가 있는 상단 선만, 겹쳐 그린 선은 한 번만', () => {
     const at = (y: number, kind = '옹벽', top = true) => wall(kind, 3, [[-20, y], [20, y]], top)
     expect(wallRuns([at(0), at(0.5)], step(3), 2, free).length).toBe(1)
     expect(wallRuns([at(0, '옹벽', false), at(30)], step(3), 2, free)).toEqual([])
+  })
+
+  test('옹벽에 붙은 제방: 둘 다 세움 (옹벽 아래로 비탈)', () => {
+    // 위 땅 3m → 옹벽 1m → 제방 2m
+    const z = (_: number, y: number) => (y > 0 ? 3 : y > -1 ? 2 : Math.max(0, 2 + (y + 1) / 2))
+    const at = (y: number, kind: string, h: number) => wall(kind, h, [[-20, y], [20, y]])
+    for (const order of [[at(0, '옹벽', 1), at(-1, '제방', 2)], [at(-1, '제방', 2), at(0, '옹벽', 1)]]) expect(wallRuns(order, z, 2, free).map((r) => r.sort).sort()).toEqual(['concrete', 'levee'])
+  })
+
+  test('벽 옆 표고점: 비탈 폭을 점에 맞춰 세우고, 윗선·아랫선 높이도 점의 높이로 (직접 잰 자리 둘레에서는 안 씀)', () => {
+    const w = [wall('제방', 3)]
+    const zAt = (_: number, y: number) => Math.max(0, Math.min(3, 1.5 + y / 2))
+    const on = (spots: { x: number; y: number; z: number }[], fixed: typeof spots = []) => {
+      const r = wallRuns(w, zAt, 2, free, fixed, spots)[0]
+      const i = r.top.reduce((b, p, k) => (Math.abs(p[0]) < Math.abs(r.top[b][0]) ? k : b), 0)
+      return { w: Math.hypot(r.top[i][0] - r.foot[i][0], r.top[i][1] - r.foot[i][1]), hi: r.hi[i], lo: r.lo[i] }
+    }
+    const was = on([])
+    expect(was.w).toBeGreaterThan(5)
+    // 윗선에서 3m 내려온 점이 이미 바닥 높이 → 비탈은 3m 안에서 끝남
+    const low = on([{ x: 0, y: -3, z: was.lo }])
+    expect(low.w).toBeLessThan(3.1)
+    expect(low.w).toBeGreaterThan(2.5)
+    // 윗선 뒤 1m의 점 → 윗선 높이
+    expect(on([{ x: 0, y: 1, z: was.hi - 0.6 }]).hi).toBeCloseTo(was.hi - 0.6, 1)
+    // 직접 잰 자리가 가까우면 지도의 점은 안 봄
+    expect(on([{ x: 0, y: -3, z: was.lo }], [{ x: 4, y: 12, z: 3 }]).w).toBeCloseTo(was.w, 1)
   })
 
   // 2026-12-23 사용자: "이렇게 큰 제방이 도시 안에도 많다"
