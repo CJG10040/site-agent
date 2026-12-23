@@ -13,6 +13,7 @@
   .stepper,
   .banner,
   .preview-banner,
+  .update-banner,
   .no-print,
   .dialog-backdrop {
     display: none !important;

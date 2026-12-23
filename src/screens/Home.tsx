@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { deleteProject, listProjects, putProject, type ProjectSummary } from '../model/db'
+import { backupState } from '../lib/backup'
+import { deleteProject, listProjects, onProjectSaved, putProject, type ProjectSummary } from '../model/db'
 import { createProject } from '../model/project'
 import { importProjectFile } from '../model/transfer'
 
@@ -30,6 +31,16 @@ export default function Home({ onOpen }: Props) {
 
   useEffect(() => {
     void refresh()
+    // 다른 창에서 고치거나 지우면 목록도 (글을 치는 동안 자꾸 읽지 않게 1초 모아서)
+    let timer = 0
+    const off = onProjectSaved(() => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => void refresh(), 1000)
+    })
+    return () => {
+      off()
+      window.clearTimeout(timer)
+    }
   }, [refresh])
 
   const create = async () => {
@@ -107,7 +118,11 @@ export default function Home({ onOpen }: Props) {
                 <span className="project-meta">
                   {it.address || '대지 미지정'} · 확인된 사실 {it.factCount}개 · 관찰 {it.observationCount}개 · 수정 {when(it.updatedAt)}
                 </span>
-                {!it.lastExportedAt && <span className="badge warn">파일로 내보낸 적 없음</span>}
+                {!it.lastExportedAt ? (
+                  <span className="badge warn">파일로 내보낸 적 없음</span>
+                ) : (
+                  backupState(it).due && <span className="badge warn">내보낸 지 {backupState(it).days}일 · 그 뒤 고침</span>
+                )}
               </button>
               <button type="button" className="btn ghost danger small" onClick={() => void remove(it)}>
                 삭제

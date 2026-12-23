@@ -136,8 +136,14 @@
   color: var(--accent-text);
 }
 
-.update-banner .btn {
+.update-banner > .btn,
+.update-banner .banner-actions {
   margin-left: auto;
+}
+
+.update-banner .banner-actions {
+  display: flex;
+  gap: 6px;
 }
 
 .screen-error {

@@ -1,9 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type ComponentType } from 'react'
 import { Monitor, Moon, Sun } from 'lucide-react'
+import BackupBanner from './components/BackupBanner'
 import Stepper from './components/Stepper'
 import PreviewBanner from './components/PreviewBanner'
 import ScreenErrorBoundary from './components/ScreenErrorBoundary'
 import UpdateBanner from './components/UpdateBanner'
+import { askKeepStorage, backupState } from './lib/backup'
 import { useHashRoute } from './lib/hashRoute'
 import { THEME_LABEL, useTheme } from './lib/theme'
 import { downloadBlob, nowIso } from './model/project'
@@ -100,6 +102,7 @@ const SAVE_LABEL: Record<SaveState, string> = {
   idle: '',
   saving: '저장 중…',
   saved: '브라우저에 저장됨',
+  synced: '다른 창과 맞춤',
   error: '저장 실패',
 }
 
@@ -126,6 +129,12 @@ export default function App() {
   useEffect(() => {
     if (project) void import('./lib/warmup').then((m) => m.warmProject(project))
   }, [project])
+
+  // 저장 공간이 모자랄 때 브라우저가 프로젝트를 스스로 지우지 않게 부탁 (2026-12-23)
+  const opened = !!project
+  useEffect(() => {
+    if (opened) void askKeepStorage()
+  }, [opened])
 
   const go = useCallback(
     (step: StepId) => {
@@ -197,7 +206,11 @@ export default function App() {
               title="프로젝트를 사진까지 파일 하나로 저장 (다른 기기로 옮기거나 백업)"
             >
               {exporting ? '내보내는 중…' : '내보내기'}
-              {!project.lastExportedAt && <span className="dot-warn" aria-label="내보낸 적 없음" />}
+              {!project.lastExportedAt ? (
+                <span className="dot-warn" aria-label="내보낸 적 없음" />
+              ) : (
+                backupState(project).due && <span className="dot-warn" aria-label="내보낸 뒤 고친 것이 있음" />
+              )}
             </button>
           )}
           {project && <span className="topbar-sep" aria-hidden="true" />}
@@ -218,6 +231,8 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {project && <BackupBanner key={project.id} project={project} busy={exporting} onExport={() => void doExport()} />}
 
       {storageBlocked && (
         <div className="banner">이 브라우저에서는 설정 저장이 막혀 있어 새로고침하면 인증키가 사라집니다. (사생활 보호 모드 등)</div>
