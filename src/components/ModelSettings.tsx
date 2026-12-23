@@ -1,10 +1,11 @@
 // ⑩ 3D 모형 '모형 설정' 판 (2026-12-22 화면 정리, 사용자 결정: 가끔 쓰는 설정은 옆에서 열리는 판에).
-// 렌더링 모델: 내 대지 · 항목 켜고 끄기 · 렌더 재질 · 어림 치수 / 콘타 모형: 재료 판 · 도로 · 어림 치수.
-// 늘 보는 범위·디테일 단계, 축척·두께·크기는 작업대 왼쪽 칸에 남아 있음.
+// 렌더링 모델: 내 대지 · 항목 켜고 끄기 · 부분별 면 품질 · 렌더 재질 · 어림 치수 / 콘타 모형: 재료 판 · 도로 · 어림 치수.
+// 늘 보는 범위·디테일 단계·면 품질, 축척·두께·크기는 작업대 왼쪽 칸에 남아 있음.
 
 import { ROAD_MODE_LABEL, ROAD_MODE_NOTE } from '../export/contourJob'
 import type { ModelDims } from '../export/modelDims'
 import { LEVELS, MODEL_ITEMS } from '../export/modelItems'
+import { QUALITIES, QUALITY_PARTS, qualityLabel, qualityNote, qualityOf, withPart } from '../export/modelQuality'
 import { MATERIAL_STYLES } from '../export/renderMaterials'
 import { changedContour, changedDimLabels, changedRender } from '../model/modelSettingsDiff'
 import type { ContourSettings, RenderModelSettings } from '../model/types'
@@ -28,6 +29,10 @@ interface RenderProps {
   /** 만든 모형의 항목마다 개수 (만들기 전이면 null) */
   counts: Record<string, number> | null
   hasKey: boolean
+  /** 모형 반경 (m) */
+  half: number
+  /** 수치지도·실측이 있어 땅을 잘게 나눌 수 있음 */
+  fine: boolean
   /** 내려받는 중 */
   disabled: boolean
   /** 무늬 이미지 ZIP — 지금 받을 수 없으면 null */
@@ -36,7 +41,7 @@ interface RenderProps {
   onDims: (d: Partial<ModelDims>) => void
 }
 
-export function RenderSettings({ rs, onChange, counts, hasKey, disabled, onTextures, dims, onDims }: RenderProps) {
+export function RenderSettings({ rs, onChange, counts, hasKey, half, fine, disabled, onTextures, dims, onDims }: RenderProps) {
   const material = rs.material ?? 'tex'
   const canAerial = hasKey && material !== 'none'
   const aerialOn = !!rs.aerial && canAerial
@@ -44,7 +49,7 @@ export function RenderSettings({ rs, onChange, counts, hasKey, disabled, onTextu
   return (
     <>
       <p className="muted small">
-        내 대지·항목·어림 치수는 <strong>'모형 생성'</strong>을 눌러야 모형에 들어가고, 재질은 내려받을 때 들어갑니다.
+        내 대지·항목·품질·어림 치수는 <strong>'모형 생성'</strong>을 눌러야 모형에 들어가고, 재질은 내려받을 때 들어갑니다.
       </p>
       <SideGroup id="model:site" title="내 대지" changed={ch.site} note="자료 높이 그대로">
         {() => (
@@ -85,6 +90,30 @@ export function RenderSettings({ rs, onChange, counts, hasKey, disabled, onTextu
               </div>
             ))}
             <p className="muted small">가로수·정류장·차선 같은 것은 1:1,000 수치지도·정밀도로지도를 올렸을 때 들어갑니다.</p>
+          </>
+        )}
+      </SideGroup>
+      <SideGroup id="model:quality" title="부분별 면 품질" changed={ch.quality} note={`모두 ${qualityLabel(rs.quality ?? 'normal')}`}>
+        {() => (
+          <>
+            {QUALITY_PARTS.map((p) => {
+              const q = qualityOf(rs)[p.id]
+              return (
+                <div key={p.id} className="model-item-group">
+                  <span className="label small">
+                    {p.label} <span className="muted">— {qualityNote(p.id, q, half, fine)}</span>
+                  </span>
+                  <div className="segmented small" role="radiogroup" aria-label={`${p.label} 품질`}>
+                    {QUALITIES.map((x) => (
+                      <button key={x.id} type="button" role="radio" aria-checked={q === x.id} className={q === x.id ? 'on' : ''} disabled={disabled || (p.id === 'ground' && !fine)} onClick={() => onChange(withPart(rs, p.id, x.id))}>
+                        {x.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
+            <p className="muted small model-item-group">왼쪽 '면 품질'을 바꾸면 세 부분이 모두 그 단계로 돌아갑니다. 파일 크기는 땅이 가장 많이 좌우하고, 나무는 블록이라 거의 늘지 않습니다.</p>
           </>
         )}
       </SideGroup>

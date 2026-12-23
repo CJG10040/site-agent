@@ -4,6 +4,7 @@
 import { DEFAULT_CONTOUR, ROAD_MODE_LABEL } from '../export/contourJob'
 import { changedDims, DIM_DEFS, dimsOf, type DimGroup } from '../export/modelDims'
 import { itemsOfLevel, MODEL_ITEMS } from '../export/modelItems'
+import { QUALITY_PARTS, qualityLabel, qualityOf } from '../export/modelQuality'
 import { MATERIAL_STYLES } from '../export/renderMaterials'
 import { DEFAULT_TREES, treeSettingsOf } from '../export/trees'
 import { DEFAULT_ROOF_R } from './applyRoofs'
@@ -11,14 +12,15 @@ import type { ContourSettings, Project, RenderModelSettings } from './types'
 
 const pick = (list: [boolean, string][]) => list.filter(([on]) => on).map(([, label]) => label)
 
-/** 렌더링 모델: 내 대지, 디테일 단계에서 따로 켜고 끈 항목, 렌더 재질 (항공사진은 키가 있어야 들어가므로 없으면 세지 않음) */
-export function changedRender(r: RenderModelSettings, hasKey = true): { site: string[]; items: string[]; material: string[] } {
+/** 렌더링 모델: 내 대지, 디테일 단계에서 따로 켜고 끈 항목, 면 품질 단계와 다르게 고른 부분, 렌더 재질 (항공사진은 키가 있어야 들어가므로 없으면 세지 않음) */
+export function changedRender(r: RenderModelSettings, hasKey = true): { site: string[]; items: string[]; quality: string[]; material: string[] } {
   const base = new Set<string>(itemsOfLevel(r.level))
   const on = new Set(r.items)
   const material = r.material ?? 'tex'
   return {
     site: pick([[!!r.siteFlat, '대지 평평하게']]),
     items: MODEL_ITEMS.filter((it) => base.has(it.id) !== on.has(it.id)).map((it) => `${it.label} ${on.has(it.id) ? '켬' : '끔'}`),
+    quality: QUALITY_PARTS.filter((p) => qualityOf(r)[p.id] !== (r.quality ?? 'normal')).map((p) => `${p.label} ${qualityLabel(qualityOf(r)[p.id])}`),
     material: pick([
       [material !== 'tex', MATERIAL_STYLES.find((s) => s.id === material)?.label ?? material],
       [!!r.aerial && hasKey && material !== 'none', '항공사진'],

@@ -185,6 +185,10 @@ export type SourceId = '1000' | '5000' | 'hd' | 'vworld' | 'off'
 
 export type RenderLevel = 'light' | 'normal' | 'detail'
 
+/** 면을 얼마나 곱게 나눌지 (export/modelQuality.ts) */
+export type MeshQuality = 'normal' | 'high' | 'max'
+export type QualityPart = 'ground' | 'road' | 'tree'
+
 /** 15-C 렌더링 모델 설정: 단계 + 켠 항목 (단계를 고르면 그 단계의 항목으로 바뀜) */
 export interface RenderModelSettings {
   level: RenderLevel
@@ -197,6 +201,10 @@ export interface RenderModelSettings {
   aerial?: boolean
   /** 내 대지를 가장 낮은 땅 높이로 평평하게 (2026-12-23, 처음 꺼짐 — 바닥이 높이 0) */
   siteFlat?: boolean
+  /** 면 품질 단계 (2026-12-23) — 없으면 보통 */
+  quality?: MeshQuality
+  /** 단계와 다르게 따로 고른 부분 (단계를 바꾸면 비움) */
+  qualityBy?: Partial<Record<QualityPart, MeshQuality>>
 }
 
 /** 15-B 콘타 모형 도로 처리: 새김선 / 따로 자른 조각(얇은 재료) / 파내기(한 판 내려앉힘) */

@@ -460,8 +460,8 @@ export function buildTrees(d: ModelData, f: (p: Position) => XY, inv: (p: XY) =>
 
 // ───────────────────────── 모양 (블록 하나 = 높이 10m 나무, 놓을 때 h/10 배) ─────────────────────────
 
-/** 정이십면체 한 번 나눔 (42점·80면) — 반지름 1 */
-function icosphere(): { v: number[][]; f: number[][] } {
+/** 정이십면체를 times번 나눔 (한 번 = 42점·80면, 두 번 = 320면) — 반지름 1 */
+function icosphere(times: number): { v: number[][]; f: number[][] } {
   const t = (1 + Math.sqrt(5)) / 2
   let v = [
     [-1, t, 0],
@@ -484,28 +484,31 @@ function icosphere(): { v: number[][]; f: number[][] } {
     [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
     [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
   ]
-  const mid = new Map<string, number>()
-  const m = (a: number, b: number) => {
-    const k = a < b ? `${a},${b}` : `${b},${a}`
-    const got = mid.get(k)
-    if (got !== undefined) return got
-    const p = [(v[a][0] + v[b][0]) / 2, (v[a][1] + v[b][1]) / 2, (v[a][2] + v[b][2]) / 2]
-    const L = Math.hypot(p[0], p[1], p[2])
-    v = [...v, [p[0] / L, p[1] / L, p[2] / L]]
-    mid.set(k, v.length - 1)
-    return v.length - 1
+  for (let k = 0; k < times; k++) {
+    const mid = new Map<string, number>()
+    const m = (a: number, b: number) => {
+      const k = a < b ? `${a},${b}` : `${b},${a}`
+      const got = mid.get(k)
+      if (got !== undefined) return got
+      const p = [(v[a][0] + v[b][0]) / 2, (v[a][1] + v[b][1]) / 2, (v[a][2] + v[b][2]) / 2]
+      const L = Math.hypot(p[0], p[1], p[2])
+      v = [...v, [p[0] / L, p[1] / L, p[2] / L]]
+      mid.set(k, v.length - 1)
+      return v.length - 1
+    }
+    const nf: number[][] = []
+    for (const [a, b, c] of f) {
+      const ab = m(a, b)
+      const bc = m(b, c)
+      const ca = m(c, a)
+      nf.push([a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca])
+    }
+    f = nf
   }
-  const nf: number[][] = []
-  for (const [a, b, c] of f) {
-    const ab = m(a, b)
-    const bc = m(b, c)
-    const ca = m(c, a)
-    nf.push([a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca])
-  }
-  f = nf
   return { v, f }
 }
-const ICO = icosphere()
+const ICO = new Map<number, ReturnType<typeof icosphere>>()
+const icoOf = (times: number) => ICO.get(times) ?? ICO.set(times, icosphere(times)).get(times)!
 
 /** 모양별 수관 (높이 10m 나무): 가운데 높이·가로 반지름·세로 반지름, 줄기 위 끝 */
 export const SHAPE_DIMS: Record<TreeShape, { cz: number; rx: number; rz: number; trunkTop: number; trunkR: number }> = {
@@ -514,8 +517,9 @@ export const SHAPE_DIMS: Record<TreeShape, { cz: number; rx: number; rz: number;
   round: { cz: 6.6, rx: 3.0, rz: 3.0, trunkTop: 4.2, trunkR: 0.17 },
 }
 
-/** 높이 10m 나무의 수관·줄기 삼각형 (x, y, z 아홉 개씩). cone은 위로 갈수록 좁게 */
-export function treeShapeTris(shape: TreeShape): { crown: number[]; trunk: number[] } {
+/** 높이 10m 나무의 수관·줄기 삼각형 (x, y, z 아홉 개씩). cone은 위로 갈수록 좁게.
+ * @param times 수관을 나눈 횟수 (면 품질 — modelQuality.TREE_SPLIT) */
+export function treeShapeTris(shape: TreeShape, times = 1): { crown: number[]; trunk: number[] } {
   const d = SHAPE_DIMS[shape]
   const crown: number[] = []
   const P = (p: number[]) => {
@@ -523,9 +527,10 @@ export function treeShapeTris(shape: TreeShape): { crown: number[]; trunk: numbe
     if (shape === 'cone') r = d.rx * (1 - 0.55 * Math.max(0, p[2])) // 위쪽 반은 좁아짐
     return [p[0] * r, p[1] * r, d.cz + p[2] * d.rz]
   }
-  for (const [a, b, c] of ICO.f) crown.push(...P(ICO.v[a]), ...P(ICO.v[b]), ...P(ICO.v[c]))
+  const ico = icoOf(times)
+  for (const [a, b, c] of ico.f) crown.push(...P(ico.v[a]), ...P(ico.v[b]), ...P(ico.v[c]))
   const trunk: number[] = []
-  const k = 6
+  const k = 6 * times
   const top = d.cz - d.rz * 0.3
   for (let i = 0; i < k; i++) {
     const a0 = (i / k) * Math.PI * 2

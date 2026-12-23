@@ -34,6 +34,7 @@ export const RAIL_HEAD = 0.17
 export const RAIL_GAUGE = 1.435
 export const ROOF_THICK = 0.3
 import { shapeGround } from './groundShape'
+import type { Quality } from './modelQuality'
 import { DIM_DEFS, dimsOf, modelBldHeight, TREE_DIM, type ModelDims } from './modelDims'
 import { hangLoose, type Loose, type Pole } from './signPoles'
 import { groundZ, waterAtFn, type GroundData, type WaterData } from './samplers'
@@ -210,6 +211,8 @@ export interface SiteModel {
   samp: { ground: GroundData | null; water: WaterData | null; z0: number; decks: Deck[] }
   /** 땅에 얹는 면의 삼각형 수 (예상 파일 크기용, 모형 일꾼이 셈 — modelSize.ts). 없으면 그때 셈 */
   drapeCounts?: DrapeCounts
+  /** 면 품질 (modelQuality.ts) — 없으면 모두 보통 */
+  quality?: Quality
 }
 
 export interface ModelRail {

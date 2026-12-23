@@ -1,6 +1,7 @@
 // 모형 만들기 공통 (15-A 작업대 · 15-B 콘타): 지형 격자 고르기 + 대지 모형(일꾼) + 물체 수·예상 크기.
 
 import { railTieCount } from './railMesh'
+import { groundCell, type Quality } from './modelQuality'
 import { bytesOf, sizeCountsOf } from './modelSize'
 import type { MaterialStyle } from './renderMaterials'
 import type { DiagramData } from '../diagrams/data'
@@ -45,15 +46,15 @@ export function defaultHalfIn(r: { min: number; max: number }): number {
 export async function buildModelFor(
   data: DiagramData,
   half: number,
-  opts: { dims?: Partial<Record<string, number>> | null; siteFlat?: boolean; envelope?: SiteModel['envelope']; signal?: AbortSignal; onStep?: (label: string) => void; sizes?: boolean } = {},
+  opts: { dims?: Partial<Record<string, number>> | null; siteFlat?: boolean; quality?: Quality; envelope?: SiteModel['envelope']; signal?: AbortSignal; onStep?: (label: string) => void; sizes?: boolean } = {},
 ): Promise<SiteModel> {
   opts.onStep?.('지형 격자 준비')
   let grid: TerrainGrid | null
   if (data.ngii || data.survey) {
     // 2m 지형 격자(일꾼)와 바탕 지형을 함께 받음 (잰 높이는 모형 칸에서 땅을 다듬은 뒤에 맞춤 — siteModel)
     const [fine, base] = await Promise.all([siteFineAsync(data), terrainAround(data.center[0], data.center[1], data.R).catch(() => null)])
-    // 칸: 반경 300m까지 2m · 600m까지 4m · 1km까지 5m · 그보다 넓으면 10m (반경 3km에서 지형 면이 수백 MB가 되지 않게)
-    grid = compositeGrid(base, fine, data.center, half + 20, half <= 300 ? 2 : half <= 600 ? 4 : half <= 1000 ? 5 : 10)
+    // 칸: 보통이면 반경 300m까지 2m · 600m까지 4m · 1km까지 5m · 그보다 넓으면 10m, 품질을 올리면 더 잘게 (modelQuality.ts)
+    grid = compositeGrid(base, fine, data.center, half + 20, groundCell(half, opts.quality?.ground))
   } else {
     // 수치지도가 없으면 공개 지형 (예전엔 buildSiteModel 안에서 같은 값으로 받음 — 일꾼은 타일을 받지 않아 여기서)
     grid = await terrainAround(data.center[0], data.center[1], data.R).catch(() => null)
@@ -116,6 +117,7 @@ export function modelStats(m: SiteModel, material: MaterialStyle = 'none'): Mode
     { label: '차선', n: m.lanes.length, unit: `줄 (점선 조각 포함 ${lanePieces})` },
     { label: '노면표시', n: m.marks.length + m.arrows.length, unit: '개 (화살표는 조각 수)' },
   ].filter((r) => r.n > 0)
-  const warn = mb > 60 ? `파일이 약 ${Math.round(mb)}MB로 커서 라이노가 느릴 수 있습니다 — 범위를 줄이세요` : objects > 40000 ? `물체가 ${objects.toLocaleString('ko-KR')}개로 많습니다 — 범위를 줄이세요` : null
+  const q = m.quality
+  const warn = mb > 60 ? `파일이 약 ${Math.round(mb)}MB로 커서 라이노가 느릴 수 있습니다 — ${q && Object.values(q).some((v) => v !== 'normal') ? '면 품질을 낮추거나 ' : ''}범위를 줄이세요` : objects > 40000 ? `물체가 ${objects.toLocaleString('ko-KR')}개로 많습니다 — 범위를 줄이세요` : null
   return { objects, mb, rows, warn }
 }

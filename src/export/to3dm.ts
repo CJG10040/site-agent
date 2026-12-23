@@ -5,7 +5,7 @@
 import type { RhinoModule } from 'rhino3dm'
 import wasmUrl from 'rhino3dm/rhino3dm.wasm?url'
 import wasm64Url from 'rhino3dm/wasm64/rhino3dm.wasm?url'
-import { DECK_OPTS, groundOpts, lightMesh, rimOf, SINK, THIN, type LightOpts } from './lightMesh'
+import { deckOpts, groundOpts, lightMesh, rimOf, SINK, THIN, type LightOpts } from './lightMesh'
 import { dashesOf, densify, modelNotes, offsetLine, type Poly, type SiteModel, type XY } from './siteModel'
 import { gableGeometry, parapetGeometry, ROOF_LABEL } from './roofs'
 import { SHAPE_LABEL, SRC_LABEL, treeShapeTris, type TreeShape, type TreeSrc } from './trees'
@@ -14,6 +14,7 @@ import type { AerialTex } from './aerialTexture'
 import { LAYER_MAT, MATERIAL_STYLES, materialSet, RENDER_HELP, TEX_FILE, texPath, texturesOf, type MaterialStyle, type MatId } from './renderMaterials'
 import { textureJpeg } from './textures'
 import { belowAtFn, deckZ, lineZ, markZ, pieceZ, railZ, underRoadZ } from './bridges'
+import { TREE_SPLIT } from './modelQuality'
 import { deckTris } from './bridgeMesh'
 import { BANK_LIFT, gridTris } from './drape'
 import { railTieTris, railTris, slabTris } from './railMesh'
@@ -853,11 +854,11 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     addRaised(m.walks, 'walk', '인도 (15cm 단차)')
     for (const o of m.roadsOnDeck) {
       Z = (x, y) => deckZ(o.deck, x, y)
-      drapedMesh([o.poly], 'roadSurf', `도로 면 (${o.deck.name || o.deck.sub} 위)`, 0.08, DECK_OPTS)
+      drapedMesh([o.poly], 'roadSurf', `도로 면 (${o.deck.name || o.deck.sub} 위)`, 0.08, deckOpts(m))
     }
     for (const o of m.walksOnDeck) {
       Z = (x, y) => deckZ(o.deck, x, y)
-      addRaised([o.poly], 'walk', `인도 (${o.deck.name || o.deck.sub} 위)`, DECK_OPTS)
+      addRaised([o.poly], 'walk', `인도 (${o.deck.name || o.deck.sub} 위)`, deckOpts(m))
     }
     Z = m.roadAt
     for (const r of m.roadCenters) addPolyline(draped(r.pts, false, 0.12), 'roadCenter', r.width ? `폭 ${r.width}m` : '폭 모름')
@@ -881,7 +882,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     // 다리·고가: 상판·교각 + 난간
     if (m.decks.length) await step('다리·고가', 0.52)
     for (const d of m.decks) {
-      const g = deckTris(d, m.zAt)
+      const g = deckTris(d, m.zAt, deckOpts(m))
       const label = [d.name, d.sub].filter(Boolean).join(' ')
       const user: Record<string, string> = { 종류: d.sub, '길이(m)': (2 * d.L).toFixed(1), '폭(m)': (2 * d.W).toFixed(1), '상판 높이(m, 어림)': `${d.zTop(d.c[0] - d.u[0] * d.L, d.c[1] - d.u[1] * d.L).toFixed(1)} → ${d.zTop(d.c[0], d.c[1]).toFixed(1)} → ${d.zTop(d.c[0] + d.u[0] * d.L, d.c[1] + d.u[1] * d.L).toFixed(1)}` }
       if (d.name) user['이름'] = d.name
@@ -1052,7 +1053,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       const blockIds = new Map<TreeShape, string>()
       for (const shape of ['cone', 'broad', 'round'] as TreeShape[]) {
         if (!m.trees.some((t) => t.shape === shape)) continue
-        const { crown, trunk } = treeShapeTris(shape)
+        const { crown, trunk } = treeShapeTris(shape, TREE_SPLIT[m.quality?.tree ?? 'normal'])
         const cm = newMesh()
         addTris(cm, crown)
         const tm = newMesh()

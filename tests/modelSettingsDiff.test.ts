@@ -23,6 +23,12 @@ describe('기본값과 다르게 바꾼 ⑩ 모형 설정', () => {
     expect(changedRender({ level: 'light', items }).items).toEqual(['건물 매스 끔', '등고선 켬'])
   })
 
+  it('면 품질은 단계와 다르게 고른 부분만', () => {
+    const base = { level: 'detail' as const, items: itemsOfLevel('detail') }
+    expect(changedRender({ ...base, quality: 'max' }).quality).toEqual([])
+    expect(changedRender({ ...base, quality: 'max', qualityBy: { road: 'normal' } }).quality).toEqual(['도로·인도·다리 면 보통'])
+  })
+
   it('대지 평평하게 (처음 꺼짐)', () => {
     const base = { level: 'detail' as const, items: itemsOfLevel('detail') }
     expect(changedRender({ ...base, siteFlat: false }).site).toEqual([])
