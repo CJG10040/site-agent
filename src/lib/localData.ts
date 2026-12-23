@@ -4,6 +4,8 @@
 
 import { useEffect, useState } from 'react'
 import { getKv, putKv, deleteKv } from '../model/db'
+import { realKv } from '../model/realSite'
+import { PREVIEW_PR } from './previewMode'
 import { sheets1000Around, sheetsAround } from './mapSheet'
 import { setLocalTerrain } from './terrain'
 import { clearTerrainAnalysis } from './terrainSite'
@@ -200,7 +202,9 @@ async function rescan(): Promise<void> {
 /** 앱을 열 때: 저장한 폴더가 있고 허락이 살아 있으면 훑음 (묻지 않음) */
 export async function initLocalData(): Promise<void> {
   if (!folderSupported) return
-  const h = await getKv<FsDir>(KEY)
+  // 미리보기: 따로 연결하거나 끊은 적이 없으면 실제 사이트에 연결한 폴더를 그대로 (2026-12-23 — 폴더가 없으면 모형이 정식 사이트와 달랐음)
+  const own = await getKv<FsDir | null>(KEY)
+  const h = own === undefined && PREVIEW_PR ? await realKv<FsDir>(KEY) : own
   if (!h) return
   handle = h
   try {
@@ -244,7 +248,9 @@ export async function rescanFolder(): Promise<void> {
 
 export async function disconnectFolder(): Promise<void> {
   handle = null
-  await deleteKv(KEY)
+  // 미리보기에서 끊은 것은 적어 둠 (지우기만 하면 실제 사이트 폴더를 다시 씀)
+  if (PREVIEW_PR) await putKv(KEY, null)
+  else await deleteKv(KEY)
   applyTerrain(null)
   set({ state: 'none', index: null, message: null })
 }

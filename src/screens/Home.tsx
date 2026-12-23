@@ -3,6 +3,8 @@ import { backupState } from '../lib/backup'
 import { deleteProject, listProjects, onProjectSaved, putProject, type ProjectSummary } from '../model/db'
 import { createProject } from '../model/project'
 import { importProjectFile } from '../model/transfer'
+import { PREVIEW_PR } from '../lib/previewMode'
+import type { RealProject } from '../model/realSite'
 
 interface Props {
   onOpen: (id: string) => void
@@ -18,6 +20,12 @@ export default function Home({ onOpen }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  /** 미리보기에서만: 실제 사이트의 프로젝트 (읽기만) */
+  const [real, setReal] = useState<RealProject[]>([])
+  const [copying, setCopying] = useState(false)
+  useEffect(() => {
+    if (PREVIEW_PR) void import('../model/realSite').then((m) => m.listRealProjects()).then(setReal)
+  }, [])
 
   const refresh = useCallback(async () => {
     try {
@@ -63,6 +71,21 @@ export default function Home({ onOpen }: Props) {
       await refresh()
     } catch (e) {
       setMessage(e instanceof Error ? e.message : '가져오지 못했습니다.')
+    }
+  }
+
+  const copyReal = async (item: RealProject) => {
+    setMessage(null)
+    setCopying(true)
+    try {
+      const { copyRealProject } = await import('../model/realSite')
+      const name = await copyRealProject(item.id, () => window.confirm(`"${item.name}"이(가) 미리보기에 이미 있습니다.\n미리보기에서 고친 것을 버리고 실제 사이트의 지금 모습으로 바꿀까요?`))
+      if (name) setMessage(`실제 사이트의 "${name}"을(를) 미리보기로 복사했습니다. 여기서 고쳐도 실제 사이트 것은 그대로입니다.`)
+      await refresh()
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : '가져오지 못했습니다.')
+    } finally {
+      setCopying(false)
     }
   }
 
@@ -130,6 +153,26 @@ export default function Home({ onOpen }: Props) {
             </li>
           ))}
         </ul>
+
+        {real.length > 0 && (
+          <div className="home-real">
+            <h3>실제 사이트의 프로젝트</h3>
+            <p className="muted">복사해서 써 보세요. 여기서 고쳐도 실제 사이트 것은 그대로입니다.</p>
+            <ul>
+              {real.map((it) => (
+                <li key={it.id} className="project-row">
+                  <div className="project-open still">
+                    <span className="project-name">{it.name}</span>
+                    <span className="project-meta">수정 {when(it.updatedAt)}</span>
+                  </div>
+                  <button type="button" className="btn small" disabled={copying} onClick={() => void copyReal(it)}>
+                    {copying ? '복사하는 중…' : '미리보기로 복사'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
     </div>
   )

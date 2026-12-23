@@ -23,6 +23,7 @@ import { lawCtxOf } from '../law/envelopeData'
 import type { Project } from '../model/types'
 import { HD_READER_V } from '../sources/hdMap'
 import { NGII_READER_V } from '../sources/ngiiMap'
+import { regrantFolder, useLocalData } from '../lib/localData'
 import { pickState, pickText } from '../model/sourcePick'
 import type { ApiKeys } from '../sources/keys'
 import type { VWorldConfig } from '../sources/vworld'
@@ -62,6 +63,7 @@ export default function ModelStep({ project, update, config, keys, onGoData, onG
 
   /** 옆 판에 숨은 '수치지도 올리기'가 하는 일 (자료 폴더에서 스스로 넣기 등) */
   const [ngii, setNgii] = useState<NgiiStatus>({ busy: null, msg: null, todo: null })
+  const folder = useLocalData()
   const ch = changedSources(project)
   const chN = ch.roof.length + ch.trees.length
   const designN = (project.designs ?? []).length
@@ -95,6 +97,22 @@ export default function ModelStep({ project, update, config, keys, onGoData, onG
             <button type="button" className="link-btn" onClick={onGoData}>
               ④ 공간정보 수집
             </button>
+          </p>
+        </div>
+      )}
+      {folder.state === 'prompt' && (
+        <div className="notice">
+          <p>내 PC 자료 폴더의 허락이 풀렸습니다. 다시 허락하면 대지에 걸친 수치지도로 모형을 만듭니다.</p>
+          <button type="button" className="btn small" onClick={() => void regrantFolder()}>
+            자료 폴더 다시 허락
+          </button>
+        </div>
+      )}
+      {project.collectedAt && !sheets.length && !ngii.busy && folder.state !== 'prompt' && folder.state !== 'scanning' && (
+        <div className="notice">
+          <p>
+            수치지도 없이 만드는 <strong>어림 모형</strong>입니다 — {folder.index?.dem ? '' : '땅은 30m 간격 공개 지형이고, '}도로 폭·물가·다리는 짐작한 값이라 실제와 다를 수 있습니다.{' '}
+            <OpenSide id="sources">수치지도 넣기</OpenSide>
           </p>
         </div>
       )}
