@@ -240,11 +240,16 @@ describe('돌 무늬와 윗머리', () => {
 
 describe('모형에서', () => {
   // 잔디 둔치에 선 석축: 위 공원과 아래 둔치 사이
-  const model = async (kind: string): Promise<SiteModel> => {
+  const model = async (kind: string, bridge = false): Promise<SiteModel> => {
     const d = buildDiagramData(fakeSiteProject()) as DiagramData
     const line = (pts: XY[]) => ({ type: 'LineString' as const, coordinates: pts.map(([x, y]) => ll(x, y)) })
     const n = fakeNgii({ contours: [{ pts: [[-300, 62], [300, 62]], z: 13 }, { pts: [[-300, 58], [300, 58]], z: 10 }], spots: [{ x: 0, y: 150, z: 13 }, { x: 0, y: -100, z: 10 }], scale: 1000 })
     n.walls = [{ geom: line([[-60, 60], [60, 60]]), kind, h: 3, top: true }] as typeof n.walls
+    if (bridge) {
+      const over = { type: 'Polygon' as const, coordinates: [[ll(-6, 30), ll(6, 30), ll(6, 95), ll(-6, 95), ll(-6, 30)]] }
+      n.roads = [over]
+      n.bridges = [{ geom: over, name: '시험고가', kind: '고가차도', length: 65, width: 12, height: null, deck: 'overpass', river: '' }] as unknown as typeof n.bridges
+    }
     const parks = [{ name: '시험 공원', extra: {}, geom: { type: 'Polygon', coordinates: [[ll(-50, 40), ll(50, 40), ll(50, 80), ll(-50, 80), ll(-50, 40)]] } }]
     return buildSiteModel(modelDataOf({ ...d, buildings: [], parks, ngii: n } as unknown as DiagramData), 200, { grid: fineTerrain(n, CENTER, 220) })
   }
@@ -280,6 +285,13 @@ describe('모형에서', () => {
     expect(on).toBe(0)
     // 벽 위와 아래 땅에는 잔디가 그대로
     for (const y of [70, 50]) expect(m.parks.some((p) => p.polys.some((q) => inPoly([0, y], q))), `y ${y}`).toBe(true)
+  })
+
+  test('머리 위로 다리가 지나가도 벽면 폭은 그대로 (다리 도로를 벽 아래 차도로 보지 않음)', async () => {
+    const at = (m: SiteModel) => [-15, 0, 15].map((x) => m.zAt(x, 59.6))
+    const [no, yes] = [at(await model('석축')), at(await model('석축', true))]
+    // 벽면 한가운데쯤: 수직으로 좁아졌다면 이미 아래 땅 높이
+    for (let i = 0; i < 3; i++) expect(Math.abs(yes[i] - no[i]), `${i}`).toBeLessThan(0.3)
   })
 
   test('강에서 먼 제방은 벽면도 잔디 비탈도 따로 만들지 않고 땅만 비탈로', async () => {

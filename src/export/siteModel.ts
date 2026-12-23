@@ -1544,7 +1544,10 @@ export async function buildSiteModel(
   })
   const wetBoxes = rivers.flatMap((r) => r.polys).map((p) => ({ p, b: bboxOf(p.outer) }))
   const wetOn = (x: number, y: number) => wetBoxes.some(({ p, b }) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && polyHas([x, y], p))
-  const runs = terrain ? wallRuns(walls, wasAt, terrain.cell, onRoad, pinned, mapSpots, { on: wetOn, at: waterAt }) : []
+  // 벽 아래 차도에서 벽면을 멈춤 — 머리 위로 지나가는 다리·고가의 도로는 아님
+  const overBoxes = deckSrc.filter((b) => b.deck !== 'underpass').flatMap((b) => b.polys).map((p) => ({ p, b: bboxOf(p.outer) }))
+  const underDeck = (x: number, y: number) => overBoxes.some(({ p, b }) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && polyHas([x, y], p))
+  const runs = terrain ? wallRuns(walls, wasAt, terrain.cell, (x, y) => onRoad(x, y) && !underDeck(x, y), pinned, mapSpots, { on: wetOn, at: waterAt }) : []
   /** 잰 높이로 단이 선 대지 경계가 지나는 칸은 그대로 */
   const stepCells = terrain && layers ? cellsOnRings(terrain, sitePolys.flatMap((p) => [p.outer, ...p.holes])) : null
   const unbent = sg?.z.slice() ?? null

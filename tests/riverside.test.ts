@@ -155,6 +155,20 @@ describe('땅에 꼭 맞게 얹기', () => {
     }
     expect(s).toBeCloseTo(area([p]), 1)
   })
+  test('칸 안에서 두 조각으로 갈라지는 면이 그 사이(석축 돌면 자리)를 메우지 않음', () => {
+    // 톱니처럼 깊게 파인 면을 조금씩 돌려 가며
+    let most = 0
+    for (let k = 0; k < 60; k++) {
+      const a = 0.05 + k * 0.103
+      const teeth = Array.from({ length: 6 }, (_, i): XY[] => [[-6 + i * 2.1, -5], [-5.4 + i * 2.1, 5.5], [-4.6 + i * 2.1, 5.5]]).flat()
+      const outer = [...teeth, [7, -5], [7, -7], [-6, -7]].map(([x, y]): XY => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)])
+      const { pts, tris } = gridTris({ outer, holes: [] }, t)
+      let s = 0
+      for (let i = 0; i < tris.length; i += 3) s += area([{ outer: [pts[tris[i]], pts[tris[i + 1]], pts[tris[i + 2]]], holes: [] }])
+      most = Math.max(most, Math.abs(s - area([{ outer, holes: [] }])))
+    }
+    expect(most).toBeLessThan(0.02)
+  })
 })
 
 describe('하천인 물만 둔치·제방을 나눔', () => {

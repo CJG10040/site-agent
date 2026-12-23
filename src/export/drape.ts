@@ -74,9 +74,15 @@ export function gridTris(p: Poly, t: Pick<ModelTerrain, 'cols' | 'rows' | 'x0' |
   const fill = (rs: XY[][]) => {
     if (!rs.length) return
     if (rs.length === 1) {
-      const idx = earcut(rs[0].flat(), undefined, 2)
-      for (let i = 0; i < idx.length; i += 3) add(rs[0][idx[i]], rs[0][idx[i + 1]], rs[0][idx[i + 2]])
-      return
+      const [r] = rs
+      const idx = earcut(r.flat(), undefined, 2)
+      let sum = 0
+      for (let i = 0; i < idx.length; i += 3) sum += Math.abs(areaOf([r[idx[i]], r[idx[i + 1]], r[idx[i + 2]]]))
+      if (Math.abs(sum - Math.abs(areaOf(r))) < 1e-4) {
+        for (let i = 0; i < idx.length; i += 3) add(r[idx[i]], r[idx[i + 1]], r[idx[i + 2]])
+        return
+      }
+      // 석축을 도려낸 자리처럼 변이 왔던 길을 되돌아가면 earcut이 빈 데까지 메움 (돌면 위에 잔디 세모) → 아래 사다리꼴로
     }
     // 구멍이 칸 변에 닿으면 earcut이 구멍을 메우는 일이 있어, 가로 띠의 사다리꼴로 나눔 (짝수 번째 사이는 구멍)
     const ys = [...new Set(rs.flat().map((q) => q[1]))].sort((a, b) => a - b)
