@@ -8,6 +8,7 @@
 import type { Position } from 'geojson'
 import type { ModelData } from './siteModel'
 import type { TreeEdits, TreeSettings } from '../model/types'
+import { insideOf, readWalkLines } from './walkBand'
 
 type XY = [number, number]
 
@@ -290,7 +291,12 @@ export function buildTrees(d: ModelData, f: (p: Position) => XY, inv: (p: XY) =>
   const walks = new PolyIndex()
   for (const g of [...(n?.walks ?? []), ...(d.hd?.paths ?? [])]) for (const poly of ringsOf(g)) walks.add(poly[0].map(f), poly.slice(1).map((r) => r.map(f)))
   const walkLines = new SegIndex()
-  for (const w of n?.walkLines ?? []) for (const l of linesOf(w.geom)) walkLines.add(l.map(f), Math.max(0.5, (w.width && w.width < 15 ? w.width : 2) / 2), 0)
+  if (n?.walkLines.length) {
+    // 폭이 적힌 보도 선은 연석선 — 인도 가운데로 옮겨 씀 (walkBand.ts)
+    const paved = insideOf([...n.roads, ...n.bridges.map((b) => b.geom)].flatMap((g) => ringsOf(g).map((q) => ({ outer: q[0].map(f), holes: q.slice(1).map((r) => r.map(f)) }))))
+    const read = readWalkLines(n.walkLines.flatMap((w) => linesOf(w.geom).map((l) => ({ pts: l.map(f), width: w.width }))), paved)
+    for (const w of read.centre) walkLines.add(w.pts, Math.max(0.5, w.w / 2), 0)
+  }
   const inWalk = (x: number, y: number) => walks.has(x, y) || walkLines.hit(x, y, 0)
   const walkNear = (x: number, y: number) => walks.any(x, y, 15) || walkLines.hit(x, y, 15)
 

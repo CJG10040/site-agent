@@ -34,7 +34,7 @@ const WANTS: Want[] = [
   { match: /^B001/, key: 'bldg', kinds: ['polygon'], props: (r) => ({ name: r['명칭'] ?? '', kind: r['종류'] ?? '', use: r['용도'] ?? '', floors: num(r['층수']), note: r['주기'] ?? '' }) },
   { match: /^A001/, key: 'road', kinds: ['polygon'], props: () => ({}) },
   { match: /^A003/, key: 'walk', kinds: ['polygon'], props: (r) => ({ width: num(r['폭']), material: r['재질'] ?? '' }) },
-  // 1:1,000 보도는 선(보도 가운데) + 폭 — 도로경계에서 폭의 절반쯤 안쪽 (2026-11-13 확인: 거리/폭 중앙값 0.69) → 3D에서 폭만큼 넓혀 15cm 올림
+  // 1:1,000 보도는 선 + 폭 — 선은 차도 쪽 연석선이고 인도는 바깥으로 폭만큼 (2026-12-23 여섯 곳에서 확인, export/walkBand.ts. 11-13에는 가운데 선으로 잘못 봤음)
   { match: /^A003/, key: 'walkline', kinds: ['line'], props: (r) => ({ width: num(r['폭']), material: r['재질'] ?? '' }) },
   {
     match: /^F001/,

@@ -262,7 +262,8 @@ function draw(id: TexId): ImageData {
     case 'asphalt':
       return asphalt(11, [255, 255, 262], 0.29)
     case 'asphaltRed':
-      return asphalt(12, [370, 160, 136], 0.42)
+      // 도로 아스팔트와 같은 밝기의 돌 알갱이에 어두운 붉은 기 (2026-12-23)
+      return asphalt(12, [386, 214, 193], 0.29)
     case 'paving':
       return paving(21)
     case 'pavingBump':

@@ -9,7 +9,7 @@ export const DXF_LAYERS: { name: string; color: number; label: string }[] = [
   { name: 'INFO', color: 7, label: '원점·좌표 설명' },
   { name: 'SITE', color: 1, label: '대지 경계' },
   { name: 'BLDG', color: 8, label: '주변 건물 발자국' },
-  { name: 'BLDG-SITE', color: 6, label: '대지 안 기존 건물 (분석에서 뺌 — 참고용)' },
+  { name: 'BLDG-SITE', color: 6, label: '대지 안 기존 건물·담장 (분석에서 뺌 — 참고용)' },
   { name: 'DESIGN', color: 1, label: '설계안 발자국 (보는 안, 높이 단계별 윤곽)' },
   { name: 'BLDG-NOFLOOR', color: 9, label: '층수 모르는 건물' },
   { name: 'BLDG-TEXT', color: 8, label: '건물 층수 (예: 5F)' },
@@ -52,7 +52,7 @@ export const DXF_LAYERS: { name: string; color: number; label: string }[] = [
   { name: 'POLE', color: 8, label: '지주 (신호등·표지판 기둥, 팔은 선)' },
   { name: 'BARRIER', color: 9, label: '방호시설 (가드레일·중앙분리대 등)' },
   { name: 'SPEED-BUMP', color: 2, label: '과속방지턱' },
-  { name: 'FENCE', color: 9, label: '담장·가드레일' },
+  { name: 'FENCE', color: 9, label: '담장·철책·가드레일' },
   { name: 'LANE', color: 7, label: '차선 (흰색, 점선은 칠한 부분만)' },
   { name: 'LANE-YELLOW', color: 2, label: '차선 (황색·중앙선)' },
   { name: 'LANE-BLUE', color: 5, label: '차선 (청색·버스)' },
@@ -265,7 +265,7 @@ export function siteModelToDxf(m: SiteModel, meta: { title: string; address: str
     'SCHOOL-ZONE',
     m.safety.filter((s) => s.kind === 'school').map((s) => s.poly),
   )
-  for (const w of m.fences) polyline('FENCE', w.pts, false)
+  for (const w of m.fences) polyline(w.old ? 'BLDG-SITE' : 'FENCE', w.pts, false)
   for (const l of m.lanes) polyline(l.color === 'yellow' ? 'LANE-YELLOW' : l.color === 'blue' ? 'LANE-BLUE' : 'LANE', l.pts, false)
   polys('ROAD-MARK', [...m.marks, ...m.arrows])
   polys('SAFETY-ZONE', m.yellowMarks)

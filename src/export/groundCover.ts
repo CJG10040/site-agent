@@ -4,7 +4,8 @@
 // (둔치·잔디는 물 자리까지 남김 — 물가 칸에서 땅이 물 위로 살짝 나올 때 맨땅이 아니라 둔치가 보이게. 물은 평평한 물 높이에 있어 얼룩지지 않음)
 
 import { bboxClip, difference, featureCollection, polygon } from '@turf/turf'
-import type { Poly, XY } from './siteModel'
+import type { Deck } from './bridges'
+import type { Poly, SiteModel, XY } from './siteModel'
 
 type Box = [number, number, number, number]
 
@@ -37,21 +38,37 @@ const toTurf = (p: Poly, g: number) => {
   return polygon([r(p.outer), ...p.holes.map(r)])
 }
 
-function fromTurf(g: { type: string; coordinates: unknown }): Poly[] {
+function fromTurf(g: { type: string; coordinates: unknown }, crumbs: boolean): Poly[] {
   const polys = (g.type === 'Polygon' ? [g.coordinates] : g.coordinates) as XY[][][]
   return polys.flatMap((q) => {
     const rs = q.map((r) => r.slice(0, -1).map(([x, y]): XY => [x, y])).filter((r) => r.length > 2 && Math.abs(ringArea(r)) > 0.05)
     if (!rs.length) return []
     const b = boxOf(rs[0])
     const a = Math.abs(ringArea(rs[0])) - rs.slice(1).reduce((s, h) => s + Math.abs(ringArea(h)), 0)
-    if (a < CRUMB || a / Math.max(b[2] - b[0], b[3] - b[1]) < THIN) return []
+    if (crumbs ? a < 0.05 : a < CRUMB || a / Math.max(b[2] - b[0], b[3] - b[1]) < THIN) return []
     const turn = (r: XY[], ccw: boolean) => (ringArea(r) > 0 === ccw ? r : [...r].reverse())
     return [{ outer: turn(rs[0], true), holes: rs.slice(1).map((h) => turn(h, false)) }]
   })
 }
 
-/** 면들에서 다른 면들이 덮는 자리를 잘라 냄 */
-export function minus(polys: Poly[], cutters: Poly[]): Poly[] {
+/**
+ * 적색 포장(어린이보호구역)이 깔린 자리를 뺀 도로 면 (2026-12-23 사용자: 빨간 포장에 회색 조각).
+ * 도로 면 1.5cm 위에 얹으면 두 면의 삼각형이 달라 도로가 군데군데 뚫고 나왔음 → 도로를 도려내고 그 자리에 적색 포장을 같은 높이로. 적색 포장을 끄면 원래 도로 면.
+ */
+export function roadFaces(m: Pick<SiteModel, 'roads' | 'roadsPlain' | 'roadsOnDeck' | 'safety'>) {
+  const red = m.safety.some((s) => s.kind === 'school')
+  return {
+    roads: red && m.roads.length && m.roadsPlain ? m.roadsPlain : m.roads,
+    /** 고가 밑·옆 도로 */
+    under: (d: Pick<Deck, 'polys' | 'plain'>) => (red && d.plain ? d.plain.polys : d.polys),
+    skirt: (d: Pick<Deck, 'skirt' | 'plain'>) => (red && d.plain ? d.plain.skirt : (d.skirt ?? [])),
+    /** 상판 위 도로 조각마다 */
+    onDeck: (o: SiteModel['roadsOnDeck'][number]) => (red && o.plain ? o.plain : [o.poly]),
+  }
+}
+
+/** 면들에서 다른 면들이 덮는 자리를 잘라 냄. crumbs = 가는 부스러기도 남김 (바로 옆면과 이어져야 할 때) */
+export function minus(polys: Poly[], cutters: Poly[], crumbs = false): Poly[] {
   if (!polys.length || !cutters.length) return polys
   const cs = cutters.map((p) => ({ p, b: boxOf(p.outer) }))
   return polys.flatMap((p) => {
@@ -67,7 +84,7 @@ export function minus(polys: Poly[], cutters: Poly[]): Poly[] {
           return c.b[0] < near[0] || c.b[1] < near[1] || c.b[2] > near[2] || c.b[3] > near[3] ? (bboxClip(t, near) as typeof t) : t
         })
         const left = difference(featureCollection([toTurf(q, g), ...parts.filter((t) => t.geometry.coordinates.flat().length > 3)]))
-        return left ? fromTurf(left.geometry) : []
+        return left ? fromTurf(left.geometry, crumbs) : []
       })
     // 변이 거의 겹치면(1e-8m) 계산이 실패할 때가 있어 1mm, 1cm로 반올림해 다시, 그래도 안 되면 하나씩
     for (const g of [0, 0.001, 0.01])

@@ -94,6 +94,12 @@ export type DimKey =
   | 'barrierGap'
   | 'fenceWall'
   | 'fenceGuard'
+  | 'fenceIron'
+  | 'fencePed'
+  | 'fencePanel'
+  | 'fenceWood'
+  | 'fenceNoise'
+  | 'gateH'
   | 'treeGinkgo'
   | 'treeMeta'
   | 'treeZelkova'
@@ -173,7 +179,14 @@ export const DIM_DEFS: DimDef[] = [
   D('barrierH', 'street', '방호시설 높이', 'm', 0.8, 0.3, 2, 0.05),
   D('barrierGap', 'street', '방호시설 기둥 간격', 'm', 2, 0.5, 10, 0.5),
   D('fenceWall', 'street', '담장 높이', 'm', 1.5, 0.3, 5, 0.1),
-  D('fenceGuard', 'street', '가드레일·펜스 높이', 'm', 0.8, 0.3, 3, 0.1),
+  D('fenceGuard', 'street', '가드레일 높이', 'm', 0.8, 0.3, 3, 0.1),
+  // 2026-12-23 사용자 요청: 담장·철책을 종류별로 (예전엔 담장·가드레일 두 가지)
+  D('fenceIron', 'street', '철책 높이', 'm', 1.5, 0.5, 5, 0.1),
+  D('fencePed', 'street', '가드펜스(보행 난간) 높이', 'm', 1.1, 0.5, 2, 0.1),
+  D('fencePanel', 'street', '판자담 높이', 'm', 1.8, 0.5, 6, 0.1),
+  D('fenceWood', 'street', '울타리 높이', 'm', 1.1, 0.3, 3, 0.1),
+  D('fenceNoise', 'street', '소음방지벽 높이', 'm', 3, 1, 12, 0.5),
+  D('gateH', 'street', '문주 높이', 'm', 2, 0.5, 6, 0.1),
   // 나무
   D('treeGinkgo', 'tree', '은행나무', 'm', 10, 2, 40, 0.5),
   D('treeMeta', 'tree', '메타세쿼이아', 'm', 15, 2, 40, 0.5),

@@ -86,13 +86,13 @@ describe('다리 밑 도로', () => {
     expect(at(32, 20)).toEqual([m.zAt(32, 20)])
     for (const x of [0, 30, 60]) expect(at(x, -88.5), `밑길 ${x}`).toEqual([m.zAt(x, -88.5)])
     for (const y of [-90, -52, -30]) expect(at(24.1, y), `겹친 난간 ${y}`).toEqual([])
-    // 미리보기에서도 다리 가운데 가드레일 밑이 상판보다 낮지 않음
+    // 미리보기에서도 다리 가운데 가드레일 밑이 상판에 있음 (기둥 밑은 30cm 묻음)
     const low = previewSpec(m)
-      .items.filter((i) => i.name === '담장·가드레일')
+      .items.filter((i) => i.name === '담장 rail')
       .flatMap((i) => Array.from({ length: i.position.length / 3 }, (_, k) => [i.position[k * 3], i.position[k * 3 + 1], i.position[k * 3 + 2]]))
       .filter(([x, y]) => Math.abs(x - 32) < 0.5 && y > -70 && y < -20)
     expect(low.length).toBeGreaterThan(0)
-    for (const [x, y, z] of low) expect(z).toBeGreaterThan(dk.zTop(x, y) - 0.1)
+    for (const [x, y, z] of low) expect(z).toBeGreaterThan(dk.zTop(x, y) - 0.31)
   })
 
   test('일꾼을 거쳐도 상판 높이가 같음', () => {

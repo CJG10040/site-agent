@@ -76,6 +76,8 @@ export interface Deck {
   solid?: boolean
   /** 고가 바닥과 옆 도로 면 사이의 좁은 틈 (땅 위 도로로 칠함 — 지도의 도로경계가 고가 둘레를 1~2m 비워 두어 흙바닥이 비쳤음) */
   skirt?: Poly[]
+  /** 고가 밑·옆 도로에서 적색 포장 자리를 뺀 것 (groundCover.roadFaces) */
+  plain?: { polys: Poly[]; skirt: Poly[] }
   /** 다른 고가에 딸린 조각 (옆 램프·접속 경사로 — '다리·고가 몇 곳'에 세지 않음) */
   part?: boolean
   /** 다른 고가 길 위로 엇갈려 지나는 곳 수 (위에 있는 상판에만) */

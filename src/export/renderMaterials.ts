@@ -32,6 +32,8 @@ export type MatId =
   | 'retaining'
   | 'stone'
   | 'fence'
+  | 'panel'
+  | 'wood'
   | 'facade'
   | 'facadeSite'
   | 'roof'
@@ -79,6 +81,8 @@ const NAME: Record<MatId, string> = {
   retaining: 'SA_Retaining_Wall (옹벽·석축 윗머리)',
   stone: 'SA_Stone_Wall (석축 돌면)',
   fence: 'SA_Fence (담장)',
+  panel: 'SA_Panel (철판 담·소음방지벽)',
+  wood: 'SA_Wood (나무 울타리·판자담)',
   facade: 'SA_Facade (주변 건물 외벽)',
   facadeSite: 'SA_Facade_Site (대지 안 기존 건물)',
   roof: 'SA_Roof (경사 지붕)',
@@ -100,7 +104,7 @@ const NAME: Record<MatId, string> = {
 /** 사실적 (무늬 이미지 포함) */
 const REAL: Record<MatId, Omit<MatDef, 'name'>> = {
   asphalt: { base: [74, 74, 76], rough: 0.9, tex: 'asphalt', tile: 4 },
-  asphaltRed: { base: [150, 64, 54], rough: 0.85, tex: 'asphaltRed', tile: 4 },
+  asphaltRed: { base: [112, 62, 56], rough: 0.9, tex: 'asphaltRed', tile: 4 },
   paving: { base: [184, 178, 166], rough: 0.8, tex: 'paving', bump: 'pavingBump', tile: 2.4 },
   grass: { base: [92, 120, 56], rough: 0.95, tex: 'grass', tile: 4 },
   ground: { base: [148, 144, 136], rough: 0.92, tex: 'ground', tile: 6 },
@@ -110,6 +114,8 @@ const REAL: Record<MatId, Omit<MatDef, 'name'>> = {
   retaining: { base: [150, 147, 140], rough: 0.85, tex: 'concrete', tile: 3 },
   stone: { base: [136, 131, 122], rough: 0.92, tex: 'stone', bump: 'stoneBump', tile: 2.4 },
   fence: { base: [178, 172, 164], rough: 0.85, tex: 'concrete', tile: 3 },
+  panel: { base: [163, 171, 174], rough: 0.45, metal: 0.4 },
+  wood: { base: [132, 100, 70], rough: 0.85 },
   facade: { base: [214, 210, 202], rough: 0.7, tile: 3 },
   facadeSite: { base: [226, 200, 190], rough: 0.7, tile: 3 },
   roof: { base: [98, 100, 106], rough: 0.5, metal: 0.3, tile: 3 },
@@ -141,6 +147,8 @@ const WHITE: Record<MatId, Omit<MatDef, 'name'>> = {
   retaining: { base: [222, 220, 214], rough: 0.9 },
   stone: { base: [214, 211, 204], rough: 0.95 },
   fence: { base: [232, 230, 226], rough: 0.9 },
+  panel: { base: [222, 224, 224], rough: 0.85 },
+  wood: { base: [226, 219, 209], rough: 0.9 },
   facade: { base: [240, 238, 234], rough: 0.85 },
   facadeSite: { base: [242, 226, 220], rough: 0.85 },
   roof: { base: [232, 230, 226], rough: 0.85 },
@@ -205,6 +213,12 @@ export const LAYER_MAT: Partial<Record<string, MatId>> = {
   safetyPaint: 'paintYellow',
   schoolZone: 'asphaltRed',
   fence: 'fence',
+  fencePanel: 'panel',
+  fenceIron: 'metal',
+  fenceWood: 'wood',
+  guardrail: 'metal',
+  noiseWall: 'panel',
+  gatePost: 'fence',
   laneWhite: 'paintWhite',
   laneYellow: 'paintYellow',
   laneBlue: 'paintBlue',

@@ -113,7 +113,7 @@ export function modelStats(m: SiteModel, material: MaterialStyle = 'none'): Mode
     { label: '지주', n: m.poles.length, unit: '개' },
     { label: '방호시설', n: m.barriers.length, unit: '줄' },
     { label: '과속방지턱', n: m.bumps.length, unit: '개' },
-    { label: '담장·가드레일', n: m.fences.length, unit: '줄' },
+    { label: '담장·철책·가드레일', n: m.fences.filter((w) => !w.old).length, unit: '줄' },
     { label: '차선', n: m.lanes.length, unit: `줄 (점선 조각 포함 ${lanePieces})` },
     { label: '노면표시', n: m.marks.length + m.arrows.length, unit: '개 (화살표는 조각 수)' },
   ].filter((r) => r.n > 0)

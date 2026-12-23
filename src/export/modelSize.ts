@@ -7,6 +7,8 @@
 import { deckTris } from './bridgeMesh'
 import { belowAtFn, deckZ, markZ, pieceZ, underRoadZ } from './bridges'
 import { gridTris, onCorner } from './drape'
+import { fenceMesh } from './fenceShape'
+import { roadFaces } from './groundCover'
 import { deckOpts, groundOpts, lightMesh, rimOf, THIN, type LightOpts } from './lightMesh'
 import { TREE_SPLIT } from './modelQuality'
 import { railTieTris, railTris, slabTris } from './railMesh'
@@ -62,13 +64,14 @@ export function drapeCountsOf(m: SiteModel): DrapeCounts {
   const piece = (p: Poly) => pieceZ(m.samp.decks, ringMid(p.outer), m.zAt)
   const safety = (k: string) => m.safety.filter((s) => s.kind === k).map((s) => s.poly)
   const water: ZFn = (x, y) => m.waterAt(x, y) ?? m.zAt(x, y)
-  const onDeck = (list: SiteModel['roadsOnDeck']): Drape[] => list.map((q) => ({ polys: [q.poly], z: on((x, y) => deckZ(q.deck, x, y)), o: deckOpts(m) }))
+  const face = roadFaces(m)
+  const onDeck = (list: SiteModel['roadsOnDeck'], of = (q: SiteModel['roadsOnDeck'][number]): Poly[] => [q.poly]): Drape[] => list.map((q) => ({ polys: of(q), z: on((x, y) => deckZ(q.deck, x, y)), o: deckOpts(m) }))
   const fit = (polys: Poly[]): Drape | DrapeCount => (m.terrain ? fitCount(polys, m.terrain) : { polys, z: on(m.zAt), o: thin })
   const src: Record<DrapeKey, (Drape | DrapeCount)[]> = {
-    roads: one(m.roads, on(m.zAt), ground),
-    overpass: m.decks.filter((d) => d.kind === 'overpass').flatMap((d) => [...one(d.polys, on(underRoadZ(d, m.zAt)), ground), ...one(d.skirt ?? [], on(m.zAt), ground)]),
+    roads: one(face.roads, on(m.zAt), ground),
+    overpass: m.decks.filter((d) => d.kind === 'overpass').flatMap((d) => [...one(face.under(d), on(underRoadZ(d, m.zAt)), ground), ...one(face.skirt(d), on(m.zAt), ground)]),
     walks: one(m.walks, on(m.zAt), ground),
-    roadsOnDeck: onDeck(m.roadsOnDeck),
+    roadsOnDeck: onDeck(m.roadsOnDeck, face.onDeck),
     walksOnDeck: onDeck(m.walksOnDeck),
     parks: m.parks.flatMap((a) => one(a.polys, on(m.zAt), ground)),
     garages: one(m.garages, on(m.zAt), ground),
@@ -83,7 +86,7 @@ export function drapeCountsOf(m: SiteModel): DrapeCounts {
     islands: one(safety('island'), on(below), ground),
     hatch: one(m.hatch, piece, thin),
     yellowMarks: one(m.yellowMarks, piece, thin),
-    school: one(safety('school'), on(below), thin),
+    school: one(safety('school'), on(below), ground),
     bumps: one(m.bumps, on(m.roadAt), thin),
     bumpStripes: one(m.bumps.flatMap((p) => hatchStripes(p)), on(m.roadAt), thin),
   }
@@ -415,11 +418,11 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
     put(a)
   }
   for (const w of m.fences) {
-    const n = densifyN(w.pts, 3, false)
-    if (n < 2) continue
+    const g = fenceMesh(w, m.dims, () => 0)
+    if (!g.q.length) continue
     const a = acc()
-    a.v.strip += 2 * n
-    a.f += n - 1
+    a.v.strip += g.v.length / 3
+    a.f += g.q.length / 4
     put(a)
   }
   if (m.trees.length) {

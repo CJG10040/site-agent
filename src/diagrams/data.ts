@@ -17,7 +17,7 @@ import type { NgiiKey } from '../sources/ngiiMap'
 import { heightOfFloors, WRONG_REG_RATIO, type HeightGrade } from '../lib/heightRule'
 export { FLOOR_RULES, HEIGHT_GRADE_LABEL, heightOfFloors, useClassOf, WRONG_REG_RATIO, type FloorRules, type HeightGrade, type UseClass } from '../lib/heightRule'
 import { railKind, railLines, railLinesFill, type RailKind } from '../lib/rail'
-import { other5000Terrain, pickSig, pickState, pickText, selectNgii, supplementBridges, supplementPlatforms, supplementSpots, type Picks } from '../model/sourcePick'
+import { oldKerbs, other5000Terrain, pickSig, pickState, pickText, selectNgii, supplementBridges, supplementPlatforms, supplementSpots, type Picks } from '../model/sourcePick'
 import { checkContours, checkSpots } from '../model/spotCheck'
 import { isPlaceholderStop } from '../sources/transit'
 import type { WindResult } from '../sources/wind'
@@ -148,8 +148,10 @@ export interface NgiiData {
   /** 도로경계 면 (인도 포함 도로 전체) */
   roads: Areal[]
   walks: Areal[]
-  /** 1:1,000 보도 중심선 + 폭(m) */
+  /** 1:1,000 보도 선 + 폭(m). 폭이 적힌 선 = 차도 쪽 연석선, 인도는 거기서 바깥으로 폭만큼 (export/walkBand.ts) */
   walkLines: { geom: Lines; width: number | null }[]
+  /** 1:5,000 보도를 쓸 때: 그 사이 바뀌지 않은 곳의 1:1,000 연석선 (보도 면의 차도 쪽 변을 맞추는 데만) */
+  kerbLines?: { geom: Lines; width: number | null }[]
   contours: { geom: Lines; z: number; major: boolean }[]
   spots: { lon: number; lat: number; z: number; benchmark?: string }[]
   /** 주변 자료와 맞지 않게 튀어 뺀 표고점 (model/spotCheck, 2026-12-03) — near = 주변 증거 끝 높이 */
@@ -162,13 +164,13 @@ export interface NgiiData {
   /** 지형을 1:1,000으로 골랐을 때 반씩 섞는 1:5,000 등고선·표고점 (2026-12-10, lib/terrainFine — 1:5,000을 함께 올렸을 때만) */
   alt5000?: { contours: { geom: Lines; z: number }[]; spots: { lon: number; lat: number; z: number }[] } | null
   /** 아래는 1:1,000 수치지도에만 (15-F) */
-  centers: { geom: Lines; width: number | null; lanes: number | null; name: string }[]
+  centers: { geom: Lines; width: number | null; lanes: number | null; name: string; oneway?: boolean }[]
   crosswalks: Areal[]
   /** 안전지대 (A005): kind = 교통섬 / 평면(도색) / 어린이보호구역 */
   safety: { geom: Areal; kind: string }[]
   stops: { lon: number; lat: number; name: string; use: string }[]
   trees: { lon: number; lat: number; kind: string; species: string; h: number | null }[]
-  fences: { geom: Lines; kind: string }[]
+  fences: { geom: Lines; kind: string; material?: string }[]
   lamps: { lon: number; lat: number; kind: string }[]
   /** 하천 (2026-11-16): water = 실폭하천(물 흐르는 면), bank = 하천경계(제방 사이, 둔치 포함), lake = 호수·저수지, '' = 예전에 올려 모름 */
   water: { geom: Areal; kind: 'water' | 'bank' | 'lake' | '' }[]
@@ -724,6 +726,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
       roads: nfeats('ngii:road').filter((f) => isAreal(f.geometry)).map((f) => f.geometry as Areal),
       walks: nfeats('ngii:walk').filter((f) => isAreal(f.geometry)).map((f) => f.geometry as Areal),
       walkLines: lines('ngii:walkline').map((f) => ({ geom: f.geometry as Lines, width: num(f.properties.width) })),
+      kerbLines: oldKerbs(project, st).map((f) => ({ geom: f.geometry as Lines, width: num(f.properties.width) })),
       contours: contourChk.keep.map((f) => ({ geom: f.geometry as Lines, z: Number(f.properties.z), major: !!f.properties.major })),
       contoursDropped: contourChk.dropped,
       alt5000: (() => {
@@ -746,7 +749,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
       spotsDropped,
       walls: lines('ngii:wall').map((f) => ({ geom: f.geometry as Lines, kind: str(f.properties.kind), top: f.properties.top !== false, h: num(f.properties.h) })),
       cutfill: lines('ngii:cutfill').map((f) => ({ geom: f.geometry as Lines, kind: str(f.properties.kind), top: f.properties.top !== false })),
-      centers: lines('ngii:center').map((f) => ({ geom: f.geometry as Lines, width: num(f.properties.width), lanes: num(f.properties.lanes), name: str(f.properties.name) })),
+      centers: lines('ngii:center').map((f) => ({ geom: f.geometry as Lines, width: num(f.properties.width), lanes: num(f.properties.lanes), name: str(f.properties.name), oneway: f.properties.oneway === true })),
       crosswalks: nfeats('ngii:crosswalk').filter((f) => isAreal(f.geometry)).map((f) => f.geometry as Areal),
       safety: nfeats('ngii:safety')
         .filter((f) => isAreal(f.geometry))
@@ -756,7 +759,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
         const h = num(p.h)
         return { lon: c[0], lat: c[1], kind: str(p.kind), species: str(p.species), h: h && h > 0 ? h : null }
       }),
-      fences: lines('ngii:fence').map((f) => ({ geom: f.geometry as Lines, kind: str(f.properties.kind) })),
+      fences: lines('ngii:fence').map((f) => ({ geom: f.geometry as Lines, kind: str(f.properties.kind), material: str(f.properties.material) })),
       lamps: pts('ngii:lamp').map(({ c, p }) => ({ lon: c[0], lat: c[1], kind: str(p.kind) })),
       water: nfeats('ngii:water')
         .filter((f) => isAreal(f.geometry))
