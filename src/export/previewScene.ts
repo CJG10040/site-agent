@@ -41,6 +41,8 @@ const COLORS = {
   levee: '#8fb274',
   trail: '#d9cfbd',
   wallFace: '#a8a39a',
+  stone: '#8f8a80',
+  coping: '#c6c2b8',
   // 상판 옆·밑면과 교각은 도로보다 어둡게 (2026-12-03 — 동운고가처럼 겹친 고가가 땅 위 도로와 한 색이라 구분이 어려웠음), 난간은 밝게
   deck: '#8f8b84',
   rail: '#e4e1da',
@@ -92,13 +94,13 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     g.computeVertexNormals()
     return g.getAttribute('normal').array as Float32Array
   }
-  const addMesh = (positions: number[], color: string, extra: PreviewMat = {}, name = '', soft?: ArrayLike<number>) => {
+  const addMesh = (positions: number[], color: string, extra: PreviewMat = {}, name = '', soft?: ArrayLike<number>, stone?: number[]) => {
     if (!positions.length) return
     const position = new Float32Array(positions)
     const normal = normalsOf(position)
     if (soft) soften(normal, soft)
     // 그림자 (2026-12-03): 모든 면이 받고, 서 있는 것(건물·지붕·다리·고가·교각·난간)만 드리움 — 그림자가 없으면 고가가 땅 위 도로와 한 덩어리로 보였음
-    items.push({ kind: 'mesh', name, color, mat: extra, position, normal, cast: CASTS.test(name), receive: true })
+    items.push({ kind: 'mesh', name, color, mat: extra, position, normal, cast: CASTS.test(name), receive: true, ...(stone ? { stone: new Float32Array(stone) } : {}) })
     triangles += positions.length / 9
   }
   const addLines = (segs: number[], color: string, name = '') => {
@@ -153,7 +155,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
         const bl = at(r + 1, c)
         const br = at(r + 1, c + 1)
         // 대지 자리는 따로 (siteGround.ts)
-        const cut = sgd ? sgd.skip[r * t.cols + c] : 0
+        const cut = t.cut ? t.cut.skip[r * t.cols + c] : 0
         if (tl && bl && br && !(cut & 1)) {
           pos.push(...tl, ...bl, ...br)
           dir(r, c)
@@ -167,7 +169,10 @@ export function previewSpec(m: SiteModel): PreviewSpec {
           dir(r, c + 1)
         }
       }
-    if (sgd) for (const v of sgd.rim) pos.push(v)
+    if (t.cut) {
+      for (const v of t.cut.tris) pos.push(v)
+      for (let i = 0; i < t.cut.tris.length; i += 3) soft.push(...slopeNormal(z, t.cut.tris[i], t.cut.tris[i + 1], gap))
+    }
     addMesh(pos, COLORS.terrain, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }, '지형 면', soft)
     if (sgd) {
       addMesh([...sgd.top, ...sgd.side], COLORS.siteGround, { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }, '대지 땅')
@@ -202,8 +207,10 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   fit(bankOf(), COLORS.bank, BANK_LIFT.bank, '하천 둔치')
   fit(bankOf('levee'), COLORS.levee, BANK_LIFT.levee, '제방 비탈')
   fit(m.trails, COLORS.trail, BANK_LIFT.trail, '천변 산책로')
-  addMesh(m.wallFaces.flatMap((w) => w.tris), COLORS.wallFace, { side: DOUBLE }, '옹벽·석축 벽체')
-  addMesh(m.wallFaces.flatMap((w) => w.back), COLORS.terrain, { side: DOUBLE }, '옹벽 뒤 땅')
+  addMesh(m.wallFaces.filter((w) => w.sort !== 'stone').flatMap((w) => w.tris), COLORS.wallFace, { side: DOUBLE }, '옹벽 벽면')
+  const stones = m.wallFaces.filter((w) => w.sort === 'stone')
+  addMesh(stones.flatMap((w) => w.tris), COLORS.stone, { side: DOUBLE }, '석축 돌면', undefined, stones.flatMap((w) => w.uv ?? w.tris.filter((_, i) => i % 3 !== 1)))
+  addMesh(m.wallFaces.flatMap((w) => w.cap), COLORS.coping, { side: DOUBLE }, '옹벽·석축 윗머리')
   Z = (x, y) => m.waterAt(x, y) ?? m.zAt(x, y)
   layer(m.rivers.flatMap((a) => a.polys), COLORS.river, 0, '하천 물')
   Z = m.zAt
@@ -612,6 +619,7 @@ export function specTransfer(spec: PreviewSpec): ArrayBuffer[] {
   for (const it of spec.items) {
     out.add(it.position.buffer as ArrayBuffer)
     if (it.kind !== 'lines') out.add(it.normal.buffer as ArrayBuffer)
+    if (it.kind === 'mesh' && it.stone) out.add(it.stone.buffer as ArrayBuffer)
     if (it.kind === 'inst') out.add(it.matrices.buffer as ArrayBuffer)
   }
   return [...out]

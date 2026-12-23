@@ -16,7 +16,7 @@ import { textureJpeg } from './textures'
 import { belowAtFn, deckZ, lineZ, markZ, pieceZ, railZ, underRoadZ } from './bridges'
 import { TREE_SPLIT } from './modelQuality'
 import { deckTris } from './bridgeMesh'
-import { BANK_LIFT, gridTris } from './drape'
+import { BANK_LIFT, gridTris, onCorner } from './drape'
 import { railTieTris, railTris, slabTris } from './railMesh'
 import { RAIL_KIND_LABEL } from '../lib/rail'
 import { HEIGHT_GRADE_LABEL, type HeightGrade } from '../lib/heightRule'
@@ -61,7 +61,6 @@ export const LAYERS: LayerDef[] = [
   { key: 'mapContour', name: '수치지도 등고선 (원본)', color: [150, 95, 60], parent: 'terrain' },
   { key: 'spot', name: '표고점·기준점 (이름 = 해발)', color: [120, 70, 40], parent: 'terrain' },
   { key: 'wall', name: '옹벽·석축·제방', color: [70, 70, 70], parent: 'terrain' },
-  { key: 'wallBack', name: '옹벽 뒤 땅 (벽 윗면에서 지형까지)', color: [215, 205, 185], parent: 'terrain' },
   { key: 'cutfill', name: '절토·성토', color: [160, 120, 80], parent: 'terrain' },
   { key: 'garage', name: '지하주차장 출입구 (경사로 자리 표시 — 땅은 매끈하게 둠)', color: [59, 59, 62], parent: 'terrain' },
   { key: 'road', name: '도로', color: [90, 90, 90] },
@@ -364,7 +363,6 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
         treeUser: m.trees.some((t) => t.src === 'user'),
       }
       if (def.key in treeHas && !treeHas[def.key]) continue
-      if (def.key === 'wallBack' && !m.wallFaces.length) continue
       if (def.key === 'riverbank' && !m.banks.some((a) => !a.kind)) continue
       if ((def.key === 'berm' || def.key === 'levee') && !m.banks.some((a) => a.kind === def.key)) continue
       if (def.key === 'trail' && !m.trails.length) continue
@@ -557,14 +555,19 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       const mesh = new rhino.Mesh()
       return { mesh, vs: mesh.vertices(), fs: mesh.faces() }
     }
-    const addMeshObj = (mb: MB, key: string, name: string, user: Record<string, string> = {}, color?: Rgb, mat?: MatId) => {
+    /** uv = 꼭짓점마다 무늬 자리 (가로·세로 m) — 없으면 면 방향대로 */
+    const addMeshObj = (mb: MB, key: string, name: string, user: Record<string, string> = {}, color?: Rgb, mat?: MatId, uv?: number[]) => {
       if (!mb.fs.count) {
         free(mb.mesh)
         return
       }
       mb.mesh.normals().computeNormals()
       mb.mesh.compact()
-      addUV(mb.mesh, key, mat)
+      if (uv && mats && mb.vs.count * 2 === uv.length) {
+        const tile = mats[mat ?? 'stone'].tile ?? 1
+        const tc = mb.mesh.textureCoordinates()
+        for (let i = 0; i < uv.length; i += 2) tc.add(uv[i] / tile, uv[i + 1] / tile)
+      } else addUV(mb.mesh, key, mat)
       const at = attrs(key, name, user, color, mat)
       objs.addMesh(mb.mesh, at)
       free(mb.mesh)
@@ -639,12 +642,15 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     }
 
     /** 삼각형 목록을 넣되 같은 자리 꼭짓점은 하나로 */
-    const weldTris = (vs: MB['vs'], fs: MB['fs'], tris: number[]) => {
+    const weldTris = (vs: MB['vs'], fs: MB['fs'], tris: number[], known: (x: number, y: number, z: number) => number = () => -1) => {
       const at = new Map<string, number>()
       const id = (i: number) => {
         const k = `${Math.round(tris[i] * 1e4)},${Math.round(tris[i + 1] * 1e4)},${Math.round(tris[i + 2] * 1e4)}`
         let v = at.get(k)
-        if (v === undefined) at.set(k, (v = vs.add(tris[i], tris[i + 1], tris[i + 2])))
+        if (v === undefined) {
+          const old = known(tris[i], tris[i + 1], tris[i + 2])
+          at.set(k, (v = old >= 0 ? old : vs.add(tris[i], tris[i + 1], tris[i + 2])))
+        }
         return v
       }
       for (let i = 0; i + 8 < tris.length; i += 9) {
@@ -674,11 +680,16 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
           const bl = id[(r + 1) * t.cols + c]
           const br = id[(r + 1) * t.cols + c + 1]
           // 북서–남동 대각선으로 나눔 (zAt과 같은 방식), 반시계 = 위를 향함. 대지 자리는 빼고 따로 둠
-          const cut = m.siteGround ? m.siteGround.skip[r * t.cols + c] : 0
+          const cut = t.cut ? t.cut.skip[r * t.cols + c] : 0
           if (tl >= 0 && bl >= 0 && br >= 0 && !(cut & 1)) fs.addTriFace(tl, bl, br)
           if (tl >= 0 && br >= 0 && tr >= 0 && !(cut & 2)) fs.addTriFace(tl, br, tr)
         }
-      if (m.siteGround) weldTris(vs, fs, m.siteGround.rim)
+      // 벽 선대로 다시 나눈 칸·대지에서 잘린 칸: 격자 점에 놓인 꼭짓점은 격자 것을 같이 씀 (이음매가 벌어지지 않게)
+      if (t.cut)
+        weldTris(vs, fs, t.cut.tris, (x, y, z) => {
+          const i = onCorner(t, x, y)
+          return i >= 0 && Math.abs(t.z[i] - z) < 1e-3 ? id[i] : -1
+        })
       mesh.normals().computeNormals()
       mesh.compact()
       addUV(mesh, 'mesh')
@@ -826,14 +837,16 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       const user = { 종류: w.kind, '높이(m)': w.h === null ? '모름' : String(w.h), 구분: w.top ? '상단' : '하단' }
       addPolyline(draped(w.pts, false, 0.1), 'wall', label, user)
     }
-    // 옹벽·석축 벽체 (wallFaces.ts — 제방은 벽이 아니라 땅 비탈과 '제방 비탈' 레이어)
+    // 옹벽·석축 (wallGround.ts — 제방은 벽이 아니라 땅 비탈과 '제방 비탈' 레이어)
     for (const w of m.wallFaces) {
+      const user = { 종류: w.kind, '높이(m)': w.h === null ? '모름' : String(w.h) }
+      const label = `${w.kind}${w.h ? ` 높이 ${w.h}m` : ''}`
       const wm = newMesh()
       addTris(wm, w.tris)
-      addMeshObj(wm, 'wall', `${w.kind}${w.h ? ` 높이 ${w.h}m` : ''} 벽체`, { 종류: w.kind, '높이(m)': w.h === null ? '모름' : String(w.h) })
-      const earth = newMesh()
-      addTris(earth, w.back)
-      addMeshObj(earth, 'wallBack', '옹벽 뒤 땅')
+      addMeshObj(wm, 'wall', `${label} 벽면`, user, undefined, w.sort === 'stone' ? 'stone' : undefined, w.uv)
+      const cap = newMesh()
+      addTris(cap, w.cap)
+      addMeshObj(cap, 'wall', `${label} 윗머리`, user)
     }
     for (const c of m.cutfill) addPolyline(draped(c.pts, false, 0.1), 'cutfill', `${c.kind}${c.top ? ' 상단' : ' 하단'}`)
     for (const p of m.minor) addPolyline(draped(p.outer, true, 0.05), 'bldgMinor', '지붕 구조물·가건물')

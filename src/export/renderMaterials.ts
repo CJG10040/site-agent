@@ -30,6 +30,7 @@ export type MatId =
   | 'concrete'
   | 'curb'
   | 'retaining'
+  | 'stone'
   | 'fence'
   | 'facade'
   | 'facadeSite'
@@ -75,7 +76,8 @@ const NAME: Record<MatId, string> = {
   aerial: 'SA_Aerial (지형 항공사진)',
   concrete: 'SA_Concrete (교통섬·콘크리트)',
   curb: 'SA_Curb (연석)',
-  retaining: 'SA_Retaining_Wall (옹벽·석축)',
+  retaining: 'SA_Retaining_Wall (옹벽·석축 윗머리)',
+  stone: 'SA_Stone_Wall (석축 돌면)',
   fence: 'SA_Fence (담장)',
   facade: 'SA_Facade (주변 건물 외벽)',
   facadeSite: 'SA_Facade_Site (대지 안 기존 건물)',
@@ -106,6 +108,7 @@ const REAL: Record<MatId, Omit<MatDef, 'name'>> = {
   concrete: { base: [184, 182, 176], rough: 0.8, tex: 'concrete', tile: 3 },
   curb: { base: [168, 166, 160], rough: 0.7, tex: 'concrete', tile: 1.5 },
   retaining: { base: [150, 147, 140], rough: 0.85, tex: 'concrete', tile: 3 },
+  stone: { base: [136, 131, 122], rough: 0.92, tex: 'stone', bump: 'stoneBump', tile: 2.4 },
   fence: { base: [178, 172, 164], rough: 0.85, tex: 'concrete', tile: 3 },
   facade: { base: [214, 210, 202], rough: 0.7, tile: 3 },
   facadeSite: { base: [226, 200, 190], rough: 0.7, tile: 3 },
@@ -136,6 +139,7 @@ const WHITE: Record<MatId, Omit<MatDef, 'name'>> = {
   concrete: { base: [222, 220, 214], rough: 0.9 },
   curb: { base: [222, 220, 214], rough: 0.9 },
   retaining: { base: [222, 220, 214], rough: 0.9 },
+  stone: { base: [214, 211, 204], rough: 0.95 },
   fence: { base: [232, 230, 226], rough: 0.9 },
   facade: { base: [240, 238, 234], rough: 0.85 },
   facadeSite: { base: [242, 226, 220], rough: 0.85 },
@@ -178,7 +182,6 @@ export const LAYER_MAT: Partial<Record<string, MatId>> = {
   siteGround: 'ground',
   siteWall: 'retaining',
   wall: 'retaining',
-  wallBack: 'ground',
   roadSurf: 'asphalt',
   walk: 'paving',
   park: 'grass',

@@ -2,6 +2,7 @@
 // 삼각형·법선·나무 배치는 일꾼에서 다 계산해 오므로 여기서는 배열을 그대로 붙인다 — 예전 buildPreview가 만들던 장면과 같음.
 
 import * as THREE from 'three'
+import { STONE_TILE, stoneImage } from './textures'
 
 export interface PreviewParts {
   group: THREE.Group
@@ -13,7 +14,7 @@ export interface PreviewParts {
 export type PreviewMat = Pick<THREE.MeshLambertMaterialParameters, 'side' | 'polygonOffset' | 'polygonOffsetFactor' | 'polygonOffsetUnits' | 'transparent' | 'opacity' | 'depthWrite' | 'flatShading'>
 
 export type PreviewItem =
-  | { kind: 'mesh'; name: string; color: string; mat: PreviewMat; position: Float32Array; normal: Float32Array; cast: boolean; receive: boolean }
+  | { kind: 'mesh'; name: string; color: string; mat: PreviewMat; position: Float32Array; normal: Float32Array; cast: boolean; receive: boolean; /** 석축 돌 무늬의 자리 (꼭짓점마다 가로·세로 m) */ stone?: Float32Array }
   | { kind: 'lines'; name: string; color: string; position: Float32Array }
   /** 같은 모양을 여러 번 (나무) — matrices: 하나에 16칸 */
   | { kind: 'inst'; name: string; color: string; mat: PreviewMat; position: Float32Array; normal: Float32Array; matrices: Float32Array; count: number; cast: boolean }
@@ -24,6 +25,22 @@ export interface PreviewSpec {
   triangles: number
   /** 모형 범위 (정사각 반쪽, m) — 카메라·그림자 범위 */
   half: number
+}
+
+/** 석축 돌 무늬 (화면이 없는 데서는 null → 단색) */
+function stoneTexture(): THREE.Texture | null {
+  if (typeof document === 'undefined' || typeof ImageData === 'undefined') return null
+  const img = stoneImage()
+  const c = document.createElement('canvas')
+  c.width = c.height = img.width
+  const g = c.getContext('2d')
+  if (!g) return null
+  g.putImageData(img, 0, 0)
+  const t = new THREE.CanvasTexture(c)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.colorSpace = THREE.SRGBColorSpace
+  t.anisotropy = 8
+  return t
 }
 
 export function sceneFromSpec(spec: PreviewSpec): PreviewParts {
@@ -43,7 +60,16 @@ export function sceneFromSpec(spec: PreviewSpec): PreviewParts {
   }
   for (const it of spec.items) {
     if (it.kind === 'mesh') {
-      const mesh = new THREE.Mesh(geometry(it.position, it.normal), lambert(it.color, it.mat))
+      const g = geometry(it.position, it.normal)
+      const mat = lambert(it.color, it.mat)
+      const tex = it.stone && stoneTexture()
+      if (it.stone && tex) {
+        g.setAttribute('uv', new THREE.BufferAttribute(it.stone.map((v) => v / STONE_TILE), 2))
+        mat.map = tex
+        mat.color.set('#ffffff')
+        disposables.push(tex)
+      }
+      const mesh = new THREE.Mesh(g, mat)
       mesh.name = it.name
       mesh.receiveShadow = it.receive
       mesh.castShadow = it.cast

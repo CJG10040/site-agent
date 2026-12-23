@@ -6,7 +6,7 @@
 
 import { deckTris } from './bridgeMesh'
 import { belowAtFn, deckZ, markZ, pieceZ, underRoadZ } from './bridges'
-import { gridTris } from './drape'
+import { gridTris, onCorner } from './drape'
 import { deckOpts, groundOpts, lightMesh, rimOf, THIN, type LightOpts } from './lightMesh'
 import { TREE_SPLIT } from './modelQuality'
 import { railTieTris, railTris, slabTris } from './railMesh'
@@ -260,19 +260,23 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
       for (let cc = 0; cc + 1 < t.cols; cc++) {
         const tl = ok(r, cc)
         const br = ok(r + 1, cc + 1)
-        const cut = m.siteGround ? m.siteGround.skip[r * t.cols + cc] : 0
+        const cut = t.cut ? t.cut.skip[r * t.cols + cc] : 0
         if (tl && br) a.f += (ok(r + 1, cc) && !(cut & 1) ? 1 : 0) + (ok(r, cc + 1) && !(cut & 2) ? 1 : 0)
       }
     const g = m.siteGround
     // 같은 자리 꼭짓점은 하나로 (to3dm weldTris)
-    const weld = (q: Acc, t2: number[]) => {
+    const weld = (q: Acc, t2: number[], known: (x: number, y: number, z: number) => boolean = () => false) => {
       const seen = new Set<string>()
-      for (let i = 0; i < t2.length; i += 3) seen.add(`${Math.round(t2[i] * 1e4)},${Math.round(t2[i + 1] * 1e4)},${Math.round(t2[i + 2] * 1e4)}`)
+      for (let i = 0; i < t2.length; i += 3) if (!known(t2[i], t2[i + 1], t2[i + 2])) seen.add(`${Math.round(t2[i] * 1e4)},${Math.round(t2[i + 1] * 1e4)},${Math.round(t2[i + 2] * 1e4)}`)
       q.v.soup += seen.size
       q.f += t2.length / 9
       return q
     }
-    if (g) weld(a, g.rim)
+    if (t.cut)
+      weld(a, t.cut.tris, (x, y, z) => {
+        const i = onCorner(t, x, y)
+        return i >= 0 && Math.abs(t.z[i] - z) < 1e-3
+      })
     put(a)
     if (g?.flat) {
       for (const p of g.polys) {
@@ -333,7 +337,7 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
   }
   for (const w of m.wallFaces) {
     soup(w.tris.length, true)
-    soup(w.back.length)
+    soup(w.cap.length, true)
   }
   for (const cf of m.cutfill) line(densifyN(cf.pts, 4, false))
   for (const p of m.minor) line(densifyN(p.outer, 4, true))
