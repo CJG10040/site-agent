@@ -759,6 +759,36 @@ export function copingTris(w: WallRun, show: (x: number, y: number) => boolean, 
   return out
 }
 
+/** 벽 선이 고리(대지 경계)를 지나는 자리에 점을 넣음 — 윗머리를 경계에서 꼭 맞게 끊게 (2026-12-24: 비운 대지 안으로 윗머리 끝이 떠 있었음) */
+export function splitRunAt(w: WallRun, rings: XY[][]): WallRun {
+  const add = w.top.slice(1).map((b, i) => {
+    const a = w.top[i]
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
+    return rings
+      .flatMap((r) =>
+        r.flatMap((c, k) => {
+          const e = r[(k + 1) % r.length]
+          const [sx, sy] = [e[0] - c[0], e[1] - c[1]]
+          const D = dx * sy - dy * sx
+          if (Math.abs(D) < 1e-9) return []
+          const t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / D
+          const s = ((c[0] - a[0]) * dy - (c[1] - a[1]) * dx) / D
+          return s >= 0 && s <= 1 && t > 1e-4 && t < 1 - 1e-4 ? [t] : []
+        }),
+      )
+      .sort((p, q) => p - q)
+  })
+  if (!add.some((l) => l.length)) return w
+  const mix = <T,>(v: T[], f: (a: T, b: T, t: number) => T): T[] => v.flatMap((a, i) => [a, ...(add[i] ?? []).map((t) => f(a, v[i + 1], t))])
+  const xy = (a: XY, b: XY, t: number): XY => [lerp(a[0], b[0], t), lerp(a[1], b[1], t)]
+  const unit = (a: XY, b: XY, t: number): XY => {
+    const q = xy(a, b, t)
+    const L = Math.hypot(q[0], q[1]) || 1
+    return [q[0] / L, q[1] / L]
+  }
+  return { ...w, top: mix(w.top, xy), foot: mix(w.foot, xy), hi: mix(w.hi, lerp), lo: mix(w.lo, lerp), up: mix(w.up, unit) }
+}
+
 /** 구간의 벽면 자리 (제방 비탈을 풀로 칠할 때) */
 export function bandPoly(w: WallRun): XY[][] {
   // 구간마다 네모 하나 (골에서 뒤집힌 것은 뺌)
