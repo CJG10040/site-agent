@@ -24,6 +24,7 @@ import { buildDecks, deckAt, inPoly as polyHas, nextTo, railPieces, roadAtFn, ty
 import { crossingPairs, layersOf } from './deckLevels'
 import { wallFaces, type WallFace } from './wallFaces'
 import { roadNet, underPaths } from './roadNet'
+import { splitZone } from './floodplain'
 import { minus } from './groundCover'
 import { cutSite, insetPoly, lineOutside, lowestIn, type SiteGround } from './siteGround'
 import { clearPiers, covers, exitsBelow, nearPath, underGround, underStrips, underSurfaces, underWalks } from './underBridge'
@@ -1004,7 +1005,15 @@ export async function buildSiteModel(
     if (r.src !== 'upis') rivers.push({ polys: r.polys, name: r.name })
     // 도시계획 하천(구역)은 하천망 물을 품으면 둔치, 아니면 물
     else if (vwWater.some((w) => w.polys.some((q) => r.polys.some((p) => polyHas(innerPt(q), p))))) banks.push({ polys: r.polys, name: `${r.name} 둔치 (도시계획 하천)` })
-    else if (!vwWater.length) rivers.push({ polys: r.polys, name: r.name })
+    // 하천 구역은 둑에서 둑까지 → 강을 따라 난 길과 둑 사이는 둔치로 (2026-12-23, floodplain.ts)
+    else if (!vwWater.length) {
+      const { water, banks: dry } = splitZone(
+        r.polys,
+        centers.map((c) => ({ pts: c.pts, w: c.width && c.width > 2 ? c.width : 6 })),
+      )
+      if (water.length) rivers.push({ polys: water, name: r.name })
+      if (dry.length) banks.push({ polys: dry, name: `${r.name} 둔치` })
+    }
   }
 
   // 물 면·둔치는 각각 하나로 합침 — 도엽 경계·축척이 다른 자료가 겹쳐 같은 높이에 두 번 그려지면 얼룩짐 (2026-11-16)
