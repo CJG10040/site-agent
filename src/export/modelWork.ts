@@ -16,7 +16,7 @@ export type ModelJob =
       /** 지형 격자 (화면에서 받아 둔 것 — 일꾼에서는 타일을 받지 않음) */
       grid: TerrainGrid | null
       dims?: Partial<Record<string, number>> | null
-      /** 대지를 가장 낮은 땅 높이로 평평하게 */
+      /** 대지를 경계에서 가장 낮은 높이로 평평하게 */
       siteFlat?: boolean
       /** 면 품질 (땅 칸은 grid에 이미 들어 있음) */
       quality?: Quality

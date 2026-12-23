@@ -29,7 +29,7 @@ import { splitZone } from './floodplain'
 import { minus } from './groundCover'
 import { schoolPaint } from './schoolPaint'
 import { splitAtSite, wellInside } from './siteClear'
-import { cutSite, insetPoly, lineOutside, lowestIn, type SiteGround } from './siteGround'
+import { cutSite, insetPoly, lineOutside, lowestEdge, type SiteGround } from './siteGround'
 import { clearPiers, covers, exitsBelow, nearPath, underGround, underStrips, underSurfaces, underWalks } from './underBridge'
 import type { RailKind } from '../lib/rail'
 
@@ -855,13 +855,14 @@ export function modelDataOf(d: DiagramData): ModelData {
 }
 
 /**
- * @param opts.siteFlat 대지를 가장 낮은 땅 높이로 평평하게 (그 바닥이 높이 0)
+ * @param opts.siteFlat 대지를 평평하게 — 주변 땅과 맞닿은 경계에서 가장 낮은 높이로 (그 바닥이 높이 0)
+ * @param opts.siteLow 평평하게 할 해발 높이 (처음 어림이 벽·다리까지 들어간 땅의 경계와 어긋날 때, 스스로 다시 부르며 넘김)
  * @param opts.grid 지형 격자를 직접 줄 때 (나중에 더 정밀한 DEM·현황측량을 올려 쓰는 자리). 주지 않으면 10m 지형 타일을 읽는다.
  */
 export async function buildSiteModel(
   d: ModelData,
   half: number,
-  opts: { grid?: TerrainGrid | null; dims?: Partial<Record<string, number>> | null; siteFlat?: boolean; envelope?: { slabs: { bottom: number; top: number; positions: number[]; indices: number[] }[]; note: string } | null } = {},
+  opts: { grid?: TerrainGrid | null; dims?: Partial<Record<string, number>> | null; siteFlat?: boolean; siteLow?: number; envelope?: { slabs: { bottom: number; top: number; positions: number[]; indices: number[] }[]; note: string } | null } = {},
 ): Promise<SiteModel> {
   // 어림 치수 (modelDims.ts) — 고친 값 + 기본값
   const dm = dimsOf(opts.dims)
@@ -1372,15 +1373,19 @@ export async function buildSiteModel(
   const SX = (q: { x: number; y: number }): XY => [q.x - X0, q.y - Y0]
   /** 대지 안이나 경계 위의 잰 점 */
   const ownPts = firstFit && surveyIn ? surveyIn.pts.filter((q) => onRing(surveyIn.rings, q.x, q.y) || insideRings(surveyIn.rings, q.x, q.y)) : []
-  // 대지 평평하게 (2026-12-23 사용자 요청): 대지 안에서 가장 낮은 땅이 높이 0 — 라이노 작업 평면 위에 바로 그리고, 높이 0에서 그린 설계안이 바닥에 앉음
+  // 대지 평평하게 (2026-12-23 사용자 요청): 주변 땅과 맞닿은 경계에서 가장 낮은 곳이 높이 0 — 라이노 작업 평면 위에 바로 그리고, 높이 0에서 그린 설계안이 바닥에 앉음.
+  // 처음엔 대지 안쪽까지 봐서, 한가운데가 꺼진 대지는 둘레 땅보다 모두 낮게 파였음 (같은 날 사용자)
   const sitePolys = clipPolys(polysOf(d.boundary, f), half)
+  /** 경계에서 직접 잰 점 */
+  const edgePts = surveyIn ? ownPts.filter((q) => onRing(surveyIn.rings, q.x, q.y)) : []
   const siteLow = (() => {
     if (!opts.siteFlat || !sg) return null
-    // 잰 높이가 있으면 그 가운데 가장 낮은 값
-    if (ownPts.length) return Math.min(...ownPts.map((q) => q.z))
-    const level = groundZ({ g: sg, X0, Y0, z0: 0 })
+    if (opts.siteLow !== undefined) return opts.siteLow
+    // 경계에서 잰 높이가 있으면 그 가운데 가장 낮은 값 (안쪽에서만 쟀으면 거기에 맞춘 땅의 경계)
+    if (edgePts.length) return Math.min(...edgePts.map((q) => q.z))
+    const level = groundZ({ g: firstFit?.step ? { ...sg, z: firstFit.step.inner } : sg, X0, Y0, z0: 0 })
     // 해발 0은 지형 자료가 없는 자리 (groundZ)
-    return lowestIn(sitePolys, (x, y) => level(x, y) || NaN)
+    return lowestEdge(sitePolys, (x, y) => level(x, y) || NaN)
   })()
   const flat = siteLow !== null && sitePolys.length > 0
   if (flat) {
@@ -1388,7 +1393,8 @@ export async function buildSiteModel(
     elev = siteLow
   }
   // 높이 함수는 자료 + 계산식 (samplers.ts) — 라이노 파일을 일꾼(Web Worker)에서 쓸 때 자료만 넘김
-  const ground: GroundData | null = sg ? { g: sg, X0, Y0, z0, ...(flat ? { flat: sitePolys } : {}) } : null
+  // (평평한 바닥은 주변 땅·다리·벽을 다 만든 뒤에 넣음 — 둘레가 그 바닥에 끌려 바뀌지 않게)
+  const ground: GroundData | null = sg ? { g: sg, X0, Y0, z0 } : null
   let zAt = groundZ(ground)
   const waterAt = waterAtFn(shaped?.water ?? null, z0)
   // 상판 높이: 정밀도로지도 노면 높이(지형과의 기준 차이를 뺀 것) → 둘레에서 이어지는 도로 높이 → 양 끝 땅
@@ -1542,8 +1548,8 @@ export async function buildSiteModel(
     zAt = groundZ(ground)
   }
   const terrain = sg ? terrainSubset(sg, X0, Y0, z0, half) : null
-  /** 대지를 평평하게 하기 전 땅 */
-  const wasAt = flat && sg ? groundZ({ g: sg, X0, Y0, z0 }) : zAt
+  /** 벽 선에서 꺾기 전 땅 (대지를 평평하게 하기 전) */
+  const wasAt = zAt
   const sideOf = (z: Float32Array) => ({ t: terrainSubset({ ...sg!, z }, X0, Y0, z0, half)!, at: groundZ({ g: { ...sg!, z }, X0, Y0, z0 }) })
   const [stepIn, stepOut] = terrain && layers ? [sideOf(layers.inner), sideOf(layers.outer)] : [null, null]
   // 석축·옹벽·제방 (wallGround.ts): 땅 면을 벽의 윗선·아랫선에서 꺾음 — 뒤이어 얹는 도로·인도·잔디는 꺾인 땅을 따름
@@ -1594,7 +1600,15 @@ export async function buildSiteModel(
     zAt = groundZ(ground)
   }
   /** 대지를 평평하게 하기 전, 벽 선에서 꺾은 땅 */
-  const bentAt = flat && ground ? groundZ({ ...ground, flat: undefined }) : zAt
+  const bentAt = zAt
+  if (flat && ground && terrain) {
+    // 처음 어림은 다리·석축·옹벽이 땅을 고치기 전 경계라, 그 뒤 땅과 어긋나면 맞는 높이로 다시 (높이 0이 바뀌면 모든 높이가 따라 바뀜)
+    const at = stepIn?.at ?? bentAt
+    const off = opts.siteLow === undefined && !edgePts.length ? lowestEdge(sitePolys, (x, y) => (Number.isNaN(terrainZ(terrain, x, y)) ? NaN : at(x, y))) : null
+    if (off !== null && Math.abs(off) > 0.01) return buildSiteModel(d, half, { ...opts, grid, siteLow: z0 + off })
+    ground.flat = sitePolys
+    zAt = groundZ(ground)
+  }
   const siteGround = terrain ? cutSite(terrain, sitePolys, bentAt, flat, stepIn && stepOut ? { inner: stepIn.t.z, outer: stepOut.t.z, zIn: stepIn.at, zOut: stepOut.at } : null, terrain.patch) : null
   // 벽면은 벽마다 따로, 제방 비탈은 땅 면에 그대로 (그 위에 잔디를 얹음)
   const faceOf = runs.map((): number[] => [])
@@ -2453,7 +2467,7 @@ export function modelNotes(m: SiteModel, meta: { title: string; address: string;
     ['원점 EPSG:5186 (중부원점)', `X ${f(m.origin.x5186)} / Y ${f(m.origin.y5186)}`],
     ['원점 경위도 (WGS84)', `${f(m.origin.lon, 7)}, ${f(m.origin.lat, 7)}`],
     ['진북', `모형 +y에서 ${m.origin.trueNorthDeg >= 0 ? '시계' : '반시계'} 방향으로 ${f(Math.abs(m.origin.trueNorthDeg), 2)}°`],
-    ['높이 0', m.siteGround?.flat && m.origin.elev !== null ? `평평하게 고른 대지 바닥 = 대지에서 가장 낮은 땅 (해발 약 ${f(m.origin.elev, 1)}m, 지형 격자 추정)` : m.origin.elev !== null ? `대지 중심 지면 (해발 약 ${f(m.origin.elev, 1)}m, 지형 격자 추정)` : '대지 중심 지면 (지형 자료 없음)'],
+    ['높이 0', m.siteGround?.flat && m.origin.elev !== null ? `평평하게 고른 대지 바닥 = 주변 땅과 맞닿은 경계에서 가장 낮은 곳 (해발 약 ${f(m.origin.elev, 1)}m, 지형 격자 추정)` : m.origin.elev !== null ? `대지 중심 지면 (해발 약 ${f(m.origin.elev, 1)}m, 지형 격자 추정)` : '대지 중심 지면 (지형 자료 없음)'],
     [
       '지형',
       m.terrainSource === 'map'
