@@ -201,6 +201,7 @@ export default function SourcePicker({ project, update, config }: Props) {
                         {u.n5 > 0 ? `${dropped > 0 ? ', ' : '에 '}1:5,000 ${fmt(u.n5)}개 넣음` : ''}
                       </span>
                     )}
+                    {!opts.includes('1000') && <span className="small muted">늘 새 자료로 (옛 하천은 지금 도로와 어긋남)</span>}
                     {NEW5000[k] !== undefined && ctx.cover5000.length > 0 && !opts.includes('5000') && <span className="small muted">1:5,000을 다시 올리면 고를 수 있음</span>}
                   </div>
                 </div>
