@@ -12,7 +12,7 @@ import type { Position } from 'geojson'
 import { inNgii, type DiagramData } from '../diagrams/data'
 import type { Areal } from '../lib/geo'
 import { utmkToWgs84, wgs84To5186, wgs84ToUtmk } from '../lib/proj'
-import { deckGaps, insideOf, joinKerbs, kerbFix, kerbsOfHd, missingBands, readWalkLines, restKerbs, walkBand } from './walkBand'
+import { deckGaps, deckTrim, insideOf, joinKerbs, kerbFix, kerbsOfHd, missingBands, readWalkLines, restKerbs, walkBand } from './walkBand'
 import { buildTrees, MIX_SOURCE, type ModelTree, type TreeSrc } from './trees'
 import { fitSurvey, heightAt, insideRings, onRing, WALL_NEAR, wallBeside, withSurvey, type FitResult } from '../lib/surveyFit'
 import { terrainAround, terrainSourceLabel, terrainSourceNote, type TerrainGrid } from '../lib/terrain'
@@ -720,6 +720,14 @@ function ahead(t: number[], d: number): number[] {
     for (let k = 0; k < 9; k++) out.push(t[i + k] + (n[k % 3] / L) * d)
   }
   return out
+}
+
+/** 조건에 맞는 데가 min(m) 넘게 이어지는 토막만 빼고 남김 (가로질러 지나가는 것은 그대로) */
+function dropRuns(pts: XY[], hit: (x: number, y: number) => boolean, min: number): XY[][] {
+  const runs = keepLine(pts, 0.5, hit).filter((r) => r.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) : 0), 0) >= min)
+  if (!runs.length) return [pts]
+  const at = roadDirs(runs)
+  return keepLine(pts, 0.5, (x, y) => !at.near(x, y, 0.05))
 }
 
 /** 선을 every m마다 끊어 보며 남길 자리만 */
@@ -2034,6 +2042,9 @@ export async function buildSiteModel(
   // 담장·철책: 정밀도로지도 방호시설과 같은 것(0.7m 안)은 한 번만, 내 대지에 딸린 것은 헌 것으로 (siteClear.ts)
   const barrierAt = roadDirs(barriers.map((b) => b.pts))
   const street = (x: number, y: number) => onRoad(x, y) || walks.some((p) => polyHas([x, y], p))
+  // 다리 난간과 4m 넘게 나란한(1m 안) 담장은 그 난간 — 상판에 이미 있으므로 또 세우지 않음 (방음벽은 높아서 둠)
+  const deckRails = roadDirs(decks.flatMap((dk) => dk.railSegs))
+  const byRail = (x: number, y: number) => !!deckRails.near(x, y, 1)
   const fences: SiteModel['fences'] = !n
     ? []
     : n.fences.flatMap((w) => {
@@ -2041,6 +2052,7 @@ export async function buildSiteModel(
         return linesOfGeom(w.geom)
           .flatMap((l) => clipLine(l, half))
           .flatMap((l) => (guard ? keepLine(l, 1, (x, y) => !barrierAt.near(x, y, 0.7)) : [l]))
+          .flatMap((l) => (decks.length && !/소음|방음/.test(w.kind) ? dropRuns(l, byRail, 4) : [l]))
           .flatMap((l) => railPieces(decks, l))
           .flatMap(({ pts, deck }) =>
             (deck === undefined && sitePolys.length ? splitAtSite(pts, sitePolys, street) : [{ pts, old: false }]).map((q) => ({
@@ -2220,8 +2232,10 @@ export async function buildSiteModel(
     walks.filter((p) => !lowWalkSet.has(p)),
     bridges,
   )
-  let walksGround = [...ws.ground, ...lowWalks, ...walksLow]
-  const walksOnDeck = ws.on
+  // 상판 밖으로 몇 cm 삐져나온 인도가 다리 밑 비탈로 떨어지지 않게
+  const trim = deckTrim(ws.ground, ws.on.length ? bridges.flatMap((dk) => dk.railSegs) : [])
+  let walksGround = [...minus(ws.ground, trim.outer), ...lowWalks, ...walksLow]
+  const walksOnDeck = ws.on.flatMap((o) => minus([o.poly], trim.inner).map((poly) => ({ poly, deck: o.deck })))
 
   // 석축·옹벽 벽면과 제방 비탈 위로 삐져나온 도로·인도 가장자리는 잘라 냄 (벽을 타고 흘러내리지 않게)
   const inPaved = (() => {

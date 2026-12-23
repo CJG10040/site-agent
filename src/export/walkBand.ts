@@ -553,3 +553,33 @@ export function deckGaps(walks: Poly[], edges: [XY, XY][]): Poly[] {
   const segs = edges.filter(([a, b]) => dist(a, b) > 1).map(([a, b]): Kerb => ({ pts: [a, b] }))
   return kerbFix(walks, segs, 3.5).fill
 }
+
+/**
+ * 다리 난간 밖으로 삐져나온 실 같은 인도를 잘라 낼 띠: 난간 바깥 0.9m 안에서 끝나는 곳만 (땅 인도가 난간 곁으로 이어지면 그대로).
+ * inner 는 난간 옆면과 같은 자리에 겹쳐 얼룩지지 않게 안쪽으로 6cm 물리는 띠.
+ */
+export function deckTrim(ground: Poly[], edges: [XY, XY][]): { outer: Poly[]; inner: Poly[] } {
+  const on = insideOf(ground)
+  const outer: Poly[] = []
+  const inner: Poly[] = []
+  for (const [a, b] of edges) {
+    const L = dist(a, b)
+    if (L < 0.5) continue
+    const [ux, uy] = [(b[0] - a[0]) / L, (b[1] - a[1]) / L]
+    // 상판 고리는 반시계 → 바깥은 오른쪽 (uy, -ux)
+    const at = (t: number, o: number): XY => [a[0] + ux * t + uy * o, a[1] + uy * t - ux * o]
+    const quad = (s: number, e: number, i: number, o: number): Poly => ({ outer: [at(s, i), at(s, o), at(e, o), at(e, i)], holes: [] })
+    inner.push(quad(0, L, -0.06, 0.02))
+    const n = Math.max(1, Math.round(L))
+    let from: number | null = null
+    for (let i = 0; i <= n; i++) {
+      const thin = i < n && !on(...at(((i + 0.5) * L) / n, 0.9))
+      if (thin && from === null) from = i
+      if (!thin && from !== null) {
+        outer.push(quad((from * L) / n - 0.02, (i * L) / n + 0.02, -0.02, 0.9))
+        from = null
+      }
+    }
+  }
+  return { outer, inner }
+}
