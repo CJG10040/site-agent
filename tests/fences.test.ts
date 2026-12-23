@@ -111,9 +111,11 @@ describe('모형에서', () => {
     expect(m.lamps.length).toBe(1)
   })
 
-  test('빨간 포장은 하나로 잇고, 그 밑 도로는 도려내 겹치지도 비지도 않음', () => {
+  test('빨간 포장은 두 도엽 구역을 이은 양 끝 입구에만, 그 밑 도로는 도려내 겹치지도 비지도 않음', () => {
     const red = m.safety.filter((s) => s.kind === 'school').map((s) => s.poly)
-    expect(red.length).toBe(1)
+    // 구역은 20~120m 하나: 이어진 60~80m에는 입구가 생기지 않음
+    expect(red.length).toBe(2)
+    for (const [x, on] of [[25, false], [35, true], [50, false], [70, false], [90, false], [105, true], [115, false]] as const) expect(has(red, x, -29), `${x}`).toBe(on)
     const f = roadFaces(m)
     for (let x = -100; x <= 150; x += 3.7) for (let y = -39; y < -19; y += 2.3) expect(Number(has(red, x, y)) + Number(has(f.roads, x, y)), `${x},${y}`).toBe(1)
     // 적색 포장을 끄면 도로가 온전히

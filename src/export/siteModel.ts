@@ -27,6 +27,7 @@ import { bandPoly, bendGround, cellsOnRings, copingTris, faceUv, onBand, patchZ,
 import { roadNet, underPaths } from './roadNet'
 import { splitZone } from './floodplain'
 import { minus } from './groundCover'
+import { schoolPaint } from './schoolPaint'
 import { splitAtSite, wellInside } from './siteClear'
 import { cutSite, insetPoly, lineOutside, lowestIn, type SiteGround } from './siteGround'
 import { clearPiers, covers, exitsBelow, nearPath, underGround, underStrips, underSurfaces, underWalks } from './underBridge'
@@ -1962,8 +1963,26 @@ export async function buildSiteModel(
         return clipPolys(polysOf(s.geom, f), half).map((poly) => ({ poly, kind }))
       })
     : []
-  // 적색 포장: 옆 도엽과 겹쳐 두 번 그려진 것은 하나로
-  const reds = joinStrips(safeZones.filter((s) => s.kind === 'school').map((s) => s.poly))
+  // 적색 포장: 구역 도로 전체가 아니라 횡단보도 앞과 구역 입구만 (schoolPaint.ts). 옆 도엽과 겹쳐 두 번 그려진 구역은 하나로
+  const hdOf = (kind: string) => (d.hd?.lanes ?? []).filter((l) => l.kind === kind).flatMap((l) => hdLines([l.geom]))
+  const reds = joinStrips(
+    minus(
+      schoolPaint({
+        zones: joinStrips(safeZones.filter((s) => s.kind === 'school').map((s) => s.poly)),
+        crosswalks,
+        roads: (n?.centers.length ? n.centers : d.roads).flatMap((c) =>
+          linesOfGeom(c.geom).flatMap((l) => clipLine(l, half + 50)).map((pts) => ({ pts, width: c.width, lanes: c.lanes, oneway: c.oneway })),
+        ),
+        stopLines: hdOf('530'),
+        middles: hdOf('501'),
+        walks,
+        paved: pavedAt,
+        over: onOver,
+        half,
+      }),
+      crosswalks,
+    ),
+  )
   const safety: SiteModel['safety'] = [...safeZones.filter((s) => s.kind !== 'school'), ...reds.map((poly) => ({ poly, kind: 'school' as const }))]
   const hatch = safety.filter((s) => s.kind === 'painted').flatMap((s) => hatchStripes(s.poly, dm))
 

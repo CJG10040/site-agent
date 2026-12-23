@@ -22,7 +22,7 @@ const lengthOf = (l: XY[]) => l.reduce((s, p, i) => (i ? s + dist(l[i - 1], p) :
 const median = (v: number[]) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)]
 
 /** 곧은 데의 점을 뺌 (어긋남 2cm까지) — 면 겹침 계산이 빨라짐 */
-function slim(p: XY[]): XY[] {
+export function slim(p: XY[]): XY[] {
   if (p.length < 3) return p
   const keep = new Set([0, p.length - 1])
   const todo: [number, number][] = [[0, p.length - 1]]
@@ -56,7 +56,7 @@ function lefts(p: XY[]): XY[] {
 }
 
 /** 선분을 칸(10m)에 담아 가까운 것만 봄 */
-class Segs {
+export class Segs {
   private cells = new Map<string, { a: XY; b: XY; u: XY; id: number }[]>()
   add(l: XY[], id: number) {
     for (let i = 1; i < l.length; i++) {

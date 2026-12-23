@@ -164,7 +164,7 @@ export interface NgiiData {
   /** 지형을 1:1,000으로 골랐을 때 반씩 섞는 1:5,000 등고선·표고점 (2026-12-10, lib/terrainFine — 1:5,000을 함께 올렸을 때만) */
   alt5000?: { contours: { geom: Lines; z: number }[]; spots: { lon: number; lat: number; z: number }[] } | null
   /** 아래는 1:1,000 수치지도에만 (15-F) */
-  centers: { geom: Lines; width: number | null; lanes: number | null; name: string }[]
+  centers: { geom: Lines; width: number | null; lanes: number | null; name: string; oneway?: boolean }[]
   crosswalks: Areal[]
   /** 안전지대 (A005): kind = 교통섬 / 평면(도색) / 어린이보호구역 */
   safety: { geom: Areal; kind: string }[]
@@ -749,7 +749,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
       spotsDropped,
       walls: lines('ngii:wall').map((f) => ({ geom: f.geometry as Lines, kind: str(f.properties.kind), top: f.properties.top !== false, h: num(f.properties.h) })),
       cutfill: lines('ngii:cutfill').map((f) => ({ geom: f.geometry as Lines, kind: str(f.properties.kind), top: f.properties.top !== false })),
-      centers: lines('ngii:center').map((f) => ({ geom: f.geometry as Lines, width: num(f.properties.width), lanes: num(f.properties.lanes), name: str(f.properties.name) })),
+      centers: lines('ngii:center').map((f) => ({ geom: f.geometry as Lines, width: num(f.properties.width), lanes: num(f.properties.lanes), name: str(f.properties.name), oneway: f.properties.oneway === true })),
       crosswalks: nfeats('ngii:crosswalk').filter((f) => isAreal(f.geometry)).map((f) => f.geometry as Areal),
       safety: nfeats('ngii:safety')
         .filter((f) => isAreal(f.geometry))
