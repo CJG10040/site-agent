@@ -148,8 +148,7 @@ export interface NgiiData {
   /** 도로경계 면 (인도 포함 도로 전체) */
   roads: Areal[]
   walks: Areal[]
-  /** 1:1,000 보도 선 + 폭(m) */
-  /** 폭이 적힌 선 = 차도 쪽 연석선, 인도는 거기서 바깥으로 폭만큼 (export/walkBand.ts) */
+  /** 1:1,000 보도 선 + 폭(m). 폭이 적힌 선 = 차도 쪽 연석선, 인도는 거기서 바깥으로 폭만큼 (export/walkBand.ts) */
   walkLines: { geom: Lines; width: number | null }[]
   /** 1:5,000 보도를 쓸 때: 그 사이 바뀌지 않은 곳의 1:1,000 연석선 (보도 면의 차도 쪽 변을 맞추는 데만) */
   kerbLines?: { geom: Lines; width: number | null }[]
