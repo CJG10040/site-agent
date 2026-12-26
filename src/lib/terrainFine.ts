@@ -67,7 +67,7 @@
 import Delaunator from 'delaunator'
 import type { NgiiData } from '../diagrams/data'
 import { wgs84ToUtmk } from './proj'
-import { deckContourCutter } from './deckContours'
+import { deckContourCutter, drawsContours } from './deckContours'
 import { structureZones } from './structures'
 import { sampleAt, type TerrainGrid } from './terrain'
 
@@ -1582,7 +1582,7 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
   // ── 점: 등고선 꼭짓점(긴 변은 10m마다 채움) + 표고점·기준점, 0.5m 안 겹친 점은 하나만
   const zones = structureZones(n, (p) => wgs84ToUtmk(p[0], p[1]))
   // 상판 옆 변을 따라 그린 등고선은 땅이 아니라 뺌 (deckContours.ts)
-  const offDeck = deckContourCutter((n.bridges ?? []).filter((b) => b.deck !== 'underpass').flatMap((b) => polysXY(b.geom)))
+  const offDeck = deckContourCutter((n.bridges ?? []).flatMap((b) => polysXY(b.geom).filter((r) => drawsContours(b.deck, r))))
   const { xs, zs, nContour, lines: lines5179, spots } = gatherPoints(n.contours, n.spots, near, (x, y) => zones.nearRamp(x, y) || zones.onDeck(x, y), offDeck)
   if (zs.length < 10) return null
 

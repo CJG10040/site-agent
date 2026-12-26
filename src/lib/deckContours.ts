@@ -123,3 +123,10 @@ export function deckContourCutter(decks: XY[][][]): (pts: XY[]) => XY[][] {
     return out.filter((l) => l.length >= 2)
   }
 }
+
+/** 등고선을 거를 면인지: 다리·고가는 모두, 지하차도는 긴 것만 (구덩이 둘레를 따라 그린 등고선 — 짧은 것은 산·둑 밑 통로라 둘레가 진짜 비탈) */
+export function drawsContours(deck: 'bridge' | 'overpass' | 'underpass', rings: XY[][]): boolean {
+  if (deck !== 'underpass') return true
+  const r = rings[0] ?? []
+  return r.reduce((t, p, i) => t + Math.hypot(r[(i + 1) % r.length][0] - p[0], r[(i + 1) % r.length][1] - p[1]), 0) > 150
+}
