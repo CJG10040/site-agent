@@ -65,6 +65,9 @@ export const crossProps = (r: Rec): Record<string, unknown> => {
   return { name: r['명칭'] ?? '', kind, length: num(r['연장']), width: null, height: num(r['높이']), deck: /지하/.test(kind) ? 'underpass' : 'overpass', river: '' }
 }
 
+/** 터널 (A011, 2026-12-26): 도로 면·중심선이 산 위로 그려진 자리 — 3D에서 도로를 빼고 입구를 세움 (export/tunnels.ts) */
+export const tunnelProps = (r: Rec): Record<string, unknown> => ({ name: r['명칭'] ?? '', kind: '터널', length: num(r['연장']), width: num(r['폭']), height: num(r['높이']), deck: 'tunnel', river: '' })
+
 /** 철도 선로 (A015, 선로 한 줄마다 한 선 — 지하 구간은 없음): 구분 = 고속철도 / 보통철도 / 지하철(지상) / 특수철도 / 모노레일.
  *  이름은 축척·도엽마다 적는 법이 달라(광주지하철1호선·광주1호선·지하철1호선, 호남고속철도호남선·'호남고속철도,호남선') 그대로 두고 그릴 때 맞춘다 (lib/rail) */
 export const railProps = (r: Rec): Record<string, unknown> => ({ name: r['명칭'] ?? '', kind: r['구분'] ?? '' })
@@ -148,6 +151,7 @@ const WANTS: Want[] = [
   // 교량(A007: 도로교·보도교·철교)·입체교차부(A009: 고가차도·지하차도) — 3D에서 상판을 띄움 (2026-11-16)
   { match: (n) => n.startsWith('N3A_A007'), key: 'bridge', props: bridgeProps, terrain: false },
   { match: (n) => n.startsWith('N3A_A009'), key: 'bridge', props: crossProps, terrain: false },
+  { match: (n) => n.startsWith('N3A_A011'), key: 'bridge', props: tunnelProps, terrain: false },
   { match: (n) => n === 'N3L_G0030000' || n === 'N3A_G0030000', key: 'garage', props: garageProps, terrain: false },
   // 철도 (2026-12-03 사용자 결정: 도판 바탕도·교통 도판 + 3D 자갈 둑·레일·승강장·지붕) — A015 선로, A017 철도중심선(노선마다 한 줄 — 도판 철도 기호), A016 철도경계(철도 땅), A019 승강장, A020 승강장 지붕
   { match: (n) => n === 'N3L_A0150000', key: 'rail', props: railProps, terrain: false },

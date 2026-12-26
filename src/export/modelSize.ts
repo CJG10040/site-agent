@@ -341,6 +341,7 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
   for (const w of m.wallFaces) {
     soup(w.tris.length, true)
     soup(w.cap.length, true)
+    if (w.hole) soup(w.hole.length, true)
   }
   for (const cf of m.cutfill) line(densifyN(cf.pts, 4, false))
   for (const p of m.minor) line(densifyN(p.outer, 4, true))

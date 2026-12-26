@@ -200,7 +200,7 @@ function indexOf(project: Project, ctx: PickCtx): Index | null {
   const decks: Deck[] = []
   for (const f of fs('bridge')) {
     const g = f.geometry
-    if (!g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) continue
+    if (!g || f.properties.deck === 'tunnel' || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) continue
     const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates
     for (const poly of polys) {
       const rings = poly.map((r) => r.map((p) => [p[0] * kx, p[1] * ky] as [number, number]))

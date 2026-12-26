@@ -863,7 +863,13 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       }
       const user = { 종류: w.kind, '높이(m)': w.h === null ? '모름' : String(w.h) }
       const label = `${w.kind}${w.h ? ` 높이 ${w.h}m` : ''}`
-      addMeshObj(wm, 'wall', `${label} 벽면`, user, undefined, w.sort === 'stone' ? 'stone' : undefined, w.uv)
+      addMeshObj(wm, 'wall', w.hole ? label : `${label} 벽면`, user, undefined, w.sort === 'stone' ? 'stone' : undefined, w.uv)
+      if (w.hole) {
+        const inner = newMesh()
+        addTris(inner, w.hole)
+        addMeshObj(inner, 'wall', `${label} 안쪽`, user)
+        continue
+      }
       const cap = newMesh()
       addTris(cap, w.cap)
       addMeshObj(cap, 'wall', `${label} 윗머리`, user)

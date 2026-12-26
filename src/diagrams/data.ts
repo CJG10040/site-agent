@@ -176,6 +176,8 @@ export interface NgiiData {
   water: { geom: Areal; kind: 'water' | 'bank' | 'lake' | '' }[]
   /** 교량(A007)·입체교차부(A009) — deck: bridge 교량 / overpass 고가차도 / underpass 지하차도 */
   bridges: { geom: Areal; name: string; kind: string; length: number | null; width: number | null; height: number | null; deck: 'bridge' | 'overpass' | 'underpass'; river: string }[]
+  /** 터널 (A011, 2026-12-26) — 이 면 안의 도로는 산 밑 */
+  tunnels: { geom: Areal; name: string; height: number | null }[]
   /** 지하주차장 출입구 (2026-12-03, 기타경계 G003) — 대개 경사로 둘레 U자 선 (lib/structures) */
   garages: { geom: Lines | Areal }[]
   /** 정밀도로지도 노면 높이(실측, 5m 칸 — 고가 위 층 뺀 땅 노면) — 지형을 도로에서 실측에 맞춤 (2026-12-10, lib/terrainFine). 정밀도로지도를 올렸을 때만 */
@@ -769,7 +771,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
         }),
       // 1:1,000을 골라도 겹치지 않는 1:5,000 교량·고가차도는 보탬 (2026-12-03)
       bridges: [...nfeats('ngii:bridge'), ...supplementBridges(project, st, nfeats('ngii:bridge'))]
-        .filter((f) => isAreal(f.geometry))
+        .filter((f) => isAreal(f.geometry) && f.properties.deck !== 'tunnel')
         .map((f) => {
           const deck = str(f.properties.deck)
           return {
@@ -783,6 +785,9 @@ export function buildDiagramData(project: Project): DiagramData | null {
             river: str(f.properties.river),
           }
         }),
+      tunnels: [...nfeats('ngii:bridge'), ...supplementBridges(project, st, nfeats('ngii:bridge'))]
+        .filter((f) => isAreal(f.geometry) && f.properties.deck === 'tunnel')
+        .map((f) => ({ geom: f.geometry as Areal, name: str(f.properties.name), height: num(f.properties.height) })),
       garages: nfeats('ngii:garage')
         .filter((f) => f.geometry && (isLinear(f.geometry) || isAreal(f.geometry)))
         .map((f) => ({ geom: f.geometry as Lines | Areal })),

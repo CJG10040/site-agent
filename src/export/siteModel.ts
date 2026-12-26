@@ -29,6 +29,7 @@ import { bandPoly, bendGround, cellsOnRings, copingTris, faceUv, onBand, patchZ,
 import { roadNet, underPaths } from './roadNet'
 import { splitZone } from './floodplain'
 import { minus } from './groundCover'
+import { openParts, portalFloor, portalMesh, portalsOf, type TunnelSrc } from './tunnels'
 import { schoolPaint } from './schoolPaint'
 import { offSiteDecks, offSiteFaces, offSiteLines, offSitePoint, offSiteRail, splitAtSite } from './siteClear'
 import { cutSite, insetPoly, lineOutside, lowestEdge, type SiteGround } from './siteGround'
@@ -119,6 +120,8 @@ export interface WallFace {
   uv?: number[]
   /** 윗머리(갓돌·콘크리트 턱) 삼각형 */
   cap: number[]
+  /** 터널 입구의 어두운 안쪽 (tunnels.ts) — 있으면 땅에 난 빈자리가 아니라 땅 앞에 세운 벽 */
+  hole?: number[]
 }
 
 export interface SiteModel {
@@ -868,14 +871,55 @@ export async function buildSiteModel(
   const inSquare = ([x, y]: XY) => Math.abs(x) <= half && Math.abs(y) <= half
   const sitePolys = clipPolys(polysOf(d.boundary, f), half)
 
+  // ── 터널 (tunnels.ts): 터널 속 도로는 산 위로 그려져 있음 → 도로 면·중심선에서 빼고 입구를 세움. 수치지도가 없으면 표준노드링크의 터널 링크를 차로 폭으로
+  const tunnels: TunnelSrc[] = (d.ngii?.tunnels ?? []).map((t) => ({ polys: clipPolys(polysOf(t.geom, f), half + 60), name: t.name, height: t.height })).filter((t) => t.polys.length)
+  if (!d.ngii?.centers.length)
+    for (const l of d.links) {
+      if (l.roadType !== '004') continue
+      for (const pts of (l.geom.type === 'LineString' ? [l.geom.coordinates] : l.geom.coordinates).map((c) => c.map(f)).flatMap((q) => clipLine(q, half + 60))) {
+        const dl = densifyLine(pts, 3)
+        if (dl.length < 2) continue
+        const { left, right } = ribbon(dl, Math.max(8, (l.lanes ?? 2) * 3.25 + 3))
+        const p = toPoly([[...left, ...[...right].reverse()]])
+        if (p) tunnels.push({ polys: [p], name: l.name, height: null })
+      }
+    }
+  /** 산 위에서 터널을 가로질러 넘는 길 (터널 속 도로와 겹쳐 지워지는 자리를 다시 폄) */
+  const overTunnel: { pts: XY[]; w: number }[] = []
+  const openLine = (line: number[][], xy: (p: number[]) => XY, w?: number | null) => {
+    if (!tunnels.length) return [line]
+    const { open, over } = openParts(line, xy, tunnels)
+    if (w && w > 2) for (const pts of over) overTunnel.push({ pts, w })
+    return open
+  }
+
   const centers = d.roads.flatMap((r) => {
     const parts = r.geom.type === 'LineString' ? [r.geom.coordinates] : r.geom.coordinates
-    return parts.map((c) => ({ pts: c.map(f), width: r.width }))
+    return parts.flatMap((c) => openLine(c.map(f), (p) => p as XY, d.ngii?.centers.length ? null : r.width)).map((pts) => ({ pts: pts as XY[], width: r.width }))
   })
   const roadCenters = centers.flatMap((c) => clipLine(c.pts, half).map((pts) => ({ pts, width: c.width })))
 
   // ── 수치지도: 도엽 안 도로는 측량한 도로경계 면을 합쳐 쓰고, 도엽 밖만 도로중심선으로
-  const n = d.ngii
+  /** 터널로 들어가는 자리 (수치지도 중심선, 없으면 온라인 도로) */
+  const portals = tunnels.length
+    ? portalsOf(
+        tunnels,
+        d.ngii?.centers.length
+          ? d.ngii.centers.flatMap((c) => (c.geom.type === 'LineString' ? [c.geom.coordinates] : c.geom.coordinates)).map((l) => l.map(f))
+          : d.links.flatMap((l) => (l.geom.type === 'LineString' ? [l.geom.coordinates] : l.geom.coordinates)).map((l) => l.map(f)),
+        half,
+      )
+    : []
+  const n =
+    d.ngii && tunnels.length
+      ? {
+          ...d.ngii,
+          centers: d.ngii.centers.flatMap((c) => {
+            const parts = (c.geom.type === 'LineString' ? [c.geom.coordinates] : c.geom.coordinates).flatMap((l) => openLine(l, (p) => f(p), c.width))
+            return parts.length ? [{ ...c, geom: { type: 'MultiLineString' as const, coordinates: parts } }] : []
+          }),
+        }
+      : d.ngii
   const lonlatOf = ([x, y]: XY): [number, number] => {
     // 원점 주변 1차식 (범위 몇 km 안에서 충분)
     const kx = 111320 * Math.cos((lat * Math.PI) / 180)
@@ -917,6 +961,16 @@ export async function buildSiteModel(
     roads = [...merged, ...(outside.length ? roadSurfaces(outside, half) : [])]
     roadSource = outside.length ? 'mixed' : 'map'
   } else roads = roadSurfaces(centers, half)
+  if (tunnels.length) {
+    const was = insideOf(roads)
+    roads = minus(roads, tunnels.flatMap((t) => t.polys))
+    for (const { pts, w } of overTunnel) {
+      if (!was(pts[0][0], pts[0][1]) || !was(pts[pts.length - 1][0], pts[pts.length - 1][1])) continue
+      const { left, right } = ribbon(pts, w)
+      const p = toPoly([[...left, ...[...right].reverse()]])
+      if (p) roads.push(p)
+    }
+  }
 
 
   // ── 하천 (2026-11-16): 같은 하천을 자료 여럿이 겹쳐 그리던 것을 물(실폭하천·호수) / 둔치(하천경계에서 물을 뺀 곳)로 나눔.
@@ -1251,13 +1305,12 @@ export async function buildSiteModel(
   const underSet = new Set<Poly>()
   const underExtra: Poly[] = []
   const underFaces = new Map<UnderRoad, Poly[]>()
+  const fromMap = !!n?.centers.length
+  /** 차도 중심선과 폭 (수치지도가 있으면 그것, 없으면 온라인 도로망) */
+  const own: { pts: XY[]; w: number }[] = fromMap
+    ? n!.centers.flatMap((c) => (c.geom.type === 'LineString' ? [c.geom.coordinates as Position[]] : (c.geom.coordinates as Position[][])).map((l) => ({ pts: l.map(f), w: c.width && c.width > 2 ? c.width : c.lanes ? c.lanes * 3.25 + 1 : 6 })))
+    : centers.map((c) => ({ pts: c.pts, w: c.width && c.width > 2 ? c.width : 6 }))
   if (bridgeSrc.length) {
-    const lineXY = (g: { type: string; coordinates: unknown }) =>
-      (g.type === 'LineString' ? [g.coordinates as Position[]] : g.type === 'MultiLineString' ? (g.coordinates as Position[][]) : []).map((c) => c.map(f))
-    const fromMap = !!n?.centers.length
-    const own: { pts: XY[]; w: number }[] = fromMap
-      ? n!.centers.flatMap((c) => lineXY(c.geom).map((pts) => ({ pts, w: c.width && c.width > 2 ? c.width : c.lanes ? c.lanes * 3.25 + 1 : 6 })))
-      : centers.map((c) => ({ pts: c.pts, w: c.width && c.width > 2 ? c.width : 6 }))
     const net = roadNet(own.map((c) => c.pts))
     const widths = new Map(own.map((c) => [c.pts, c.w]))
     const wBox = rivers.flatMap((r) => r.polys).map((p) => ({ p, b: bboxOf(p.outer) }))
@@ -1327,6 +1380,8 @@ export async function buildSiteModel(
         soften: [...banks.flatMap((b) => b.polys), ...parks.flatMap((p) => p.polys)],
         softR: dm.groundSoft,
         walks: walkRead.centre,
+        lanes: fromMap ? own : undefined,
+        tunnels: tunnels.length ? { polys: tunnels.flatMap((t) => t.polys), portals } : undefined,
         // 하천 둘레를 단으로 (2026-12-23 사용자 요청: 무작정 부드럽게 잇지 말고 제방 처리)
         river: n
           ? {
@@ -2351,6 +2406,13 @@ export async function buildSiteModel(
       cap: w.kind === '교대' ? [] : copingTris(splitRunAt(w, siteRings), (x, y) => !inFlat(x, y) && !stepCells?.has(Math.floor((terrain!.y0 - y) / terrain!.cell) * terrain!.cols + Math.floor((x - terrain!.x0) / terrain!.cell)), inPaved),
     }))
     .filter((w) => w.tris.length)
+  // 터널 입구
+  for (const p of portals) {
+    const z = portalFloor(p, zAt)
+    if (!Number.isFinite(z) || inFlat(p.x, p.y)) continue
+    const { body, hole } = portalMesh(p, z)
+    wallBodies.push({ kind: `터널 입구${p.name ? ` (${p.name})` : ''}`, sort: 'concrete', h: null, tris: body, cap: [], hole })
+  }
 
   // 고가가 내 대지 위로 지나가면 그 밑의 도로 면도 비움
   for (const dk of decks) {

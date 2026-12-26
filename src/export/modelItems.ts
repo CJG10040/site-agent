@@ -145,9 +145,9 @@ export function itemCounts(m: SiteModel): Record<ModelItem, number> {
 /** 벽을 끄면 벽면이 빠진 자리를 땅으로 메움 */
 function closed(m: SiteModel): SiteModel['terrain'] {
   const t = m.terrain
-  if (!t?.cut || !m.wallFaces.length) return t
+  if (!t?.cut || !m.wallFaces.some((w) => !w.hole)) return t
   const tris = t.cut.tris.slice()
-  for (const w of m.wallFaces) for (const v of w.tris) tris.push(v)
+  for (const w of m.wallFaces) if (!w.hole) for (const v of w.tris) tris.push(v)
   return { ...t, cut: { ...t.cut, tris } }
 }
 

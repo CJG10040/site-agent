@@ -1827,7 +1827,8 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
     ? roadWeights(
         spec,
         n.roads.map(ringsXY),
-        (n.bridges ?? []).filter((b) => b.deck !== 'underpass').map((b) => ringsXY(b.geom)),
+        // (터널 속 도로도 산의 땅을 고치지 않음)
+        [...(n.bridges ?? []).filter((b) => b.deck !== 'underpass'), ...(n.tunnels ?? [])].map((b) => ringsXY(b.geom)),
         n.walls.filter((w) => w.top && (w.h ?? 0) >= 0.2).flatMap((w) => linesOf(w.geom).map((l) => l.map(([lo, la]) => wgs84ToUtmk(lo, la) as P))),
       )
     : null
@@ -1868,7 +1869,7 @@ const cache = new Map<string, TerrainGrid | null>()
 
 /** 같은 수치지도·범위인지 가리는 열쇠 */
 export function fineKey(n: NgiiData, center: [number, number], half: number): string {
-  return `${n.sheets.map((s) => s.code).join(',')}|${n.pickSig}|${n.contours.length}|${n.spots.length}|${n.alt5000 ? n.alt5000.contours.length + '+' + n.alt5000.spots.length : '-'}|${n.walls.length}|${n.hdGround?.length ?? 0}|${n.garages?.length ?? 0},${n.bridges?.length ?? 0}|${center[0].toFixed(6)},${center[1].toFixed(6)}|${half}`
+  return `${n.sheets.map((s) => s.code).join(',')}|${n.pickSig}|${n.contours.length}|${n.spots.length}|${n.alt5000 ? n.alt5000.contours.length + '+' + n.alt5000.spots.length : '-'}|${n.walls.length}|${n.hdGround?.length ?? 0}|${n.garages?.length ?? 0},${n.bridges?.length ?? 0},${n.tunnels?.length ?? 0}|${center[0].toFixed(6)},${center[1].toFixed(6)}|${half}`
 }
 
 /** 이미 만든 격자 (없으면 undefined) — 일꾼이 만든 것도 여기 */
