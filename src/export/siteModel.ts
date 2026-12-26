@@ -22,6 +22,9 @@ import { centroidOf } from '../diagrams/frame'
 import { parcelFinder } from '../lib/parcelFind'
 import type { RoofTitle } from '../sources/buildingRegister'
 import { gableFloorRule, pitchedFits, roofKindOf, ruleRoof, type ModelRoof } from './roofs'
+import { bankRoads, hits } from './bankRoads'
+import { wallSider } from './wallSide'
+import { aimLamps, type LampSpot } from './lampAim'
 import { levelApproaches, rampWalls } from './approach'
 import { belowAtFn, buildDecks, deckAt, inPoly as polyHas, lineZ, markZ, nextTo, railPieces, roadAtFn, type Deck, type DeckSrc, type UnderRoad } from './bridges'
 import { crossingPairs, layersOf } from './deckLevels'
@@ -191,7 +194,7 @@ export interface SiteModel {
   treeInfo: { mix: string; local: boolean; counts: Record<TreeSrc, number>; capped: number }
   /** along = 도로 방향, toRoad = 도로 쪽 (가까운 도로중심선으로, 모르면 동쪽·북쪽) */
   stops: { x: number; y: number; name: string; use: string; along: XY; toRoad: XY }[]
-  lamps: { x: number; y: number; toRoad: XY | null }[]
+  lamps: LampSpot[]
   crosswalks: Poly[]
   /** 횡단보도 줄무늬 (45cm 칠·45cm 빔, 도로 방향) */
   zebra: Poly[]
@@ -556,6 +559,8 @@ const JOIN_D = 25
 function bridgeJoins(
   sg: TerrainGrid,
   decks: Deck[],
+  /** 이을 다리 */
+  of: Deck[],
   X0: number,
   Y0: number,
   z0: number,
@@ -565,12 +570,13 @@ function bridgeJoins(
   waterAt: (x: number, y: number) => number | null,
   /** 높이를 아는 하천 둔치 — 다리보다 낮은 둔치는 다리 끝으로 끌어 올리지 않음 */
   berm: (x: number, y: number) => boolean = () => false,
+  sure?: (x: number, y: number) => boolean,
 ): Map<Deck, Joint[]> {
   const all = new Map<Deck, Joint[]>()
-  for (const dk of decks) {
+  for (const dk of of) {
     if (dk.kind !== 'bridge') continue
     // 이음점: 상판 둘레 2m마다, 바깥 0.6m가 도로이고 상판 윗면과 3m 안 차이
-    const joints = deckJoints(dk, decks, was, onRoad)
+    const joints = deckJoints(dk, decks, was, onRoad, sure)
     all.set(dk, joints)
     if (!joints.length) continue
     const xs = joints.map((j) => j.x)
@@ -1328,6 +1334,8 @@ export async function buildSiteModel(
   const own: { pts: XY[]; w: number }[] = fromMap
     ? n!.centers.flatMap((c) => (c.geom.type === 'LineString' ? [c.geom.coordinates as Position[]] : (c.geom.coordinates as Position[][])).map((l) => ({ pts: l.map(f), w: c.width && c.width > 2 ? c.width : c.lanes ? c.lanes * 3.25 + 1 : 6 })))
     : centers.map((c) => ({ pts: c.pts, w: c.width && c.width > 2 ? c.width : 6 }))
+  /** 표고점 (둘레 땅과 어긋난다고 뺀 점도 — 다리 위에서는 상판 높이) */
+  const spotXY = [...(n?.spots ?? []), ...(n?.spotsDropped ?? [])].map((s): [number, number, number] => [...f([s.lon, s.lat]), s.z])
   if (bridgeSrc.length) {
     const net = roadNet(own.map((c) => c.pts))
     const widths = new Map(own.map((c) => [c.pts, c.w]))
@@ -1396,7 +1404,28 @@ export async function buildSiteModel(
   const readLines = (ws: { geom: { type: string; coordinates: unknown }; width: number | null }[]) => readWalkLines(ws.flatMap((w) => linesOfGeom(w.geom).map((pts) => ({ pts, width: w.width }))), pavedAt)
   const walkRead = readLines(n ? n.walkLines : [])
   // 길 위를 건너는 다리의 앞뒤 둑: 다리 밑·옹벽 아래 높이가 위쪽 길로 번진 칸을 먼저 되올림 (approach.ts)
-  const terrainIn = grid && bridgeSrc.some((s) => s.under && s.joins?.length) ? { ...grid, z: grid.z.slice() } : grid
+  const terrainIn = grid && (bridgeSrc.some((s) => s.under && s.joins?.length) || n?.walls.length) ? { ...grid, z: grid.z.slice() } : grid
+  // 옹벽으로 나뉜 위아래 도로 (bankRoads.ts): 표고점과 길을 가로지르는 등고선으로 저마다 높이를 다시 풂
+  const wallsOf = n ? n.walls.flatMap((w) => linesOfGeom(w.geom).map((pts) => ({ pts, kind: w.kind, h: w.h, top: w.top }))) : []
+  const banked =
+    terrainIn && terrainIn !== grid && n && fromMap
+      ? bankRoads(terrainIn, {
+          X0,
+          Y0,
+          half,
+          roads,
+          walls: wallsOf,
+          contours: n.contours.flatMap((c) => linesOfGeom(c.geom).flatMap(offDeck).map((pts) => ({ pts, z: c.z }))),
+          spots: n.spots.map((s) => {
+            const [x, y] = f([s.lon, s.lat])
+            return { x, y, z: s.z }
+          }),
+          decks: deckSrc.filter((b) => b.deck !== 'underpass').map((b) => ({ polys: b.polys, under: b.under })),
+          lanes: own,
+          water: rivers.flatMap((r) => r.polys),
+          skip: zones.nearRamp,
+        })
+      : null
   if (terrainIn && terrainIn !== grid) levelApproaches(terrainIn, bridgeSrc, X0, Y0, insideOf(roads.filter((p) => !underSet.has(p))))
   const shaped = terrainIn
     ? shapeGround(terrainIn, {
@@ -1418,6 +1447,7 @@ export async function buildSiteModel(
         walks: walkRead.centre,
         lanes: fromMap ? own : undefined,
         over: deckSrc.filter((b) => b.deck === 'overpass').flatMap((b) => b.polys),
+        ends: banked?.ends,
         ramps: n ? rampWalls(deckSrc.filter((b) => b.deck === 'overpass').flatMap((b) => b.polys), n.walls.flatMap((w) => linesOfGeom(w.geom).map((pts) => ({ pts, h: w.h, top: w.top })))) : undefined,
         tunnels: tunnels.length ? { polys: tunnels.flatMap((t) => t.polys), portals } : undefined,
         // 하천 둘레를 단으로 (2026-12-23 사용자 요청: 무작정 부드럽게 잇지 말고 제방 처리)
@@ -1483,9 +1513,11 @@ export async function buildSiteModel(
   const onRoad = insideOf(roads.filter((p) => !underSet.has(p)))
   const hdOff = shaped?.stats.hdOffset
   // 고가 접속 경사로 알아보기용 옹벽 (모형 좌표)
-  const deckWalls = n
-    ? n.walls.flatMap((w) => (w.geom.type === 'LineString' ? [w.geom.coordinates] : w.geom.coordinates).map((l) => ({ pts: l.map((p) => f(p)), h: w.h, top: w.top })))
-    : []
+  // (이미 땅 높이로 푼 둑길의 옹벽은 뺌 — 높이를 두 번 더하지 않게, bankRoads.ts)
+  const deckWalls = wallsOf.filter((_, i) => !banked?.walls.has(i))
+  // 다리·고가 자리에 찍힌 표고점
+  const topAt = insideOf(deckSrc.filter((b) => b.deck !== 'underpass').flatMap((b) => b.polys))
+  const deckTops = spotXY.filter(([x, y]) => topAt(x, y)).map(([x, y, z]) => ({ x, y, z: z - z0 }))
   const close = (r: XY[]) => [...r, r[0]]
   const toTurf = (p: Poly) => turfPolygon([close(p.outer), ...p.holes.map(close)])
   const fromGeom = (g: { type: string; coordinates: unknown }): Poly[] =>
@@ -1536,6 +1568,7 @@ export async function buildSiteModel(
     lines: [...laneLines.map((q) => q.l), ...deckLines],
     widths: new Map(laneLines.flatMap((q) => (q.w ? [[q.l, q.w] as const] : []))),
     walls: deckWalls,
+    spots: deckTops,
     hd: hdOff === null || hdOff === undefined ? [] : hdPts.filter((q) => !onUnder(q.x, q.y)).map((q) => ({ x: q.x, y: q.y, z: q.z - hdOff - z0 })),
     hdDeck:
       hdOff === null || hdOff === undefined
@@ -1613,7 +1646,8 @@ export async function buildSiteModel(
   const onWalk = insideOf((n?.walks ?? []).flatMap((g) => polysOf(g, f)))
   for (const dk of spans0) for (const u of dk.under ?? []) if (!u.walk && u.pts.length > 2) u.side = splitLanes(u.pts, u.w / 2, (x, y) => deckAt(spans0, x, y)?.zTop(x, y) ?? null, rawZ, onRoad, onWalk)
   // 밑길은 다리 끝 이음에 끌려 올라가지 않게 마지막에 고름
-  const joints = sg ? bridgeJoins(sg, decks, X0, Y0, z0, rawZ, onRoad, waterAt, shaped?.stepped) : new Map<Deck, Joint[]>()
+  const joinUp = (of: Deck[]) => (sg ? bridgeJoins(sg, decks, of, X0, Y0, z0, rawZ, onRoad, waterAt, shaped?.stepped, (x, y) => !!banked?.ends.some(([a, b]) => segDist(x, y, a, b) < 1.5)) : new Map<Deck, Joint[]>())
+  const joints = joinUp(decks)
   /** 지금 땅에서 파낼 지하차도 (다리 밑길로 이미 판 것은 뺌) */
   const spanAt = insideOf(decks.filter((dk) => dk.kind === 'bridge').flatMap((dk) => dk.polys))
   const pitSrc = (n?.bridges ?? []).filter((b) => b.deck === 'underpass').map((b) => ({ polys: polysOf(b.geom, f), name: b.name }))
@@ -1660,6 +1694,17 @@ export async function buildSiteModel(
         landed.set(key, false)
         return false
       }
+      // 높이를 표고점으로 아는 상판 밑을 가로질러, 양쪽 다 한참 낮은 땅으로 나가는 길은 밑길 (2026-12-27 산정IC교: 밑 도로가 상판까지 솟았음)
+      if (dk.measured) {
+        const over = q.filter((_, i) => inside[i])
+        const [a, b] = [over[0], over[over.length - 1]]
+        const L = over.length > 1 ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0
+        const outs = q.flatMap((p, i) => (!inside[i] && (inside[i - 1] || inside[i + 1]) ? [(dk.zTop(...q[inside[i - 1] ? i - 1 : i + 1]) ?? 0) - rawZ(p[0], p[1])] : []))
+        if (L > 2 && Math.abs(((b[0] - a[0]) * dk.u[0] + (b[1] - a[1]) * dk.u[1]) / L) < 0.7 && outs.length && Math.min(...outs) > 4) {
+          landed.set(key, false)
+          return false
+        }
+      }
       let ok = false
       let exits = 0
       // 고가는 그 위 길이면 상판 변과 나란히 감 — 비스듬히 가로지르는 밑길은 낮은 고가 끝에서 높이가 비슷해도 위로 올리지 않음 (해룡교 밑 국도가 7m 솟았음)
@@ -1691,7 +1736,9 @@ export async function buildSiteModel(
         const o = Math.max(0, Math.min(q.length - 1, (inside[i] ? i + 1 : i) + s))
         const z = dk.zTop(...q[inside[i] ? i : i + 1])
         exits++
-        if (z !== null && Math.abs(z - rawZ(q[o][0], q[o][1])) < (dk.kind === 'bridge' ? 7 : 3)) ok = true
+        // (다리 위 길이 드나드는 자리로 나가면 앞길이 많이 낮아도 다리로 오르는 길 — 상판 높이는 표고점으로 앎)
+        const enters = [...(dk.joins ?? []), ...(dk.raised ?? [])].some((j) => Math.hypot(j.x - q[o][0], j.y - q[o][1]) < j.r + 4)
+        if (z !== null && Math.abs(z - rawZ(q[o][0], q[o][1])) < (enters ? 14 : dk.kind === 'bridge' ? 7 : 3)) ok = true
       }
       landed.set(key, ok || !exits)
       return ok || !exits
@@ -1713,9 +1760,13 @@ export async function buildSiteModel(
     )
     // 밑길을 고를 때 볼 '파기 전 땅'도 이은 높이로
     if (rawG) sg.z.forEach((v, k) => (rawG[k] += v !== was[k] ? v - rawG[k] : 0))
+    // 표고점으로 올린 상판은 앞길을 가까이까지 올린 뒤 남은 턱을 한 번 더 이음
+    for (const [dk, j] of joinUp(decks.filter((q) => q.measured))) joints.set(dk, j)
   }
   const dugG = sg?.z.slice() ?? null
-  if (sg) underGround(sg, decks, X0, Y0, z0, rawZ, waterAt, onRoad, (u) => underFaces.get(u) ?? [], shaped?.stepped)
+  const splits = banked ? [...banked.walls.keys()].flatMap((i) => wallsOf[i].pts.slice(1).map((b, k): [XY, XY] => [wallsOf[i].pts[k], b])) : []
+  const apart = (a: XY, b: XY) => splits.some(([p, q]) => Math.max(p[0], q[0]) >= Math.min(a[0], b[0]) && Math.min(p[0], q[0]) <= Math.max(a[0], b[0]) && Math.max(p[1], q[1]) >= Math.min(a[1], b[1]) && Math.min(p[1], q[1]) <= Math.max(a[1], b[1]) && hits(a, b, p, q))
+  if (sg) underGround(sg, decks, X0, Y0, z0, rawZ, waterAt, onRoad, (u) => underFaces.get(u) ?? [], shaped?.stepped, apart)
   for (const dk of decks) if (dk.kind === 'bridge') clearPiers(dk, zAt)
   // 고가 접속 경사로 (2026-12-03): 옹벽 사이 흙 경사로를 가지 끝 높이에서 경사로 내려오게 땅을 높임
   if (sg) approachRamps(sg, decks, X0, Y0)
@@ -1758,7 +1809,8 @@ export async function buildSiteModel(
   const sideOf = (z: Float32Array) => ({ t: terrainSubset({ ...sg!, z }, X0, Y0, z0, half)!, at: groundZ({ g: { ...sg!, z }, X0, Y0, z0 }) })
   const [stepIn, stepOut] = terrain && layers ? [sideOf(layers.inner), sideOf(layers.outer)] : [null, null]
   // 석축·옹벽·제방 (wallGround.ts): 땅 면을 벽의 윗선·아랫선에서 꺾음 — 뒤이어 얹는 도로·인도·잔디는 꺾인 땅을 따름
-  const mapWalls = n ? n.walls.flatMap((w) => linesOfGeom(w.geom).flatMap((l) => clipLine(l, half)).map((pts) => ({ pts, kind: w.kind, h: w.h, top: w.top }))) : []
+  // (위아래 도로를 나누는 옹벽은 지도에 적힌 높이 대신 양쪽 도로의 차이만큼 — bankRoads.ts)
+  const mapWalls = wallsOf.flatMap((w, i) => clipLine(w.pts, half).map((pts) => ({ ...w, pts, h: Math.max(w.h ?? 0, banked?.walls.get(i) ?? 0) || w.h })))
   // 잰 높이로 경계에 단을 세운 자리에는 지도의 옹벽을 또 세우지 않음
   const stepAt = layers?.at.map(([x, y]): XY => [x - X0, y - Y0]) ?? []
   const offPit = pits.length ? mapWalls.flatMap((w) => keepLine(w.pts, 1, (x, y) => !byPit(x, y)).map((pts) => ({ ...w, pts }))) : mapWalls
@@ -2174,12 +2226,11 @@ export async function buildSiteModel(
         return [{ x: xy[0], y: xy[1], name: t.name, use: t.use, along: w?.along ?? ([1, 0] as XY), toRoad: w?.toRoad ?? ([0, 1] as XY) }]
       })
     : []
-  const lamps = n
-    ? n.lamps.flatMap((t) => {
-        const xy = ptIn(t.lon, t.lat)
-        return xy && pitAt(xy[0], xy[1]) === null ? [{ x: xy[0], y: xy[1], toRoad: towards(xy[0], xy[1], 30)?.toRoad ?? null }] : []
-      })
-    : []
+  const lampAt = (n?.lamps ?? []).flatMap((t) => {
+    const xy = ptIn(t.lon, t.lat)
+    return xy && pitAt(xy[0], xy[1]) === null ? [xy] : []
+  })
+  const lamps = aimLamps(lampAt, own, walls.filter((w) => !/제방/.test(w.kind)).map((w) => w.pts), roadAt)
   const cw1000 = n ? clipPolys(n.crosswalks.flatMap((g) => polysOf(g, f)), half) : []
   // 정밀도로지도 횡단보도: 1:1,000 횡단보도와 겹치면 뺌 (같은 것을 두 번 그리지 않게)
   const inPoly = ([x, y]: XY, r: XY[]) => {
@@ -2313,7 +2364,9 @@ export async function buildSiteModel(
   const poles = [...poleMap.values()]
     .filter((p) => inSquare([p.x, p.y]))
     .map((p) => ({ ...shift(p), arms: p.arms.map((a) => ({ ...a, to: beside(a.to) ?? a.to })), kinds: [...p.kinds] }))
-  const barriers = hdd ? hdd.barriers.flatMap((b) => linesOfGeom(b.geom).flatMap((q) => clipLine(q, half)).flatMap((l) => railPieces(decks, l)).flatMap((q) => (q.deck === undefined ? offSiteRail(q.pts, sitePolys).map((pts) => ({ ...q, pts })) : [q])).map((q) => ({ ...q, central: b.central }))) : []
+  /** 위아래 도로를 나누는 옹벽에 붙은 선은 한쪽으로 (벽을 타고 오르내리지 않게) */
+  const oneSide = wallSider(splits, zAt)
+  const barriers = hdd ? hdd.barriers.flatMap((b) => linesOfGeom(b.geom).flatMap((q) => clipLine(q, half)).flatMap((l) => railPieces(decks, l)).flatMap((q) => (q.deck === undefined ? offSiteRail(q.pts, sitePolys).map((pts) => ({ ...q, pts })) : [q])).map((q) => ({ ...q, pts: q.deck === undefined ? oneSide(q.pts) : q.pts, central: b.central }))) : []
   const bumps = hdd ? clipPolys(hdd.bumps.flatMap((g) => polysOf(g, f)), half) : []
   const garages = n ? clipPolys(n.garages.flatMap((g) => garageRings(g.geom, f).map((outer) => ({ outer, holes: [] }))), half).filter((p) => !sitePolys.some((s) => polyHas([p.outer.reduce((t, q) => t + q[0], 0) / p.outer.length, p.outer.reduce((t, q) => t + q[1], 0) / p.outer.length], s))) : []
   // 담장·철책: 정밀도로지도 방호시설과 같은 것(0.7m 안)은 한 번만, 내 대지에 딸린 것은 헌 것으로 (siteClear.ts)
@@ -2336,7 +2389,7 @@ export async function buildSiteModel(
               ? splitAtSite(pts, sitePolys, street).flatMap((q) => (q.old ? [q] : offSiteRail(q.pts, sitePolys).map((l) => ({ pts: l, old: false }))))
               : [{ pts, old: false }]
             ).map((q) => ({
-              pts: q.pts,
+              pts: deck === undefined ? oneSide(q.pts) : q.pts,
               kind: w.kind,
               ...(w.material ? { material: w.material } : {}),
               ...(deck === undefined ? {} : { deck }),
@@ -2438,7 +2491,7 @@ export async function buildSiteModel(
     return { rails, platforms, platformRoofs }
   }
   const h = d.hd
-  const lanes = h ? h.lanes.flatMap((l) => linesOfGeom(l.geom).flatMap((q) => clipLine(q, half)).map((pts) => ({ pts, color: l.color, dashed: l.dashed, double: l.double }))) : []
+  const lanes = h ? h.lanes.flatMap((l) => linesOfGeom(l.geom).flatMap((q) => clipLine(q, half)).map((pts) => ({ pts: oneSide(pts), color: l.color, dashed: l.dashed, double: l.double }))) : []
   const arrows: Poly[] = []
   const yellowMarks: Poly[] = []
   const plainMarks: Poly[] = []
@@ -2454,7 +2507,7 @@ export async function buildSiteModel(
       }
   const marks = h ? [...clipPolys(h.marks.flatMap((g) => polysOf(g, f)), half), ...plainMarks] : []
   let hdPaths = h ? clipPolys(h.paths.flatMap((g) => polysOf(g, f)), half) : []
-  const curbs = h ? h.borders.flatMap((g) => linesOfGeom(g).flatMap((q) => clipLine(q, half))) : []
+  const curbs = h ? h.borders.flatMap((g) => linesOfGeom(g).flatMap((q) => clipLine(q, half))).map(oneSide) : []
 
   // ── 상판 위 도로 면·인도를 따로 (상판 높이로 얹음 — 한 면에 섞으면 삼각형이 상판에서 땅으로 비스듬히 걸침)
   // 도로 면마다 겹치는 상판을 한 번에 빼고(차), 상판마다 겹친 조각을 따로 (2026-11-16: 상판마다 되풀이해 빼면 1,500m 범위에서 117초 걸렸음)

@@ -31,8 +31,11 @@ const byUnder = (dk: Deck, x: number, y: number, room = 2) =>
     return d < half + room
   })
 
-/** @param was 다리 밑을 파기 전 땅 — 파낸 뒤 땅으로 재면 칸이 걸쳐 같이 꺼진 도로를 '높이가 안 맞는 곳'으로 보아 이음에서 빠졌음 */
-export function deckJoints(dk: Deck, decks: Deck[], was: ZFn, onRoad: (x: number, y: number) => boolean): Joint[] {
+/**
+ * @param was 다리 밑을 파기 전 땅 — 파낸 뒤 땅으로 재면 칸이 걸쳐 같이 꺼진 도로를 '높이가 안 맞는 곳'으로 보아 이음에서 빠졌음
+ * @param sure 옹벽 사이 둑길이 다리에 닿는 자리 (bankRoads.ts) — 밑길 하나가 모서리를 스쳐도 다리 위 길의 끝
+ */
+export function deckJoints(dk: Deck, decks: Deck[], was: ZFn, onRoad: (x: number, y: number) => boolean, sure: (x: number, y: number) => boolean = () => false): Joint[] {
   const inDeck = (x: number, y: number) => dk.polys.some((q) => inPoly([x, y], q))
   const out: Joint[] = []
   for (const { outer: o } of dk.polys)
@@ -54,7 +57,7 @@ export function deckJoints(dk: Deck, decks: Deck[], was: ZFn, onRoad: (x: number
         if (!onRoad(pout[0], pout[1]) || deckAt(decks, pout[0], pout[1])) continue
         // (밑길이 다리 길이만큼 넓으면 다리 위 길의 끝도 밑길 옆 2m에 듦 — 2026-12-26 유덕교 동쪽 끝에 교대가 빠져 틈이 보였음)
         const end = byUnder(dk, pout[0], pout[1])
-        if (end && !beyondEnd(dk, pout[0], pout[1])) continue
+        if (end && !beyondEnd(dk, pout[0], pout[1]) && !sure(pout[0], pout[1])) continue
         const zt = dk.zTop(pin[0], pin[1])
         // 다리 위 길이 드나드는 곳이 아니면(나란한 옆길 등) 높이가 거의 맞을 때만
         const open = !dk.joins || dk.joins.some((q) => Math.hypot(q.x - pout[0], q.y - pout[1]) < q.r)
@@ -62,7 +65,10 @@ export function deckJoints(dk: Deck, decks: Deck[], was: ZFn, onRoad: (x: number
         const beside = Math.abs(((bx - ax) * dk.u[0] + (by - ay) * dk.u[1]) / len) > 0.9
         const near = dk.joins?.length && open
         const max = near ? 3 : beside ? 0.3 : open ? 3 : 1
-        if (Math.abs(zt - was(pout[0], pout[1])) > max) continue
+        // (바로 밖은 지형 칸이 다리 밑 낮은 땅과 섞임 → 확실한 끝은 3m 밖의 높이로)
+        const s = aIn ? -1 : 1
+        const zw = sure(pout[0], pout[1]) ? Math.max(was(pout[0], pout[1]), was(x + nx * 3 * s, y + ny * 3 * s)) : was(pout[0], pout[1])
+        if (Math.abs(zt - zw) > max) continue
         out.push({ x: pout[0], y: pout[1], z: zt, ...(end ? { end } : {}) })
       }
     }

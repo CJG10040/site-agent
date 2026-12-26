@@ -1161,7 +1161,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     // 가로등: 기둥 + 도로 쪽 팔 + 등 머리 (모두 메시 하나)
     if (m.lamps.length) {
       const mb = newMesh()
-      for (const l of m.lamps) addBoxes(mb, lampBoxes(l.x, l.y, l.toRoad, m.dims), m.roadAt(l.x, l.y) + R + H)
+      for (const l of m.lamps) addBoxes(mb, lampBoxes(l.x, l.y, l.toRoad, m.dims, l.both), m.roadAt(l.x, l.y) + R + H)
       addMeshObj(mb, 'lamp', `가로등 ${m.lamps.length}개`)
     }
 

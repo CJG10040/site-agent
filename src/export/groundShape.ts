@@ -50,6 +50,8 @@ export interface ShapeInput {
   walks?: { pts: [number, number][]; w: number }[]
   /** 차도 중심선·폭 — 이 선이 가로지르는 높이 차는 옹벽이 아니라 비탈로 폄 */
   lanes?: { pts: [number, number][]; w: number }[]
+  /** 위아래 도로를 끊는 교대 선 (bankRoads.ts) */
+  ends?: [number, number][][]
   /** 고가 상판 자리 — 길을 따라 고를 때 상판 밑 땅 높이를 읽지 않게 */
   over?: Poly[]
   /** 고가 접속 경사로 옆벽의 선 (approach.rampWalls) — 그 둘레의 높이 차는 옹벽으로 보지 않음 */
@@ -95,11 +97,11 @@ const cliff = (cell: number) => Math.max(1, cell * 0.5)
  * 옹벽 둘레의 도로 평균: 같은 무게(네모 평균 두 번 = 세모)로, 벽을 넘지 않고 길로 이어지는 칸만 더함.
  * 벽이 가까이 없는 칸은 돌려주지 않음(넓은 평균 그대로). 도로 밖 칸은 벽을 넘지 않고 닿는 가장 가까운 도로 칸의 값, 없으면 null(땅 그대로)
  */
-export function splitLevels(q: { W: number; H: number; cell: number; z: Float32Array; road: Uint8Array; rr: number; w: Float32Array; v: Float32Array; blend: number; /** 중심선이 지나는 칸 둘레 */ open?: Uint8Array; /** 지도에 옹벽·석축이 그려진 둘레 (없으면 모든 높이 차를 벽으로 봄) */ drawn?: Uint8Array }): Map<number, number | null> {
+export function splitLevels(q: { W: number; H: number; cell: number; z: Float32Array; road: Uint8Array; rr: number; w: Float32Array; v: Float32Array; blend: number; /** 중심선이 지나는 칸 둘레 */ open?: Uint8Array; /** 지도에 옹벽·석축이 그려진 둘레 (없으면 모든 높이 차를 벽으로 봄) */ drawn?: Uint8Array; /** 다리 교대 둘레 — 중심선이 지나도 높이 차는 끊음 (위는 상판으로 이어지고 아래는 밑길) */ ends?: Uint8Array }): Map<number, number | null> {
   const { W, H, cell, z, road, rr, w, v } = q
   const N = W * H
   const lim = cliff(cell)
-  const cut = (i: number, j: number) => !(Math.abs(z[i] - z[j]) <= lim) && !(q.open?.[i] && q.open[j]) && !(q.drawn && !q.drawn[i] && !q.drawn[j])
+  const cut = (i: number, j: number) => !(Math.abs(z[i] - z[j]) <= lim) && (!!(q.ends?.[i] || q.ends?.[j]) || (!(q.open?.[i] && q.open[j]) && !(q.drawn && !q.drawn[i] && !q.drawn[j])))
   /** 도로에 맞닿은 벽 (벽 너머가 곧 도로가 아니어도 — 벽과 낮은 길 사이에 좁은 띠가 있는 곳) */
   const at: number[] = []
   const wall = (i: number, j: number) => (road[i] || road[j]) && Number.isFinite(z[i]) && Number.isFinite(z[j]) && cut(i, j)
@@ -169,7 +171,7 @@ export function splitLevels(q: { W: number; H: number; cell: number; z: Float32A
  * 차도 중심선이 가로지르는 높이 차 둘레 (도로 폭만큼). 등고선으로 만든 지형은 길을 가로질러 3~5m가 뚝 떨어지는 데가 있는데,
  * 찻길 위에 벽이 설 수는 없음 → 옹벽으로 보지 않음 (2026-12-26 여수 봉강동·광양 검단교: 도로가 절벽으로 끊겼음)
  */
-export function laneBreaks(q: { W: number; H: number; cell: number; z: Float32Array; lanes: { pts: [number, number][]; w: number }[]; col: (x: number) => number; row: (y: number) => number }): Uint8Array {
+export function laneBreaks(q: { W: number; H: number; cell: number; z: Float32Array; lanes: { pts: [number, number][]; w: number }[]; col: (x: number) => number; row: (y: number) => number; /** 다리 교대 둘레 — 상판으로 이어지는 자리라 턱이 아님 */ ends?: Uint8Array }): Uint8Array {
   const { W, H, cell, z } = q
   const out = new Uint8Array(W * H)
   const lim = cliff(cell)
@@ -182,7 +184,7 @@ export function laneBreaks(q: { W: number; H: number; cell: number; z: Float32Ar
         const c = Math.round(q.col(ax + ((bx - ax) * t) / n))
         const r = Math.round(q.row(ay + ((by - ay) * t) / n))
         const i = c >= 0 && r >= 0 && c < W && r < H ? r * W + c : -1
-        if (i >= 0 && last >= 0 && i !== last && Math.abs(z[i] - z[last]) > lim) {
+        if (i >= 0 && last >= 0 && i !== last && Math.abs(z[i] - z[last]) > lim && !q.ends?.[i] && !q.ends?.[last]) {
           const R = Math.ceil((w / 2 + 2 * cell) / cell)
           for (let y = Math.max(0, r - R); y <= Math.min(H - 1, r + R); y++) for (let x = Math.max(0, c - R); x <= Math.min(W - 1, c + R); x++) if ((x - c) ** 2 + (y - r) ** 2 <= R * R) out[y * W + x] = 1
         }
@@ -713,7 +715,23 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
       }
     const blend = Math.max(cell, BLEND)
     // 옹벽을 사이에 둔 위아래 길은 저마다 평균 (2026-12-26 무진대로 유덕교 앞: 둑 위 길이 옆의 낮은 길과 섞여 1m 내려앉고, 낮은 길은 벽 쪽이 솟았음)
-    let open = inp.lanes && laneBreaks({ W, H, cell, z: Z, lanes: inp.lanes, col: colOf, row: rowOf })
+    // 지도에 벽이 그려진 둘레만: 등고선이 촘촘해 뚝 떨어지는 땅까지 벽으로 보면 교차로에 톱니가 섬 (2026-12-27 여수 봉강교)
+    const drawn = new Uint8Array(N)
+    const near = Math.ceil(WALL_NEAR / cell)
+    const ends = new Uint8Array(N)
+    for (const { pts, kind } of [...(inp.river?.walls ?? []), ...(inp.ends ?? []).map((pts) => ({ pts, kind: '교대' }))]) {
+      if (/제방/.test(kind)) continue
+      const to = kind === '교대' ? ends : drawn
+      for (let k = 1; k < pts.length; k++) {
+        const [[ax, ay], [bx, by]] = [pts[k - 1], pts[k]]
+        const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / cell))
+        for (let t = 0; t <= n; t++) {
+          const [c, r] = [Math.round(colOf(ax + ((bx - ax) * t) / n)), Math.round(rowOf(ay + ((by - ay) * t) / n))]
+          for (let y = Math.max(0, r - near); y <= Math.min(H - 1, r + near); y++) for (let x = Math.max(0, c - near); x <= Math.min(W - 1, c + near); x++) to[y * W + x] = 1
+        }
+      }
+    }
+    let open = inp.lanes && laneBreaks({ W, H, cell, z: Z, lanes: inp.lanes, col: colOf, row: rowOf, ends })
     if (inp.ramps?.length) {
       open ??= new Uint8Array(N)
       const R = Math.ceil(RAMP_SIDE / cell)
@@ -725,21 +743,7 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
         }
       }
     }
-    // 지도에 벽이 그려진 둘레만: 등고선이 촘촘해 뚝 떨어지는 땅까지 벽으로 보면 교차로에 톱니가 섬 (2026-12-27 여수 봉강교)
-    const drawn = new Uint8Array(N)
-    const near = Math.ceil(WALL_NEAR / cell)
-    for (const { pts, kind } of inp.river?.walls ?? []) {
-      if (/제방/.test(kind)) continue
-      for (let k = 1; k < pts.length; k++) {
-        const [[ax, ay], [bx, by]] = [pts[k - 1], pts[k]]
-        const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / cell))
-        for (let t = 0; t <= n; t++) {
-          const [c, r] = [Math.round(colOf(ax + ((bx - ax) * t) / n)), Math.round(rowOf(ay + ((by - ay) * t) / n))]
-          for (let y = Math.max(0, r - near); y <= Math.min(H - 1, r + near); y++) for (let x = Math.max(0, c - near); x <= Math.min(W - 1, c + near); x++) drawn[y * W + x] = 1
-        }
-      }
-    }
-    const side = splitLevels({ W, H, cell, z: Z, road: mR, rr, w, v, blend, open, drawn })
+    const side = splitLevels({ W, H, cell, z: Z, road: mR, rr, w, v, blend, open, drawn, ends })
     for (let i = 0; i < N; i++) {
       if (bw[i] < 1e-6 || !Number.isFinite(Z[i]) || mW[i]) continue
       const own = side.get(i)

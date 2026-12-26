@@ -250,8 +250,8 @@ export function shelterBoxes(x: number, y: number, along: XY, toRoad: XY, dm: Pi
   ]
 }
 
-/** 가로등 (어림 높이 8m): 기둥, 도로 쪽으로 뻗은 팔 1.6m, 등 머리. 도로 방향을 모르면 기둥 위에 등만 */
-export function lampBoxes(x: number, y: number, toRoad: XY | null, dm: Pick<ModelDims, 'lampH' | 'lampArm'> = DEFAULT_DIMS): Box[] {
+/** 가로등 (어림 높이 8m): 기둥, 도로 쪽으로 뻗은 팔 1.6m, 등 머리. 도로 방향을 모르면 기둥 위에 등만. both = 양쪽으로 (중앙분리대) */
+export function lampBoxes(x: number, y: number, toRoad: XY | null, dm: Pick<ModelDims, 'lampH' | 'lampArm'> = DEFAULT_DIMS, both = false): Box[] {
   const ux: XY = toRoad ?? [1, 0]
   const at = (l: number): XY => [x + ux[0] * l, y + ux[1] * l]
   const H = dm.lampH
@@ -262,6 +262,12 @@ export function lampBoxes(x: number, y: number, toRoad: XY | null, dm: Pick<Mode
         { c: [x, y], ux, hx: 0.09, hy: 0.09, z0: 0, z1: H, part: 'pole' },
         { c: at(0.8 * k), ux, hx: 0.8 * k, hy: 0.04, z0: H - 0.12, z1: H - 0.04, part: 'pole' },
         { c: at(1.55 * k), ux, hx: 0.35, hy: 0.14, z0: H - 0.22, z1: H - 0.08, part: 'head' },
+        ...(both
+          ? ([
+              { c: at(-0.8 * k), ux, hx: 0.8 * k, hy: 0.04, z0: H - 0.12, z1: H - 0.04, part: 'pole' },
+              { c: at(-1.55 * k), ux, hx: 0.35, hy: 0.14, z0: H - 0.22, z1: H - 0.08, part: 'head' },
+            ] as Box[])
+          : []),
       ]
     : [
         { c: [x, y], ux, hx: 0.09, hy: 0.09, z0: 0, z1: H, part: 'pole' },

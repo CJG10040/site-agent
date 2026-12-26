@@ -521,7 +521,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     const pole: number[] = []
     const head: number[] = []
     for (const l of m.lamps) {
-      const bs = lampBoxes(l.x, l.y, l.toRoad, m.dims)
+      const bs = lampBoxes(l.x, l.y, l.toRoad, m.dims, l.both)
       const g = z(l.x, l.y) + R + H
       boxTris(
         bs.filter((b) => b.part !== 'head'),

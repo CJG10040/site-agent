@@ -390,6 +390,8 @@ export function underGround(
   faces: (u: UnderRoad) => Poly[],
   /** 높이를 아는 하천 둔치 — 밑길을 낮출 때 옆 둔치도 같이 완만하게 낮춰 도랑이 생기지 않게 */
   berm: (x: number, y: number) => boolean = () => false,
+  /** 위아래 도로를 나누는 옹벽이 두 점 사이에 있는지 (bankRoads.ts) — 옹벽 너머 길은 밑길을 따라 낮추지 않음 */
+  apart: (a: XY, b: XY) => boolean = () => false,
 ): void {
   // 밑길이 나란한 다리 여럿 밑을 지날 수 있어, 덮는 다리를 모두 봄
   const bridges = decks.filter((q) => q.kind === 'bridge')
@@ -522,6 +524,7 @@ export function underGround(
         const e = off(x, y, d)
         const lid = cover(x, y)
         const open = !lid
+        if (open && Math.abs(old - z[i]) > 1 && apart(pts[i], [x, y])) continue
         if (e > 0 && open && old > dk.zTop(x, y) - 1.2 && upper(x, y)) continue
         // 단으로 세운 하천 둘레: 옹벽·제방 너머의 다른 단(다른 길)은 그대로
         const far = Math.abs(old - z[i]) > 1.5

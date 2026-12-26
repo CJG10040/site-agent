@@ -444,7 +444,7 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
     c.objs++
     c.userObjs++
   }
-  if (m.lamps.length) put(boxes(acc(), m.lamps.reduce((s, l) => s + lampBoxes(l.x, l.y, l.toRoad, m.dims).length, 0)))
+  if (m.lamps.length) put(boxes(acc(), m.lamps.reduce((s, l) => s + lampBoxes(l.x, l.y, l.toRoad, m.dims, l.both).length, 0)))
   if (m.poles.length) put(boxes(acc(), m.poles.reduce((s, p) => s + poleBoxes(p, m.dims).length, 0)))
   if (m.signals.length) put(boxes(acc(), m.signals.reduce((s, sg) => s + signalBoxes(sg, m.dims).length, 0)))
   if (m.signs.length) {
