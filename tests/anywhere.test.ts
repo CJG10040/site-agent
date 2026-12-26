@@ -3,10 +3,12 @@ import { describe, expect, test } from 'vitest'
 import { buildDiagramData, type DiagramData, type NgiiData } from '../src/diagrams/data'
 import { rampWalls } from '../src/export/approach'
 import { joinCutPieces } from '../src/export/deckPieces'
-import type { DeckSrc } from '../src/export/bridges'
+import { deckAt, type Deck, type DeckSrc } from '../src/export/bridges'
 import type { Poly, XY } from '../src/export/deckLevels'
 import { splitLevels } from '../src/export/groundShape'
+import { roadNet, underPaths } from '../src/export/roadNet'
 import { buildSiteModel, modelDataOf, type SiteModel } from '../src/export/siteModel'
+import { underStrips } from '../src/export/underBridge'
 import { openParts, portalsOf, type TunnelSrc } from '../src/export/tunnels'
 import { deckContourCutter, drawsContours } from '../src/lib/deckContours'
 import { raisedPieces } from '../src/lib/structures'
@@ -111,12 +113,47 @@ describe('옹벽을 사이에 둔 위아래 도로', () => {
     // 벽에서 먼 칸은 건드리지 않음
     expect(out.has(at(30, 2))).toBe(false)
   })
+  test('지도에 옹벽이 없는 자리의 급한 비탈은 나누지 않음', () => {
+    const z = new Float32Array(W * H).map((_, i) => (i % W < 30 ? 5 : 0))
+    const go = (drawn: number) => splitLevels({ W, H, cell: 2, z, road: new Uint8Array(W * H).fill(1), rr: 5, w: new Float32Array(W * H).fill(1), v: z.slice(), blend: 4, drawn: new Uint8Array(W * H).fill(drawn) })
+    expect(go(1).size).toBeGreaterThan(0)
+    expect(go(0).size).toBe(0)
+  })
   test('벽이 끝나는 곳에서 한 칸 만에 확 바뀌지 않음', () => {
     const { out } = run(30)
     for (const c of [22, 28, 32]) for (let r = 12; r < 50; r++) {
       const [a, b] = [out.get(at(r, c)), out.get(at(r + 1, c))]
       if (typeof a === 'number' && typeof b === 'number') expect(Math.abs(a - b), `${r},${c}`).toBeLessThan(0.7)
     }
+  })
+})
+
+describe('다리 밑길', () => {
+  const deck = [box(-30, -10, 30, 10)]
+  test('밑길에서 갈라진 길은 다리로 올라오는 길이 아님', () => {
+    // 다리 앞뒤는 10m 높은 땅, 밑은 낮은 네거리. 지도는 위아래 길을 한 마디로 이어 둠
+    const lines: XY[][] = [[[-100, 0], [0, 0]], [[0, 0], [100, 0]], [[0, -100], [0, 0]], [[0, 0], [0, 100]], [[0, 0], [40, -40]]]
+    const { joins, under } = underPaths([deck], roadNet(lines), () => 8, (x, y) => (Math.abs(x) > 30 && Math.abs(y) < 15 ? 10 : 0), () => false)
+    expect(under.length).toBeGreaterThan(0)
+    expect(joins[0]!.map((j) => Math.round(Math.abs(j.x) / 10) * 10)).toEqual([30, 30])
+  })
+  test('지도가 다리에서 끊어 그린 밑 도로는 앞뒤 도로 폭으로 메움 (한쪽만 넓은 네거리는 좁은 쪽으로)', () => {
+    const pts = Array.from({ length: 81 }, (_, i): XY => [0, i - 40])
+    const wide = (half: (y: number) => number) => {
+      const [p] = underStrips(deck, [{ pts, w: 7 }], [], (x, y) => Math.abs(y) > 10 && Math.abs(x) < half(y))
+      const xs = p.outer.map(([x]) => x)
+      return Math.max(...xs) - Math.min(...xs)
+    }
+    expect(wide(() => 15.5)).toBeGreaterThan(28)
+    expect(wide(() => 15.5)).toBeLessThan(32)
+    // 다리에 붙은 옆길(폭 6m)이 양옆으로 뻗어도 따라가지 않음
+    expect(wide((y) => (Math.abs(y) < 16 ? 200 : 5.5))).toBeLessThan(14)
+    expect(wide(() => 0)).toBeCloseTo(7, 1)
+  })
+  test('모형 가장자리에서 몇 cm 나간 차선도 상판 위', () => {
+    const dk = { polys: [box(-30, -10, 220, 10)], bbox: [-30, -10, 220, 10] } as unknown as Deck
+    expect(deckAt([dk], 220.05, 3)).toBe(dk)
+    expect(deckAt([dk], 220.4, 3)).toBeNull()
   })
 })
 
@@ -173,6 +210,38 @@ describe('모형 전체', () => {
       expect(Math.abs(m.zAt(-100, y) - m.zAt(-60, y))).toBeLessThan(0.6)
     }
     expect(Math.abs(dk.zTop(-100, 118) - m.zAt(-100, 124))).toBeLessThan(1.2)
+  })
+
+  test('고가 밑에서 짧게 토막 난 중심선이 있어도 고가 옆 땅이 솟지 않음', async () => {
+    const n = fakeNgii({ contours: [], spots: spots(() => 20) })
+    n.roads = [poly(box(-107, -300, -93, -120)), poly(box(-107, 120, -93, 300)), poly(box(-300, -106, 300, -94))]
+    n.centers = [line([-300, -100], [-109, -100]), line([-109, -100], [-104, -100]), line([-104, -100], [-98, -100]), line([-98, -100], [300, -100]), line([-100, -300], [-100, 300])].map((geom) => ({ geom, width: 8, lanes: 2, name: '' }))
+    n.bridges = [bridge(box(-107, -120, -93, 120), '시험고가', 'overpass')]
+    const m = await model(n)
+    for (const x of [-112, -90, -85]) expect(Math.abs(m.zAt(x, -100) - m.zAt(-40, -100)), String(x)).toBeLessThan(0.3)
+  })
+
+  test('골짜기를 건너는 고가: 끝의 네거리가 골짜기 바닥 쪽으로 끌려 내려가지 않음', async () => {
+    const rows = [60, 72, 86, 98, 110, 122].flatMap((y) => [-y, y]).flatMap((y) => Array.from({ length: 40 }, (_, i) => ({ x: i * 15 - 293, y, z: Math.abs(y) < 90 ? 10 : 20 })))
+    const n = fakeNgii({ contours: [], spots: [...spots((_, y) => (Math.abs(y) < 90 ? 10 : 20)), ...rows] })
+    // 고가 끝 가까이에서 밑에 붙은 낮은 도로(10m 땅)와, 고가 끝의 네거리(20m 땅)
+    n.roads = [poly(box(-107, -300, -93, -100)), poly(box(-107, 100, -93, 300)), poly(box(-300, 104, 300, 116)), poly(box(-125, 60, -75, 104))]
+    n.centers = [line([-100, -300], [-100, 110]), line([-100, 110], [-100, 300]), line([-300, 110], [-100, 110]), line([-100, 110], [300, 110])].map((geom) => ({ geom, width: 12, lanes: 2, name: '' }))
+    n.bridges = [bridge(box(-107, -100, -93, 100), '시험고가', 'overpass')]
+    const m = await model(n)
+    expect(Math.abs(m.zAt(-100, 112) - m.zAt(-100, 200))).toBeLessThan(0.6)
+  })
+
+  test('도로 위를 지나는 철교: 옆 도로 높이에 붙지 않고 떠서, 밑길을 파지 않음', async () => {
+    const n = fakeNgii({ contours: [], spots: spots(() => 20) })
+    n.roads = [poly(box(-300, -6, 300, 6)), poly(box(-86, -300, -76, 300))]
+    n.centers = [line([-300, 0], [-81, 0]), line([-81, 0], [300, 0]), line([-81, -300], [-81, 0]), line([-81, 0], [-81, 300])].map((geom) => ({ geom, width: 10, lanes: 2, name: '' }))
+    n.bridges = [{ ...bridge(box(-106, -280, -94, 280), '시험선'), kind: '철교' }]
+    const m = await model(n)
+    const dk = m.decks.find((k) => /철/.test(k.sub))!
+    expect(dk.zTop(-100, 0) - dk.thick - m.zAt(-100, 0)).toBeGreaterThan(4)
+    expect(Math.abs(m.zAt(-100, 0) - m.zAt(-150, 0))).toBeLessThan(0.3)
+    for (const y of [-200, -100, 100, 200]) expect(Math.abs(dk.zTop(-100, y) - dk.zTop(-100, 0)), String(y)).toBeLessThan(6.1)
   })
 
   test('산을 뚫는 터널: 도로가 산을 타고 넘지 않고 입구가 둘', async () => {

@@ -130,8 +130,8 @@ export function roadside(f: Field, road: Uint8Array, stop: Uint8Array, edge: { r
 }
 const NEAR = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const
 
-/** 길 폭마다 다닐 수 있는 기울기 (넓은 길일수록 완만) */
-export const maxGrade = (w: number) => (w >= 12 ? 0.1 : w >= 6 ? 0.14 : 0.25)
+/** 길 폭마다 다닐 수 있는 기울기 (넓은 길일수록 완만). 10·14%로는 언덕 도시의 비탈길을 펴느라 네거리가 1m 물결쳤음 (2026-12-27 여수) */
+export const maxGrade = (w: number) => (w >= 12 ? 0.13 : w >= 6 ? 0.17 : 0.25)
 /** 표본 간격 (m) · 뾰족한 자리를 가릴 앞뒤 표본 수 */
 const STEP = 2
 const SPIKE = 5

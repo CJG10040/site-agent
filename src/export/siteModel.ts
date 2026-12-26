@@ -31,7 +31,7 @@ import { roadNet, underPaths } from './roadNet'
 import { splitZone } from './floodplain'
 import { minus } from './groundCover'
 import { meetDecks } from './roadSlopes'
-import { cutPoly, floorAt, keepCuts, mouths, SIDE, sideWalls, underpassCuts } from './underpass'
+import { cutPoly, floorAt, keepCuts, mouths, offUnderpass, SIDE, sideWalls, underpassCuts } from './underpass'
 import { inTunnels, openParts, portalFloor, portalMesh, portalsOf, type TunnelSrc } from './tunnels'
 import { schoolPaint } from './schoolPaint'
 import { offSiteDecks, offSiteFaces, offSiteLines, offSitePoint, offSiteRail, splitAtSite } from './siteClear'
@@ -1365,12 +1365,13 @@ export async function buildSiteModel(
         return spanBoxes.some((q, i) => !lows[i].includes(p) && q.area > low * 3 && b[0] < q.bbox[2] && b[2] > q.bbox[0] && b[1] < q.bbox[3] && b[3] > q.bbox[1] && covers(p, q) > 0.5)
       }),
     )
+    const pavedOut = insideOf(roads)
     for (const [i, s] of bridgeSrc.entries()) {
       if (!s.under) continue
       const mine = lows[i].filter((p) => !top.has(p))
       for (const p of mine) underSet.add(p)
       for (const u of s.under) underFaces.set(u, mine)
-      underExtra.push(...underStrips(s.polys, s.under, mine))
+      underExtra.push(...underStrips(s.polys, s.under, mine, pavedOut))
     }
   }
 
@@ -1416,6 +1417,7 @@ export async function buildSiteModel(
         softR: dm.groundSoft,
         walks: walkRead.centre,
         lanes: fromMap ? own : undefined,
+        over: deckSrc.filter((b) => b.deck === 'overpass').flatMap((b) => b.polys),
         ramps: n ? rampWalls(deckSrc.filter((b) => b.deck === 'overpass').flatMap((b) => b.polys), n.walls.flatMap((w) => linesOfGeom(w.geom).map((pts) => ({ pts, h: w.h, top: w.top })))) : undefined,
         tunnels: tunnels.length ? { polys: tunnels.flatMap((t) => t.polys), portals } : undefined,
         // 하천 둘레를 단으로 (2026-12-23 사용자 요청: 무작정 부드럽게 잇지 말고 제방 처리)
@@ -1612,6 +1614,23 @@ export async function buildSiteModel(
   for (const dk of spans0) for (const u of dk.under ?? []) if (!u.walk && u.pts.length > 2) u.side = splitLanes(u.pts, u.w / 2, (x, y) => deckAt(spans0, x, y)?.zTop(x, y) ?? null, rawZ, onRoad, onWalk)
   // 밑길은 다리 끝 이음에 끌려 올라가지 않게 마지막에 고름
   const joints = sg ? bridgeJoins(sg, decks, X0, Y0, z0, rawZ, onRoad, waterAt, shaped?.stepped) : new Map<Deck, Joint[]>()
+  /** 지금 땅에서 파낼 지하차도 (다리 밑길로 이미 판 것은 뺌) */
+  const spanAt = insideOf(decks.filter((dk) => dk.kind === 'bridge').flatMap((dk) => dk.polys))
+  const pitSrc = (n?.bridges ?? []).filter((b) => b.deck === 'underpass').map((b) => ({ polys: polysOf(b.geom, f), name: b.name }))
+  const findPits = () =>
+    sg && n && pitSrc.length
+      ? underpassCuts({
+          src: pitSrc,
+          lines: [
+            ...n.centers.flatMap((c) => linesOfGeom(c.geom).map((pts) => ({ pts, w: c.width && c.width > 2 ? c.width : 6 }))),
+            ...(n.rails ?? []).flatMap((r) => linesOfGeom(r.geom).map((pts) => ({ pts, w: 4 }))),
+          ],
+          walls: n.walls.flatMap((w) => linesOfGeom(w.geom)),
+          contours: n.contours.flatMap((c) => linesOfGeom(c.geom).map((pts) => ({ pts, z: c.z }))),
+          spots: n.spots.map((q) => ({ x: f([q.lon, q.lat])[0], y: f([q.lon, q.lat])[1], z: q.z - z0 })),
+          zAt,
+        }).filter((c) => c.secs.filter((q) => spanAt(q.c[0], q.c[1])).length < 4)
+      : []
   // 이음점에서 2.5m 넘게 꺼지거나 솟은 도로 (2026-12-26): 상판 높이에서 길을 따라 다닐 수 있는 기울기로 (roadSlopes.ts)
   if (sg && fromMap && decks.length) {
     const upTo = decks.map((dk) => ({ dk, b: bboxOf(dk.polys.flatMap((p) => p.outer)) }))
@@ -1623,13 +1642,24 @@ export async function buildSiteModel(
     // 도로 면이 안 그려진 다리 끝(산길로 이어지는 데 등)도 길 폭만큼은 잇기
     const ends = decks.flatMap((dk) => (dk.kind === 'bridge' ? (dk.joins ?? []) : []).map((j) => ({ x: j.x, y: j.y, r: Math.max(6, Math.min(12, j.r * 1.3)) })))
     // 이 선이 상판 위로 지나가는지: 상판을 벗어나는 자리(4m 밖) 가운데 한 곳이라도 땅과 상판 높이가 비슷해야 함 (고가 밑을 지나는 길은 양쪽 다 한참 아래)
+    // 중심선은 마디마다 토막 나 있음 → 토막만 보면 상판 밑에서 끊긴 2~7m 토막을 위로 가는 길로 읽어 상판 옆 땅이 4~6m 솟았음
+    // (2026-12-27 여수 봉강교·화순 지석천1교) → 곧게 이어지는 길 전체를 보고 정함
+    const topLanes = offUnderpass(own, pitSrc, findPits())
+    const laneNet = roadNet(topLanes.map((l) => l.pts))
+    const laneAt = new Map(laneNet.lines.map((l, i) => [l, i]))
     const landed = new Map<string, boolean>()
     const lands = (dk: Deck, line: number) => {
       const key = `${decks.indexOf(dk)},${line}`
       const had = landed.get(key)
       if (had !== undefined) return had
-      const q = densifyLine(own[line].pts, 2)
+      const piece = laneAt.get(topLanes[line].pts)
+      const q = densifyLine(piece === undefined ? topLanes[line].pts : laneNet.chain(piece, 40).pts, 2)
       const inside = q.map(([x, y]) => dk.polys.some((p) => polyHas([x, y], p)))
+      // 상판 자리 안에서 밑길에 붙어 끝나는 선은 밑길에서 갈라진 길
+      if ([0, q.length - 1].some((i) => inside[i] && alongUnder(dk, q[i][0], q[i][1]))) {
+        landed.set(key, false)
+        return false
+      }
       let ok = false
       let exits = 0
       // 고가는 그 위 길이면 상판 변과 나란히 감 — 비스듬히 가로지르는 밑길은 낮은 고가 끝에서 높이가 비슷해도 위로 올리지 않음 (해룡교 밑 국도가 7m 솟았음)
@@ -1669,7 +1699,7 @@ export async function buildSiteModel(
     const was = sg.z.slice()
     meetDecks(
       { W: sg.nx, H: sg.ny, cell: sg.cell, z: sg.z, x: (c) => (c + 0.5) * sg.cell + sg.x0 - X0, y: (r) => sg.y0 - Y0 - (r + 0.5) * sg.cell, col: (x) => (x + X0 - sg.x0) / sg.cell - 0.5, row: (y) => (sg.y0 - Y0 - y) / sg.cell - 0.5 },
-      own,
+      topLanes,
       (x, y, line) => {
         const here = on(x, y)
         if (!here.length) return null
@@ -1706,21 +1736,8 @@ export async function buildSiteModel(
     zAt = groundZ(ground)
   }
   // ── 지하차도 (underpass.ts): 트인 구간은 땅을 파고 옹벽을 세움. 위 도로가 다리로 그려진 것은 다리 밑길이 이미 팠으므로 뺌
-  const spanAt = insideOf(decks.filter((dk) => dk.kind === 'bridge').flatMap((dk) => dk.polys))
   const pits = keepCuts(
-    sg && n
-      ? underpassCuts({
-          src: n.bridges.filter((b) => b.deck === 'underpass').map((b) => ({ polys: polysOf(b.geom, f), name: b.name })),
-          lines: [
-            ...n.centers.flatMap((c) => linesOfGeom(c.geom).map((pts) => ({ pts, w: c.width && c.width > 2 ? c.width : 6 }))),
-            ...(n.rails ?? []).flatMap((r) => linesOfGeom(r.geom).map((pts) => ({ pts, w: 4 }))),
-          ],
-          walls: n.walls.flatMap((w) => linesOfGeom(w.geom)),
-          contours: n.contours.flatMap((c) => linesOfGeom(c.geom).map((pts) => ({ pts, z: c.z }))),
-          spots: n.spots.map((q) => ({ x: f([q.lon, q.lat])[0], y: f([q.lon, q.lat])[1], z: q.z - z0 })),
-          zAt,
-        }).filter((c) => c.secs.filter((q) => spanAt(q.c[0], q.c[1])).length < 4)
-      : [],
+    findPits(),
     ([x, y]) => Math.max(Math.abs(x), Math.abs(y)) < half - 0.3 && !sitePolys.some((p) => polyHas([x, y], p)),
   )
   const pitRuns = pits.flatMap((c) => sideWalls(c, zAt))

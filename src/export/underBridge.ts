@@ -99,9 +99,34 @@ export function underSurfaces(roads: Poly[], deck: Poly[], paths: UnderRoad[], j
   })
 }
 
-/** 밑길 중 면이 없는 자리(자료가 다리에서 끊어 그린 곳)를 길 폭 띠로 메움 */
-export function underStrips(deck: Poly[], paths: UnderRoad[], surfaces: Poly[]): Poly[] {
+/** 다리 앞뒤 도로 면의 폭을 볼 거리·한쪽으로 볼 폭 (m) */
+const FRONT = [2, 8, 14]
+const SIDE = 30
+
+/**
+ * 밑길 중 면이 없는 자리(자료가 다리에서 끊어 그린 곳)를 띠로 메움. 띠의 폭은 다리 바로 앞뒤 도로 면의 폭
+ * (2026-12-27 광주 우산교: 40m 넓이 도로가 다리 밑에서만 중심선에 적힌 7m로 좁아져 흙바닥이 보였음)
+ */
+export function underStrips(deck: Poly[], paths: UnderRoad[], surfaces: Poly[], paved: (x: number, y: number) => boolean = () => false): Poly[] {
   const out: Poly[] = []
+  /** 다리 밖 k번째 점부터 s쪽으로 나가며 본 도로 면의 [왼쪽, 오른쪽] 폭. 여러 거리에서 재어 좁은 쪽 (옆길·네거리의 벌어진 데는 뺌) */
+  const front = (u: UnderRoad, k: number, s: number): [number, number] => {
+    const got = FRONT.flatMap((d) => {
+      const i = k + s * d
+      const [a, p, b] = [u.pts[i - 1], u.pts[i], u.pts[i + 1]]
+      if (!a || !b || holds(deck, p) || !paved(p[0], p[1])) return []
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+      const n: XY = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L]
+      return [
+        [1, -1].map((q) => {
+          let t = 0
+          while (t < SIDE && paved(p[0] + n[0] * q * (t + 1), p[1] + n[1] * q * (t + 1))) t++
+          return t
+        }),
+      ]
+    })
+    return [0, 1].map((q) => Math.max(u.w / 2, got.length < 2 ? 0 : Math.min(...got.map((g) => g[q])))) as [number, number]
+  }
   for (const u of paths) {
     const bare = u.pts.map((p) => holds(deck, p) && !surfaces.some((q) => inPoly(p, q)))
     for (let i = 0; i < bare.length; i++) {
@@ -110,7 +135,14 @@ export function underStrips(deck: Poly[], paths: UnderRoad[], surfaces: Poly[]):
       while (j + 1 < bare.length && bare[j + 1]) j++
       if (j - i >= 3) {
         const seg = u.pts.slice(Math.max(0, i - 2), j + 3)
-        const { left, right } = ribbon(seg, u.w)
+        const [A, B] = [front(u, i, -1), front(u, j, 1)]
+        const mid = ribbon(seg, 2)
+        const [left, right] = [mid.left, mid.right].map((side, q) =>
+          side.map((p, k): XY => {
+            const half = A[q] + ((B[q] - A[q]) * k) / Math.max(1, side.length - 1)
+            return [seg[k][0] + (p[0] - seg[k][0]) * half, seg[k][1] + (p[1] - seg[k][1]) * half]
+          }),
+        )
         const ring = [...left, ...[...right].reverse()] as XY[]
         const area = ring.reduce((s, q, k) => s + q[0] * ring[(k + 1) % ring.length][1] - q[1] * ring[(k + 1) % ring.length][0], 0)
         out.push({ outer: area < 0 ? ring.reverse() : ring, holes: [] })

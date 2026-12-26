@@ -4,7 +4,7 @@ import { buildDiagramData, type DiagramData } from '../src/diagrams/data'
 import type { Poly, XY } from '../src/export/deckLevels'
 import { previewSpec } from '../src/export/previewScene'
 import { buildSiteModel, modelDataOf, type SiteModel } from '../src/export/siteModel'
-import { underpassCuts, type UnderpassIn } from '../src/export/underpass'
+import { offUnderpass, underpassCuts, type UnderpassIn } from '../src/export/underpass'
 import { fineTerrain } from '../src/lib/terrainFine'
 import { fakeSiteProject } from './fixtures/fakeSite'
 import { CENTER, fakeNgii, ll } from './fixtures/fakeTerrain'
@@ -55,6 +55,11 @@ describe('트인 구간과 덮인 구간', () => {
     near(open({ walls: [], lines: [{ pts: seg([-50, -100], [-50, 100]), w: 10 }, { pts: seg([60, -100], [60, 100]), w: 10 }] }), [[-200, -56], [66, 200]])
   })
 
+  test('옹벽이 끝에 조금만 걸친 지하차도: 길 사이를 파지 않음', () => {
+    // 다 덮인 지하차도 — 옹벽은 면 바깥 경사로의 끝 5m만 겹침
+    const lines = [-150, -60, 0, 70, 150].map((x) => ({ pts: seg([x, -100], [x, 100]), w: 12 }))
+    for (const [a, b] of open({ lines, walls: [seg([195, 6], [260, 6]), seg([195, -6], [260, -6])] })) expect(Math.min(Math.abs(a), Math.abs(b))).toBeGreaterThan(140)
+  })
   test('한쪽에만 옹벽: 높이가 다른 등고선 둘이 겹쳐 가로지르는 데가 반대쪽 입구', () => {
     const u = (z: number, d: number) => ({ z, pts: seg([190, 6 + d], [80 + d, 6 + d], [80 + d, -6 - d], [190, -6 - d]) })
     const walls = [seg([-200, 6], [-20, 6]), seg([-200, -6], [-20, -6])]
@@ -73,6 +78,21 @@ describe('트인 구간과 덮인 구간', () => {
   test('40m가 안 되는 토막이나 위로 지나는 길이 없는 것은 만들지 않음', () => {
     expect(underpassCuts(base({ src: [{ polys: [box(-18, -6, 18, 6)], name: '토끼굴' }] }))).toEqual([])
     expect(underpassCuts(base({ walls: [], lines: [] }))).toEqual([])
+  })
+})
+
+describe('땅 위의 길만 고르기', () => {
+  const lines = [{ pts: seg([-300, 0], [300, 0]) }, { pts: seg([0, -100], [0, 100]) }, { pts: seg([-300, 9], [300, 9]) }]
+  test('파낸 지하차도 속 토막은 빼고, 위로 지나는 길·옆길은 그대로', () => {
+    const b = base()
+    const left = offUnderpass(lines, b.src, underpassCuts(b))
+    expect(left.length).toBe(4)
+    expect(left).toContain(lines[1])
+    expect(left).toContain(lines[2])
+    for (const l of left.filter((q) => q !== lines[1] && q !== lines[2])) expect(l.pts.every(([x]) => Math.abs(x) > 198)).toBe(true)
+  })
+  test('파지 않은 지하차도에서는 길을 그대로 둠 (길이 땅 위에 그려짐)', () => {
+    expect(offUnderpass(lines, base().src, [])).toEqual(lines)
   })
 })
 

@@ -5,6 +5,7 @@
 //  - 바닥 = 덮인 구간에서 위 도로보다 6m 아래(면 안에 표고점이 있으면 그 높이로 맞춤), 양 끝은 땅 높이, 그 사이는 10% 안의 경사로
 //  - 트인 구간은 땅을 파고 옹벽을 세움(wallGround의 벽 구간), 덮인 구간 어귀에는 어두운 입구
 
+import { inPoly } from './bridges'
 import type { Poly, XY } from './deckLevels'
 import type { WallRun } from './wallGround'
 
@@ -194,6 +195,54 @@ export function pairUp(src: { polys: Poly[]; name: string }[]): { polys: Poly[];
   return out
 }
 
+/**
+ * 파낸 지하차도 속을 길이 방향으로 지나는 토막을 뺀 땅 위의 길 — 그대로 두면 덮개 위 땅이 아래 길의 비탈에 맞춰 꺼짐
+ * (2026-12-27 광양 향매지하차도). 짧아서 파지 않은 지하차도는 길이 땅 위에 그려지므로 그대로 둠
+ */
+export function offUnderpass<T extends { pts: XY[] }>(lines: T[], src: { polys: Poly[]; name: string }[], cuts: OpenCut[]): T[] {
+  // (차도 양옆에 따로 그린 보도 지하도처럼 면 하나하나도 봄)
+  const tubes = pairUp(src)
+    .filter(({ polys }) => cuts.some((c) => polys.some((p) => [0.25, 0.5, 0.75].some((t) => inPoly(c.secs[Math.floor((c.secs.length - 1) * t)].c, p)))))
+    .flatMap(({ polys }) => [polys, ...(polys.length > 1 ? polys.map((p) => [p]) : [])])
+    .map(sectionsOf)
+    .filter((S) => S.length >= 20)
+    .map((S) => {
+      const v = S.flatMap((s) => [s.l, s.r])
+      const [x, y] = [v.map((p) => p[0]), v.map((p) => p[1])]
+      return { S, x0: Math.min(...x), x1: Math.max(...x), y0: Math.min(...y), y1: Math.max(...y) }
+    })
+  if (!tubes.length) return lines
+  const under = (p: XY, d: XY) =>
+    tubes.some(({ S, x0, x1, y0, y1 }) => {
+      if (p[0] < x0 || p[0] > x1 || p[1] < y0 || p[1] > y1) return false
+      let [best, s] = [Infinity, S[0]]
+      for (const q of S) {
+        const e = (q.c[0] - p[0]) ** 2 + (q.c[1] - p[1]) ** 2
+        if (e < best) [best, s] = [e, q]
+      }
+      return Math.sqrt(best) < len(sub(s.l, s.r)) / 2 && Math.abs(d[0] * s.dir[0] + d[1] * s.dir[1]) > 0.85
+    })
+  return lines.flatMap((l) => {
+    const runs: XY[][] = [[]]
+    let cut = false
+    for (let i = 0; i + 1 < l.pts.length; i++) {
+      const [a, d] = [l.pts[i], sub(l.pts[i + 1], l.pts[i])]
+      const k = Math.max(1, Math.ceil(len(d) / 2))
+      for (let t = 0; t < k; t++) {
+        const run = runs[runs.length - 1]
+        if (under(move(a, d, (t + 0.5) / k), unit(d))) {
+          cut = true
+          if (run.length) runs.push([])
+          continue
+        }
+        if (!run.length) run.push(move(a, d, t / k))
+        run.push(move(a, d, (t + 1) / k))
+      }
+    }
+    return cut ? runs.filter((r) => r.length > 1).map((pts) => ({ ...l, pts })) : [l]
+  })
+}
+
 /** 0→1: 양 끝이 굽어 드는 경사 */
 const ease = (t: number) => {
   if (t <= 0) return 0
@@ -289,7 +338,9 @@ export function underpassCuts({ src, lines, walls, contours, spots, zAt }: Under
         if (cos > 0.85 && Math.abs(out) < 2 && s.on) gap[q.d > 0 ? 0 : 1].push(out)
         if (cos > 0.85 && Math.abs(Math.abs(q.d) - w / 2) < 2) for (let k = Math.max(0, q.i - 2); k <= Math.min(N - 1, q.i + 2); k++) wall[k] = 1
       })
-    if (wall.reduce((t, v) => t + v, 0) >= 20) {
+    // (20m가 안 되면 끝에 조금 걸친 것 — 옹벽이 그려진 지하차도로 보지 않음. 광주 신가지하차도: 덮인 도로를 네 군데나 팠음)
+    const walled = wall.reduce((t, v) => t + v, 0) >= 20
+    if (walled) {
       // 옹벽이 그려진 지하차도: 옹벽이 선 데가 트인 구간, 끊긴 데는 덮인 구간. 가로지르는 길의 폭이 옹벽 자리까지 번진 것은 자름
       for (let i = 0; i < N; i++) {
         if (!cover[i]) continue
@@ -351,7 +402,7 @@ export function underpassCuts({ src, lines, walls, contours, spots, zAt }: Under
     for (const s of S) [s.l, s.r] = [move(s.l, unit(sub(s.l, s.c)), gl), move(s.r, unit(sub(s.r, s.c)), gr)]
     if (!cover.includes(1)) continue
     // 옹벽이 없으면 첫 덮개부터 마지막 덮개까지 다 덮인 것으로 (사이가 트였다는 근거가 없음)
-    if (!wall.includes(1)) cover.fill(1, cover.indexOf(1), cover.lastIndexOf(1) + 1)
+    if (!walled) cover.fill(1, cover.indexOf(1), cover.lastIndexOf(1) + 1)
     const spans: [number, number][] = []
     for (let i = 0; i < N; i++) {
       if (!cover[i]) continue

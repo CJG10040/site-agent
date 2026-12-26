@@ -349,6 +349,19 @@ export function underPaths(
       seen.push(pts)
       out.push({ deck, pts, w: width(i) })
     }
+    // 밑길에서 갈라진 길: 다리 자리 안에서 밑길에 붙어 끝나고, 그 밑길과 높이가 같고, 다리 위 길보다는 2.5m 넘게 낮음
+    // (2026-12-27 광주 우산교 — 다리로 올라오는 길로 보아 상판 끝이 9m 내려앉았음)
+    const forks = (i: number) => {
+      const it = look(i)
+      if (wetOnly || it.wet > 3) return false
+      return [it.pts[0], it.pts[it.pts.length - 1]].some(
+        (e) =>
+          inside(e) &&
+          seen.some((pts) => pts.some((q) => dist(q, e) < 1.5)) &&
+          Math.abs(ground(e[0], e[1]) - it.out) < 2.5 &&
+          cand.some((k) => !under.has(k) && look(k).out > it.out + 2.5),
+      )
+    }
     const mine: DeckJoin[] = []
     let any = false
     for (const i of cand) {
@@ -358,6 +371,7 @@ export function underPaths(
       // 1:1,000과 1:5,000에 같은 밑길이 몇 m 어긋나 따로 있는 것도 (한쪽은 다리 위 길과 마디를 나눠 가져 엇갈림으로 안 보임 —
       // 2026-12-26 유촌3교: 밑길이 드나드는 자리를 이어지는 곳으로 보아 상판 옆이 3m 내려앉았음)
       const near = Math.min(5, Math.max(3, width(i) / 2))
+      if (forks(i)) continue
       if (mineIn.length > 3 * near && seen.some((pts) => mineIn.filter(({ p }) => pts.some((q) => dist(p, q) < near)).length > mineIn.length * 0.8)) continue
       const seq = alongLine(net.chain(i, 3).pts, 1)
       // (다리 위 중심선이 없는 긴 다리에 옆 변으로 드나드는 길은 이어지는 길이 아님)

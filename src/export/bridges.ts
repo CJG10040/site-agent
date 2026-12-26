@@ -1187,9 +1187,11 @@ function skirtOf(dk: Deck, overs: Deck[], onRoad: (x: number, y: number) => bool
 }
 
 /** 밑길 위로 비울 높이 (m) — 천변 도로·산책로 */
-const ROOM = { road: 3.5, walk: 2.5 }
+const ROOM = { road: 3.5, walk: 2.5, rail: 4.5 }
 /** 밑길을 비우려고 상판을 들 때 이어지는 도로에서 올라가는 경사 */
 const LIFT = 0.06
+/** 철길이 오르내리는 기울기 */
+const RAIL_GRADE = 0.03
 
 /** 다리 위 길의 방향: 드나드는 곳 가운데 가장 먼 둘을 이은 방향 (8m 안이면 모름) */
 export function overDir(joins: DeckJoin[]): XY | null {
@@ -1342,6 +1344,28 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
     const at = (s2: number, t: number): XY => [c[0] + u[0] * s2 + v[0] * t, c[1] + u[1] * s2 + v[1] * t]
     const inside = (x: number, y: number) => s.polys.some((p) => inPoly([x, y], p))
     const d = dims(s.kind, kind, dm)
+    /** 철교 상판 높이의 표본 (밑길이 없거나 밑길을 비울 높이가 안 나오면 빈 배열 = 다른 다리처럼) */
+    const railDeck = (): { x: number; y: number; z: number }[] => {
+      const need = (s.under ?? []).filter((q) => !q.walk).flatMap((q) => q.pts.filter(([x, y], i) => i % 3 === 0 && inside(x, y)).map(([x, y]) => ({ x, y, z: zAt(x, y) + ROOM.rail + d.thick })))
+      if (!need.length) return []
+      // 끝 (모형 가장자리에서 잘린 끝은 땅 높이를 모름)
+      const ends = [-1, 1].flatMap((sign) => {
+        const [x, y] = at(sign * (L + 4), 0)
+        return opts.half && Math.max(Math.abs(x), Math.abs(y)) > opts.half - 4 ? [] : [{ s: sign * L, x, y, z: Math.max(...[2, 5, 8].map((e) => zAt(...at(sign * (L + e), 0)))) }]
+      })
+      const from = (q: { x: number; y: number }, e: { x: number; y: number }) => RAIL_GRADE * Math.hypot(q.x - e.x, q.y - e.y)
+      for (const q of need) q.z = Math.min(q.z, ...ends.map((e) => e.z + from(q, e)))
+      const step = Math.max(3, Math.min(8, Math.min(L, W) / 4))
+      const out2: { x: number; y: number; z: number }[] = []
+      for (let a = -L; a <= L; a += step)
+        for (let b = -W; b <= W; b += step) {
+          const [x, y] = at(a, b)
+          if (!inside(x, y)) continue
+          const base = ends.length > 1 ? ends[0].z + ((ends[1].z - ends[0].z) * (a - ends[0].s)) / (ends[1].s - ends[0].s) : (ends[0]?.z ?? -Infinity)
+          out2.push({ x, y, z: Math.max(base, ...need.map((q) => q.z - from(q, { x, y }))) })
+        }
+      return out2
+    }
     let zSpec: DeckZSpec
     const approaches: NonNullable<Deck['approaches']> = []
     /** 가지 끝 변 (난간을 세우지 않음) */
@@ -1360,7 +1384,10 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
       const upper = (opts.hdDeck ?? []).filter((p) => inside(p.x, p.y))
       for (const p of upper.length ? upper : (opts.hd ?? []).filter((p) => inside(p.x, p.y))) conn.push(p)
       const known0 = [...conn]
-      if (opts.onRoad) {
+      // 도로가 올라가지 않는 철교: 옆에 나란한 땅 위 도로에 붙이지 않고, 양 끝 철길과 밑길 통과 높이로 (2026-12-27 광주 벽진 경전선 고가)
+      const rail = /철/.test(s.kind) && !s.joins && !conn.length ? railDeck() : []
+      conn.push(...rail)
+      if (opts.onRoad && !rail.length) {
         const ring: { x: number; y: number; z: number }[] = []
         for (const p of s.polys) {
           const o = p.outer
@@ -1662,12 +1689,19 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
   return out
 }
 
-/** 이 점을 덮는 상판 */
+/** 상판 맨 끝에서 이만큼 밖까지는 상판 위로 봄 (m) */
+const BRIM = 0.15
+
+/**
+ * 이 점을 덮는 상판. 모형 가장자리에서 상판과 차선이 같은 자리에서 잘리면 차선 띠의 모서리가 몇 cm 밖으로 나가 땅까지 늘어졌음
+ * (2026-12-27 우산교) → 상판 맨 끝보다 조금 밖의 점은 끝으로 당겨서 봄
+ */
 export function deckAt(decks: Deck[], x: number, y: number): Deck | null {
   for (const d of decks) {
     const [a, b, c, e] = d.bbox
-    if (x < a || x > c || y < b || y > e) continue
-    if (d.polys.some((p) => inPoly([x, y], p))) return d
+    if (x < a - BRIM || x > c + BRIM || y < b - BRIM || y > e + BRIM) continue
+    const q: XY = [Math.min(c - 1e-3, Math.max(a + 1e-3, x)), Math.min(e - 1e-3, Math.max(b + 1e-3, y))]
+    if (d.polys.some((p) => inPoly(q, p))) return d
   }
   return null
 }
