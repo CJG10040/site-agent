@@ -1077,6 +1077,11 @@ export async function buildSiteModel(
   /** 고가끼리 엇갈리는지 볼 중심선 (표준노드링크 고가) */
   const deckLines: XY[][] = []
   const coveredByDeck = (p: XY) => deckSrc.some((s) => s.polys.some((q) => polyHas(p, q)))
+  /**
+   * 수치지도가 길을 그린 자리인지: 여기서는 온라인 도로망(표준노드링크·브이월드 도로)으로 다리를 어림하지 않음.
+   * (2026-12-26 유촌교: 온라인 도로망의 선이 실제 다리에서 10m쯤 비껴 있어, 폭 15m 다리가 옆에 하나 더 생기고 강둑을 따라 판이 깔렸음)
+   */
+  const mapKnows = (p: XY) => !!n?.centers.length && covered(p)
   // ② 표준노드링크
   for (const [type, kind, deck] of [
     ['003', '도로교', 'bridge'],
@@ -1092,7 +1097,7 @@ export async function buildSiteModel(
         const dl = densifyLine(pts, 3)
         if (dl.length < 2) continue
         const mid = dl[Math.floor(dl.length / 2)]
-        if (coveredByDeck(mid)) continue
+        if (coveredByDeck(mid) || mapKnows(mid)) continue
         const { left, right } = ribbon(dl, halfW * 2)
         const p = toPoly([[...left, ...[...right].reverse()]])
         if (p) {
@@ -1140,10 +1145,10 @@ export async function buildSiteModel(
       set.some(({ p, b }) => q[0] >= b[0] && q[0] <= b[2] && q[1] >= b[1] && q[1] <= b[3] && polyHas(q, p))
     const lineXY = (g: { type: string; coordinates: unknown }) =>
       (g.type === 'LineString' ? [g.coordinates as Position[]] : g.type === 'MultiLineString' ? (g.coordinates as Position[][]) : []).map((c) => c.map(f))
-    const cls: { pts: XY[]; w: number }[] = [
+    const cls: { pts: XY[]; w: number; online?: boolean }[] = [
       ...(n ? n.centers.flatMap((c) => lineXY(c.geom).map((pts) => ({ pts, w: c.width && c.width > 3 ? c.width : c.lanes ? c.lanes * 3.25 + 2 : 12 }))) : []),
-      ...centers.map((c) => ({ pts: c.pts, w: c.width && c.width > 3 ? c.width : 12 })),
-      ...d.links.flatMap((l) => lineXY(l.geom).map((pts) => ({ pts, w: Math.max(10, (l.lanes ?? 2) * 3.25 * 2 + 2) }))),
+      ...centers.map((c) => ({ pts: c.pts, w: c.width && c.width > 3 ? c.width : 12, online: true })),
+      ...d.links.flatMap((l) => lineXY(l.geom).map((pts) => ({ pts, w: Math.max(10, (l.lanes ?? 2) * 3.25 * 2 + 2), online: true }))),
     ]
     const allW = wPolys.length ? wPolys.map((x) => x.b).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] as [number, number, number, number]) : null
     const ribbons: Poly[] = []
@@ -1173,7 +1178,7 @@ export async function buildSiteModel(
             if (j - i >= 1) {
               const seg = q.slice(a, b + 1)
               const mid = seg[Math.floor(seg.length / 2)]
-              if (!coveredByDeck(mid)) {
+              if (!coveredByDeck(mid) && !(cl.online && mapKnows(mid))) {
                 const { left, right } = ribbon(seg, cl.w)
                 const rp = toPoly([[...left, ...[...right].reverse()]])
                 if (rp) ribbons.push(rp)
@@ -1272,7 +1277,7 @@ export async function buildSiteModel(
     })
     for (const s of bridgeSrc) {
       if (!s.under) continue
-      const mine = underSurfaces(roads, s.polys, s.under)
+      const mine = underSurfaces(roads, s.polys, s.under, s.joins)
       for (const p of mine) underSet.add(p)
       for (const u of s.under) underFaces.set(u, mine)
       underExtra.push(...underStrips(s.polys, s.under, mine))

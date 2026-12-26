@@ -73,6 +73,77 @@ const PAD_MAX_DROP = 1.5
 const PAD_BLEND = 3
 const PAD_MAX_CELL = 4
 
+/** 옹벽으로 볼 높이 차: 옆 칸과 이만큼 넘게 다르면 이어진 길이 아님 (1m와 칸의 절반 중 큰 값 — 도로에는 없는 50% 비탈) */
+const cliff = (cell: number) => Math.max(1, cell * 0.5)
+
+/**
+ * 옹벽 둘레의 도로 평균: 같은 무게(네모 평균 두 번 = 세모)로, 벽을 넘지 않고 길로 이어지는 칸만 더함.
+ * 벽이 가까이 없는 칸은 돌려주지 않음(넓은 평균 그대로). 도로 밖 칸은 벽을 넘지 않고 닿는 가장 가까운 도로 칸의 값, 없으면 null(땅 그대로)
+ */
+export function splitLevels(q: { W: number; H: number; cell: number; z: Float32Array; road: Uint8Array; rr: number; w: Float32Array; v: Float32Array; blend: number }): Map<number, number | null> {
+  const { W, H, cell, z, road, rr, w, v } = q
+  const N = W * H
+  const lim = cliff(cell)
+  const cut = (i: number, j: number) => !(Math.abs(z[i] - z[j]) <= lim)
+  /** 도로에 맞닿은 벽 (벽 너머가 곧 도로가 아니어도 — 벽과 낮은 길 사이에 좁은 띠가 있는 곳) */
+  const at: number[] = []
+  const wall = (i: number, j: number) => (road[i] || road[j]) && Number.isFinite(z[i]) && Number.isFinite(z[j]) && cut(i, j)
+  for (let r = 0; r < H; r++)
+    for (let c = 0; c < W; c++) {
+      const i = r * W + c
+      if ((c + 1 < W && wall(i, i + 1)) || (r + 1 < H && wall(i, i + W))) at.push(i)
+    }
+  const out = new Map<number, number | null>()
+  if (!at.length) return out
+  // 벽이 평균 범위 안에 드는 칸
+  const R = 2 * rr
+  const reach = new Uint8Array(N)
+  for (const i of at) {
+    const [c0, r0] = [i % W, Math.floor(i / W)]
+    for (let r = Math.max(0, r0 - R); r <= Math.min(H - 1, r0 + R + 1); r++) reach.fill(1, r * W + Math.max(0, c0 - R), r * W + Math.min(W, c0 + R + 2))
+  }
+  const seen = new Int32Array(N).fill(-1)
+  const queue = new Int32Array((2 * R + 1) ** 2)
+  for (let i = 0; i < N; i++) {
+    if (!reach[i] || !road[i] || !Number.isFinite(z[i])) continue
+    const [c0, r0] = [i % W, Math.floor(i / W)]
+    let [n, sw, sv] = [1, 0, 0]
+    queue[0] = i
+    seen[i] = i
+    for (let t = 0; t < n; t++) {
+      const j = queue[t]
+      const [c, r] = [j % W, Math.floor(j / W)]
+      const k = (R + 1 - Math.abs(c - c0)) * (R + 1 - Math.abs(r - r0))
+      sw += w[j] * k
+      sv += v[j] * k
+      for (const m of [c > 0 ? j - 1 : -1, c + 1 < W ? j + 1 : -1, r > 0 ? j - W : -1, r + 1 < H ? j + W : -1]) {
+        if (m < 0 || seen[m] === i || !road[m] || Math.abs((m % W) - c0) > R || Math.abs(Math.floor(m / W) - r0) > R || cut(j, m)) continue
+        seen[m] = i
+        queue[n++] = m
+      }
+    }
+    if (sw > 0) out.set(i, sv / sw)
+  }
+  // 도로 밖 (벽 둘레)
+  const step = Math.ceil(q.blend / cell)
+  let rim = [...out.keys()]
+  const from = new Map<number, number>(rim.map((i) => [i, out.get(i) as number]))
+  for (let t = 0; t < step; t++) {
+    const next: number[] = []
+    for (const j of rim) {
+      const [c, r] = [j % W, Math.floor(j / W)]
+      for (const m of [c > 0 ? j - 1 : -1, c + 1 < W ? j + 1 : -1, r > 0 ? j - W : -1, r + 1 < H ? j + W : -1]) {
+        if (m < 0 || road[m] || from.has(m) || !reach[m] || cut(j, m)) continue
+        from.set(m, from.get(j)!)
+        next.push(m)
+      }
+    }
+    rim = next
+  }
+  for (let i = 0; i < N; i++) if (reach[i] && !road[i]) out.set(i, from.get(i) ?? null)
+  return out
+}
+
 /** 가로·세로 상자 흐림 (밖은 0) — 무게를 같이 흐려 나누면 정규화된 평균 */
 function boxBlur(src: Float32Array, W: number, H: number, rad: number): Float32Array {
   const tmp = new Float32Array(W * H)
@@ -589,9 +660,13 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
         if (r + 1 < H && c > 0) dist[i] = Math.min(dist[i], dist[i + W - 1] + 1.414)
       }
     const blend = Math.max(cell, BLEND)
+    // 옹벽을 사이에 둔 위아래 길은 저마다 평균 (2026-12-26 무진대로 유덕교 앞: 둑 위 길이 옆의 낮은 길과 섞여 1m 내려앉고, 낮은 길은 벽 쪽이 솟았음)
+    const side = splitLevels({ W, H, cell, z: Z, road: mR, rr, w, v, blend })
     for (let i = 0; i < N; i++) {
       if (bw[i] < 1e-6 || !Number.isFinite(Z[i]) || mW[i]) continue
-      const S = Z[i] * keep[i] + (bv[i] / bw[i]) * (1 - keep[i])
+      const own = side.get(i)
+      if (own === null) continue
+      const S = Z[i] * keep[i] + (own ?? bv[i] / bw[i]) * (1 - keep[i])
       if (mR[i]) {
         Z[i] = S
         continue

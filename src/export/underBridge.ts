@@ -6,7 +6,7 @@
 import type { TerrainGrid } from '../lib/terrain'
 import { deckAt, inPoly, type Deck, type UnderRoad } from './bridges'
 import type { Poly, XY } from './deckLevels'
-import { alongLine, type RoadNet } from './roadNet'
+import { alongLine, type DeckJoin, type RoadNet } from './roadNet'
 import { ribbon } from './streetDetail'
 
 /** 상판 밑에서 밑길까지 비워 둘 높이 (m) */
@@ -56,8 +56,26 @@ function edgeDist(r: XY[], x: number, y: number): number {
   return Math.sqrt(best)
 }
 
-/** 도로 면 중 밑길의 면: 다리 자리 안 부분이 거의 밑길을 따라가고, 다리 밖으로 이어지는 것 */
-export function underSurfaces(roads: Poly[], deck: Poly[], paths: UnderRoad[]): Poly[] {
+/**
+ * 도로 면이 다리 위 길을 싣고 있는지: 다리 위 길이 드나드는 곳의 바로 안과 바로 밖이 모두 그 면.
+ * (2026-12-26 유덕교: 넓은 길이 짧은 다리 밑을 지나면 밑길 폭이 상판을 다 덮어, 위아래 길을 합친 도로 면이 통째로 밑길로 잡혔음 →
+ *  다리 위 도로가 사라지고, 앞뒤 둑까지 밑길 높이로 파였음)
+ */
+export function carriesOver(p: Poly, deck: Poly[], joins: DeckJoin[]): boolean {
+  return joins.some((j) => {
+    let [inn, out] = [0, 0]
+    for (let k = 0; k < 16; k++) {
+      const q: XY = [j.x + 3 * Math.cos((k * Math.PI) / 8), j.y + 3 * Math.sin((k * Math.PI) / 8)]
+      if (!inPoly(q, p)) continue
+      if (holds(deck, q)) inn++
+      else out++
+    }
+    return inn > 2 && out > 2
+  })
+}
+
+/** 도로 면 중 밑길의 면: 다리 자리 안 부분이 거의 밑길을 따라가고, 다리 밖으로 이어지는 것 (다리 위 길의 면은 아님) */
+export function underSurfaces(roads: Poly[], deck: Poly[], paths: UnderRoad[], joins: DeckJoin[] = []): Poly[] {
   if (!paths.length) return []
   const D = boxOf(deck)
   return roads.filter((p) => {
@@ -74,7 +92,7 @@ export function underSurfaces(roads: Poly[], deck: Poly[], paths: UnderRoad[]): 
         n++
         if (paths.some((u) => nearPath(u.pts, x, y).d < u.w / 2 + 4)) on++
       }
-    return n * step * step > 4 && on / n >= 0.7
+    return n * step * step > 4 && on / n >= 0.7 && !carriesOver(p, deck, joins)
   })
 }
 

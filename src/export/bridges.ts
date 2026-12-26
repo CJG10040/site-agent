@@ -1194,6 +1194,33 @@ const LIFT = 0.06
 /**
  * @param zAt 다듬은 땅 높이 (도로는 매끈한 면)
  */
+/** 다리 위 길의 방향: 드나드는 곳 가운데 가장 먼 둘을 이은 방향 (8m 안이면 모름) */
+function overDir(joins: DeckJoin[]): XY | null {
+  let best: XY | null = null
+  let far = 8
+  for (const a of joins)
+    for (const b of joins) {
+      const d = Math.hypot(b.x - a.x, b.y - a.y)
+      if (d > far) [far, best] = [d, [(b.x - a.x) / d, (b.y - a.y) / d]]
+    }
+  return best
+}
+
+/** 상판 둘레 바로 밖 자리(바깥 방향 out)가 밑길 옆인지. 밑길과 나란한 변(교대 쪽)은 길이 넓어도 10m까지만 —
+ *  폭 35m 길이 40m 다리 밑을 지나면 다리 양 끝까지 밑길 옆으로 보아 상판이 이어질 도로를 잃었음 (2026-12-26 유덕교) */
+function besideUnder(u: UnderRoad, x: number, y: number, out: XY): boolean {
+  let best = Infinity
+  let i = 0
+  u.pts.forEach((p, k) => {
+    const d = Math.hypot(p[0] - x, p[1] - y)
+    if (d < best) [best, i] = [d, k]
+  })
+  const [a, b] = [u.pts[Math.max(0, i - 2)], u.pts[Math.min(u.pts.length - 1, i + 2)]]
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+  const beside = Math.abs(((b[0] - a[0]) * out[0] + (b[1] - a[1]) * out[1]) / L) < 0.5
+  return best < (beside ? Math.min(10, u.w / 2 + 4) : u.w / 2 + 4)
+}
+
 export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number, opts: DeckOpts = {}): Deck[] {
   const dm: DeckDims = opts.dims ?? DEFAULT_DIMS
   const out: Deck[] = []
@@ -1303,7 +1330,10 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
         return n
       }
       // 뚜렷이 길쭉한 다리는 그대로 (2026-12-23 무진교: 모형 가장자리에서 잘린 600m 다리의 끝엔 길이 없고 옆엔 밑 교차로가 있어 90° 돌아갔음)
-      if (W > STUBBY * L && ends(v, u, W, L) > ends(u, v, L, W)) {
+      // 다리 위 길이 드나드는 곳을 알면 그 방향이 건너는 방향 (2026-12-26 유덕교: 41×39m 다리 밑으로 넓은 길이 지나 교각·난간이 90° 돌아갔음)
+      const over = overDir(s.joins ?? [])
+      const turn = over ? Math.abs(over[0] * v[0] + over[1] * v[1]) > Math.abs(over[0] * u[0] + over[1] * u[1]) + 0.2 : ends(v, u, W, L) > ends(u, v, L, W)
+      if (W > STUBBY * L && turn) {
         // 새 u = 옛 v, 새 v = 새 u를 왼쪽으로 90° 돌린 것 = -옛 u
         ;[u, v] = [v, [-u[0], -u[1]] as XY]
         ;[L, W] = [W, L]
@@ -1347,7 +1377,7 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
               // 모형 가장자리에서 잘린 자리·물 위·맞닿은 다른 다리 조각·밑길 옆은 이어지는 도로가 아님
               if (s.joins && ((opts.half && Math.max(Math.abs(x), Math.abs(y)) > opts.half - 4) || (opts.waterAt?.(x, y) ?? null) !== null)) continue
               if (s.joins && singles.some((o2) => o2 !== s && o2.polys.some((q) => inPoly([x, y], q)))) continue
-              if (s.under?.some((q) => q.pts.some((p2) => Math.hypot(p2[0] - x, p2[1] - y) < q.w / 2 + 4))) continue
+              if (s.under?.some((q) => besideUnder(q, x, y, [nx, ny]))) continue
               if (!inside(x, y) && opts.onRoad(x, y)) ring.push({ x, y, z: zAt(x, y) })
             }
           }
