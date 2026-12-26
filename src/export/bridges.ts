@@ -1191,11 +1191,8 @@ const ROOM = { road: 3.5, walk: 2.5 }
 /** 밑길을 비우려고 상판을 들 때 이어지는 도로에서 올라가는 경사 */
 const LIFT = 0.06
 
-/**
- * @param zAt 다듬은 땅 높이 (도로는 매끈한 면)
- */
 /** 다리 위 길의 방향: 드나드는 곳 가운데 가장 먼 둘을 이은 방향 (8m 안이면 모름) */
-function overDir(joins: DeckJoin[]): XY | null {
+export function overDir(joins: DeckJoin[]): XY | null {
   let best: XY | null = null
   let far = 8
   for (const a of joins)
@@ -1221,6 +1218,9 @@ function besideUnder(u: UnderRoad, x: number, y: number, out: XY): boolean {
   return best < (beside ? Math.min(10, u.w / 2 + 4) : u.w / 2 + 4)
 }
 
+/**
+ * @param zAt 다듬은 땅 높이 (도로는 매끈한 면)
+ */
 export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number, opts: DeckOpts = {}): Deck[] {
   const dm: DeckDims = opts.dims ?? DEFAULT_DIMS
   const out: Deck[] = []

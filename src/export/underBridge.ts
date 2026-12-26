@@ -4,7 +4,7 @@
 // 밑길은 땅에 두고, 상판 밑에 지나다닐 높이가 나오게 땅을 길 따라 완만하게 낮춘다.
 
 import type { TerrainGrid } from '../lib/terrain'
-import { deckAt, inPoly, type Deck, type UnderRoad } from './bridges'
+import { alongUnder, deckAt, inPoly, type Deck, type UnderRoad } from './bridges'
 import type { Poly, XY } from './deckLevels'
 import { alongLine, type DeckJoin, type RoadNet } from './roadNet'
 import { ribbon } from './streetDetail'
@@ -151,7 +151,7 @@ export function covers(p: Poly, dk: Deck): number {
 }
 
 /** 다리 밑을 지나는 보도 중심선: 다리 자리를 드나드는 곳의 바깥 땅이 모두 상판보다 1.5m 넘게 낮은 것 */
-export function underWalks(dk: Deck, net: RoadNet, width: (i: number) => number, ground: (x: number, y: number) => number): UnderRoad[] {
+export function underWalks(dk: Deck, net: RoadNet, width: (i: number) => number, ground: (x: number, y: number) => number, others: Deck[] = []): UnderRoad[] {
   const out: UnderRoad[] = []
   const [x0, y0, x1, y1] = dk.bbox
   net.lines.forEach((l, i) => {
@@ -159,14 +159,36 @@ export function underWalks(dk: Deck, net: RoadNet, width: (i: number) => number,
     if (!alongLine(l, 1).some(({ p }) => holds(dk.polys, p))) return
     const seq = alongLine(net.chain(i, 40).pts, 1).map(({ p }) => p)
     const inn = seq.map((p) => holds(dk.polys, p))
-    let exits = 0
+    // 다리 밑길을 따라가는 보도(밑길의 인도)는 나가는 자리의 땅을 보지 않음 — 모퉁이를 돌아 교대·둑에 붙은 끝이 상판 높이라, 상판 위에 가로로 깔렸음 (2026-12-26 유덕교)
+    const beside = alongUnder([dk], seq)
+    /** 다리를 드나드는 곳마다 상판에서 바깥 땅까지 내려가는 높이 */
+    const drops: number[] = []
+    /** 한쪽 옆변으로 들어와 맞은편 옆변으로 나가는지 */
+    let across = true
+    let into = -1
     for (let k = 0; k + 1 < seq.length; k++) {
       if (inn[k] === inn[k + 1]) continue
-      const [e, o] = inn[k] ? [seq[k], seq[Math.min(seq.length - 1, k + 4)]] : [seq[k + 1], seq[Math.max(0, k - 3)]]
-      if (dk.zTop(e[0], e[1]) - ground(o[0], o[1]) <= 1.5) return
-      exits++
+      const step = inn[k] ? 1 : -1
+      const e = inn[k] ? k : k + 1
+      let o = Math.max(0, Math.min(seq.length - 1, e + 4 * step))
+      // 나란한 옆 다리 밑으로 이어지면 그 다리 너머의 땅에서 (2026-12-26 유촌3교: 다리 셋 밑을 지나는 산책로가 상판 위에 비스듬히 깔렸음)
+      if (others.some((q) => q !== dk && q.kind === 'bridge' && holds(q.polys, seq[o]))) {
+        let m = e
+        while (seq[m] && others.some((q) => q.kind === 'bridge' && holds(q.polys, seq[m]))) m += step
+        if (!seq[m]) continue
+        o = Math.max(0, Math.min(seq.length - 1, m + 3 * step))
+      }
+      drops.push(dk.zTop(seq[e][0], seq[e][1]) - ground(seq[o][0], seq[o][1]))
+      if (step < 0) into = e
+      else {
+        const side = (q: XY) => (q[0] - dk.c[0]) * dk.v[0] + (q[1] - dk.c[1]) * dk.v[1]
+        across &&= into >= 0 && Math.abs(side(seq[e]) - side(seq[into])) > Math.max(5, 1.4 * dk.W)
+        into = -1
+      }
     }
-    if (!exits) return
+    // 차도를 가로질러 상판을 건너는 보도는 없음 → 한쪽 끝만 뚜렷이 낮아도 밑으로 지나감
+    const low = drops.filter((v) => v > 1.5).length
+    if (!beside && !(low > 0 && (low === drops.length || across))) return
     const first = inn.indexOf(true)
     const last = inn.lastIndexOf(true)
     const pts = seq.slice(Math.max(0, first - 20), last + 21)
@@ -275,6 +297,16 @@ export function splitLanes(
     }
   }
   return out
+}
+
+/** 다리 위 길이 드나드는 끝의 바로 바깥 길 자리인지 (다리 축 방향으로 끝보다 바깥, 옆으로는 길 폭 안) */
+export function beyondEnd(dk: Deck, x: number, y: number): boolean {
+  if (!dk.joins?.length || holds(dk.polys, [x, y])) return false
+  return dk.joins.some((j) => {
+    const out = Math.sign((j.x - dk.c[0]) * dk.u[0] + (j.y - dk.c[1]) * dk.u[1])
+    const t = ((x - j.x) * dk.u[0] + (y - j.y) * dk.u[1]) * out
+    return t > -2 && Math.abs((x - j.x) * dk.v[0] + (y - j.y) * dk.v[1]) < j.r + 3
+  })
 }
 
 /** 밑길 가운데에서 떨어진 거리와, 그 자리에서 밑길로 볼 반 폭 (옆 차로까지) */
@@ -422,6 +454,8 @@ export function underGround(
         const past = i === 0 ? 1 : i === n - 1 ? n - 2 : -1
         if (past >= 0 && !holds(dk.polys, pts[i]) && (x - pts[i][0]) * (pts[i][0] - pts[past][0]) + (y - pts[i][1]) * (pts[i][1] - pts[past][1]) > 0) continue
         const old = sg.z[k] - z0
+        // 다리 끝 바로 밖, 다리 위 길이 이어지는 둑은 밑길 폭 안에 들어도 그대로 (2026-12-26 유덕교: 밑길 35m가 다리 길이와 같아 둑 끝이 4m 꺼졌음)
+        if (old > dk.zTop(x, y) - 1.2 && onRoad(x, y) && beyondEnd(dk, x, y)) continue
         const e = off(x, y, d)
         const lid = cover(x, y)
         const open = !lid

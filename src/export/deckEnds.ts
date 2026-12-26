@@ -6,7 +6,7 @@
 import type { TerrainGrid } from '../lib/terrain'
 import { deckAt, inPoly, type Deck } from './bridges'
 import type { Poly, XY } from './deckLevels'
-import { underHalf } from './underBridge'
+import { beyondEnd, underHalf } from './underBridge'
 import type { WallRun } from './wallGround'
 
 type ZFn = (x: number, y: number) => number
@@ -17,6 +17,8 @@ export interface Joint {
   y: number
   /** 상판 윗면 높이 (모형 높이) */
   z: number
+  /** 밑길이 다리만큼 넓어 밑길 옆에 든, 다리 위 길의 끝 */
+  end?: boolean
 }
 
 /**
@@ -50,7 +52,9 @@ export function deckJoints(dk: Deck, decks: Deck[], was: ZFn, onRoad: (x: number
         if (aIn === inDeck(b[0], b[1])) continue
         const [pin, pout] = aIn ? [a, b] : [b, a]
         if (!onRoad(pout[0], pout[1]) || deckAt(decks, pout[0], pout[1])) continue
-        if (byUnder(dk, pout[0], pout[1])) continue
+        // (밑길이 다리 길이만큼 넓으면 다리 위 길의 끝도 밑길 옆 2m에 듦 — 2026-12-26 유덕교 동쪽 끝에 교대가 빠져 틈이 보였음)
+        const end = byUnder(dk, pout[0], pout[1])
+        if (end && !beyondEnd(dk, pout[0], pout[1])) continue
         const zt = dk.zTop(pin[0], pin[1])
         // 다리 위 길이 드나드는 곳이 아니면(나란한 옆길 등) 높이가 거의 맞을 때만
         const open = !dk.joins || dk.joins.some((q) => Math.hypot(q.x - pout[0], q.y - pout[1]) < q.r)
@@ -59,7 +63,7 @@ export function deckJoints(dk: Deck, decks: Deck[], was: ZFn, onRoad: (x: number
         const near = dk.joins?.length && open
         const max = near ? 3 : beside ? 0.3 : open ? 3 : 1
         if (Math.abs(zt - was(pout[0], pout[1])) > max) continue
-        out.push({ x: pout[0], y: pout[1], z: zt })
+        out.push({ x: pout[0], y: pout[1], z: zt, ...(end ? { end } : {}) })
       }
     }
   return out
@@ -75,14 +79,15 @@ export function lidGround(sg: TerrainGrid, raw: Float32Array, dug: Float32Array,
   for (const dk of decks) {
     if (dk.kind !== 'bridge') continue
     const js = joints.get(dk) ?? []
+    const wide = js.some((j) => j.end)
     const [bx0, by0, bx1, by1] = dk.bbox
     for (let r = Math.max(0, Math.floor((sg.y0 - (by1 + Y0)) / sg.cell)); r <= Math.min(sg.ny - 1, Math.ceil((sg.y0 - (by0 + Y0)) / sg.cell)); r++)
       for (let c = Math.max(0, Math.floor((bx0 + X0 - sg.x0) / sg.cell)); c <= Math.min(sg.nx - 1, Math.ceil((bx1 + X0 - sg.x0) / sg.cell)); c++) {
         const k = r * sg.nx + c
         const [x, y] = [sg.x0 + (c + 0.5) * sg.cell - X0, sg.y0 - (r + 0.5) * sg.cell - Y0]
         if (!Number.isFinite(sg.z[k]) || !dk.polys.some((q) => inPoly([x, y], q))) continue
-        // 밑길 자리는 낮춘 그대로
-        if (byUnder(dk, x, y, 1.5)) continue
+        // 밑길 자리는 낮춘 그대로 (밑길이 다리만큼 넓은 다리에서 다리 위 길의 끝에 바로 붙은 칸은 아님)
+        if (byUnder(dk, x, y, 1.5) && !(wide && js.some((j) => Math.hypot(j.x - x, j.y - y) < sg.cell * 1.5))) continue
         let near = sg.cell * 1.5
         // 밑길 옆 비탈로 낮춘 자리도 그대로, 다만 바로 옆이 이음점이면 상판 끝은 도로 높이
         let z = sg.z[k] < dug[k] - 0.01 ? sg.z[k] : Math.min(raw[k], dk.zTop(x, y) + z0 - 0.1)

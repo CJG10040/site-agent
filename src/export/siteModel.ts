@@ -21,8 +21,10 @@ import { centroidOf } from '../diagrams/frame'
 import { parcelFinder } from '../lib/parcelFind'
 import type { RoofTitle } from '../sources/buildingRegister'
 import { gableFloorRule, pitchedFits, roofKindOf, ruleRoof, type ModelRoof } from './roofs'
+import { levelApproaches } from './approach'
 import { belowAtFn, buildDecks, deckAt, inPoly as polyHas, lineZ, markZ, nextTo, railPieces, roadAtFn, type Deck, type DeckSrc, type UnderRoad } from './bridges'
 import { crossingPairs, layersOf } from './deckLevels'
+import { joinCutPieces } from './deckPieces'
 import { bandPoly, bendGround, cellsOnRings, copingTris, faceUv, onBand, patchZ, settleGround, splitRunAt, terrainZ, wallRuns, type GroundPatch, type WallSort } from './wallGround'
 import { roadNet, underPaths } from './roadNet'
 import { splitZone } from './floodplain'
@@ -1070,9 +1072,11 @@ export async function buildSiteModel(
     return out.filter((q) => Math.abs(ringArea(q.outer)) > 10)
   }
   const deckSrc: DeckSrc[] = n
-    ? n.bridges
-        .map((b) => ({ polys: clipPolys(polysOf(b.geom, f), half), name: b.name, kind: b.kind, deck: b.deck, length: b.length, height: b.height }))
-        .filter((b) => b.polys.length)
+    ? joinCutPieces(
+        n.bridges
+          .map((b) => ({ polys: clipPolys(polysOf(b.geom, f), half), name: b.name, kind: b.kind, deck: b.deck, length: b.length, height: b.height }))
+          .filter((b) => b.polys.length),
+      )
     : []
   /** 고가끼리 엇갈리는지 볼 중심선 (표준노드링크 고가) */
   const deckLines: XY[][] = []
@@ -1302,8 +1306,11 @@ export async function buildSiteModel(
   const pavedAt = insideOf([...roads, ...deckSrc.filter((s) => s.deck === 'bridge').flatMap((s) => s.polys)])
   const readLines = (ws: { geom: { type: string; coordinates: unknown }; width: number | null }[]) => readWalkLines(ws.flatMap((w) => linesOfGeom(w.geom).map((pts) => ({ pts, width: w.width }))), pavedAt)
   const walkRead = readLines(n ? n.walkLines : [])
-  const shaped = grid
-    ? shapeGround(grid, {
+  // 길 위를 건너는 다리의 앞뒤 둑: 다리 밑·옹벽 아래 높이가 위쪽 길로 번진 칸을 먼저 되올림 (approach.ts)
+  const terrainIn = grid && bridgeSrc.some((s) => s.under && s.joins?.length) ? { ...grid, z: grid.z.slice() } : grid
+  if (terrainIn && terrainIn !== grid) levelApproaches(terrainIn, bridgeSrc, X0, Y0, insideOf(roads.filter((p) => !underSet.has(p))))
+  const shaped = terrainIn
+    ? shapeGround(terrainIn, {
         X0,
         Y0,
         half,
@@ -1458,7 +1465,7 @@ export async function buildSiteModel(
   const besideZ = nextTo(decks, rawZ)
   for (const dk of decks) {
     if (dk.kind !== 'bridge') continue
-    const w = underWalks(dk, walkNet, (i) => walkW.get(walkNet.lines[i].map(String).join()) ?? 2, besideZ)
+    const w = underWalks(dk, walkNet, (i) => walkW.get(walkNet.lines[i].map(String).join()) ?? 2, besideZ, decks)
     if (w.length) dk.under = [...(dk.under ?? []), ...w]
   }
   // 다리 밑 땅은 상판 밑에서 1m 아래까지 파냄 — 2026-11-16: 동림교처럼 물 면 자료가 없거나 하천 바닥이 등고선으로 메워진 곳은
