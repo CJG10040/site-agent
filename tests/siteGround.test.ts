@@ -179,7 +179,7 @@ describe('모형 전체', () => {
     expect(Math.abs(Math.min(...edge))).toBeLessThan(0.02)
     // 벽이 땅을 꺾기 전에 어림한 높이와는 달라야 이 시험이 뜻이 있음
     const plain = await buildSiteModel(modelDataOf({ ...d, ngii: { ...n, walls: [] } } as DiagramData), 250, { grid, siteFlat: true })
-    expect(Math.abs(plain.origin.elev! - b.origin.elev!)).toBeGreaterThan(1)
+    expect(Math.abs(plain.origin.elev! - b.origin.elev!)).toBeGreaterThan(0.5)
     // (등고선 밖 모서리는 땅 자료가 없어 늘 0 — 그 자리는 뺌)
     let seen = 0
     for (let x = -240; x <= 240; x += 9)

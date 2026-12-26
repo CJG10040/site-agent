@@ -110,21 +110,27 @@ export function splitLevels(q: { W: number; H: number; cell: number; z: Float32A
   }
   const seen = new Int32Array(N).fill(-1)
   const queue = new Int32Array((2 * R + 1) ** 2)
+  /** 거기까지 걸어간 칸 수 */
+  const walk = new Int32Array((2 * R + 1) ** 2)
   for (let i = 0; i < N; i++) {
     if (!reach[i] || !road[i] || !Number.isFinite(z[i])) continue
     const [c0, r0] = [i % W, Math.floor(i / W)]
     let [n, sw, sv] = [1, 0, 0]
     queue[0] = i
+    walk[0] = 0
     seen[i] = i
     for (let t = 0; t < n; t++) {
       const j = queue[t]
       const [c, r] = [j % W, Math.floor(j / W)]
-      const k = (R + 1 - Math.abs(c - c0)) * (R + 1 - Math.abs(r - r0))
+      // 벽을 돌아서 닿는 칸은 돌아간 만큼 덜 침 (벽이 끝나는 곳에서 평균이 한 칸 만에 바뀌어 턱이 지지 않게)
+      const [dc, dr] = [Math.abs(c - c0), Math.abs(r - r0)]
+      const k = (R + 1 - dc) * (R + 1 - dr) * Math.max(0, 1 - (walk[t] - dc - dr) / R)
       sw += w[j] * k
       sv += v[j] * k
       for (const m of [c > 0 ? j - 1 : -1, c + 1 < W ? j + 1 : -1, r > 0 ? j - W : -1, r + 1 < H ? j + W : -1]) {
         if (m < 0 || seen[m] === i || !road[m] || Math.abs((m % W) - c0) > R || Math.abs(Math.floor(m / W) - r0) > R || cut(j, m)) continue
         seen[m] = i
+        walk[n] = walk[t] + 1
         queue[n++] = m
       }
     }

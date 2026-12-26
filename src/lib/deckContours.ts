@@ -105,7 +105,8 @@ export function deckContourCutter(decks: XY[][][]): (pts: XY[]) => XY[][] {
         ;[end, gap] = [j, 0]
         if (segs[j].on === 2) [hug, w] = [hug + segs[j].len, Math.max(w, segs[j].w)]
       }
-      if (hug > Math.max(SHORT, w * 1.3)) drop.fill(1, i, end + 1)
+      // (상판 끝을 가로질러 가는 진짜 등고선은 폭 + 양쪽 모퉁이만큼만 붙음)
+      if (hug > Math.max(SHORT, w * 1.1 + 2 * HUG + 2)) drop.fill(1, i, end + 1)
       i = end
     }
     if (!drop.includes(1)) return [pts]
