@@ -3,6 +3,7 @@
 // 밑길 = 다리 위 길과 마디 없이 엇갈리는 중심선(roadNet.underPaths), 또는 다리 밖 땅이 상판보다 훨씬 낮은 면.
 // 밑길은 땅에 두고, 상판 밑에 지나다닐 높이가 나오게 땅을 길 따라 완만하게 낮춘다.
 
+import { polyArea } from './contour'
 import type { TerrainGrid } from '../lib/terrain'
 import { alongUnder, deckAt, inPoly, type Deck, type UnderRoad } from './bridges'
 import type { Poly, XY } from './deckLevels'
@@ -92,6 +93,8 @@ export function underSurfaces(roads: Poly[], deck: Poly[], paths: UnderRoad[], j
         n++
         if (paths.some((u) => nearPath(u.pts, x, y).d < u.w / 2 + 4)) on++
       }
+    // 밑길이 지나지 않는 면이 다리 자리에 살짝 겹친 것은 옆 다리 끝의 윗길 (2026-12-26 유촌1교 끝 네거리가 밑길 높이로 3m 꺼졌음)
+    if (n * step * step < polyArea(p) * 0.05 && !paths.some((u) => u.pts.some((q) => inPoly(q, p)))) return false
     return n * step * step > 4 && on / n >= 0.7 && !carriesOver(p, deck, joins)
   })
 }
@@ -480,7 +483,7 @@ export function underGround(
         if (past >= 0 && !holds(dk.polys, pts[i]) && (x - pts[i][0]) * (pts[i][0] - pts[past][0]) + (y - pts[i][1]) * (pts[i][1] - pts[past][1]) > 0) continue
         const old = sg.z[k] - z0
         // 다리 끝 바로 밖, 다리 위 길이 이어지는 둑은 밑길 폭 안에 들어도 그대로 (2026-12-26 유덕교: 밑길 35m가 다리 길이와 같아 둑 끝이 4m 꺼졌음)
-        if (old > dk.zTop(x, y) - 1.2 && onRoad(x, y) && beyondEnd(dk, x, y)) continue
+        if (onRoad(x, y) && bridges.some((q) => (q === dk || d > u.w / 2) && old > q.zTop(x, y) - 1.2 && beyondEnd(q, x, y))) continue
         const e = off(x, y, d)
         const lid = cover(x, y)
         const open = !lid

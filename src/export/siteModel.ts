@@ -10,6 +10,7 @@ import { contours } from 'd3-contour'
 import earcut from 'earcut'
 import type { Position } from 'geojson'
 import { inNgii, type DiagramData } from '../diagrams/data'
+import { deckContourCutter } from '../lib/deckContours'
 import type { Areal } from '../lib/geo'
 import { utmkToWgs84, wgs84To5186, wgs84ToUtmk } from '../lib/proj'
 import { deckGaps, deckTrim, insideOf, joinKerbs, kerbFix, kerbsOfHd, missingBands, readWalkLines, restKerbs, walkBand } from './walkBand'
@@ -1356,6 +1357,8 @@ export async function buildSiteModel(
     .filter((q) => !zones.nearRamp(q.x, q.y))
   const linesOfGeom = (g: { type: string; coordinates: unknown }) =>
     (g.type === 'LineString' ? [g.coordinates as Position[]] : (g.coordinates as Position[][])).map((c) => c.map(f))
+  /** 상판 옆 변을 따라 그린 등고선 빼기 (deckContours.ts) */
+  const offDeck = deckContourCutter((n?.bridges ?? []).filter((b) => b.deck !== 'underpass').flatMap((b) => (b.geom.type === 'Polygon' ? [b.geom.coordinates] : b.geom.coordinates).map((r) => r.map((q) => q.map(f)))))
   // 보도 선: 폭이 적힌 것은 차도 쪽 연석선 — 도로 면·다리에서 바깥 변이 폭만큼 떨어진 쪽이 인도 (walkBand.ts)
   const bridgeAt = insideOf(deckSrc.filter((s) => s.deck === 'bridge').flatMap((s) => s.polys))
   const pavedAt = insideOf([...roads, ...deckSrc.filter((s) => s.deck === 'bridge').flatMap((s) => s.polys)])
@@ -1393,7 +1396,7 @@ export async function buildSiteModel(
                 const [x, y] = f([s.lon, s.lat])
                 return { x, y, z: s.z }
               }),
-              contours: n.contours.flatMap((c) => linesOfGeom(c.geom).map((pts) => ({ pts, z: c.z }))),
+              contours: n.contours.flatMap((c) => linesOfGeom(c.geom).flatMap(offDeck).map((pts) => ({ pts, z: c.z }))),
               decks: deckSrc.filter((b) => b.deck !== 'underpass').flatMap((b) => b.polys),
               spans: deckSrc.filter((b) => b.deck === 'bridge').flatMap((b) => b.polys),
             }
@@ -2610,7 +2613,7 @@ export async function buildSiteModel(
     roadCenters: clearRoad(roadCenters, (l) => onLine(l.pts), offSiteLines),
     parks: parks.map((p) => ({ ...p, polys: offSiteFaces(p.polys, sitePolys) })).filter((p) => p.polys.length),
     rivers,
-    banks: areasSplit(banks.filter((b) => b.polys.length)),
+    banks: areasSplit(banks.map((b) => ({ ...b, polys: offSiteFaces(b.polys, sitePolys) })).filter((b) => b.polys.length)),
     trails: offSiteFaces(trailsGround, sitePolys),
     wallFaces: wallBodies,
     decks,
