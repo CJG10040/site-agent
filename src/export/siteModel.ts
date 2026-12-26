@@ -22,7 +22,7 @@ import { centroidOf } from '../diagrams/frame'
 import { parcelFinder } from '../lib/parcelFind'
 import type { RoofTitle } from '../sources/buildingRegister'
 import { gableFloorRule, pitchedFits, roofKindOf, ruleRoof, type ModelRoof } from './roofs'
-import { levelApproaches } from './approach'
+import { levelApproaches, rampWalls } from './approach'
 import { belowAtFn, buildDecks, deckAt, inPoly as polyHas, lineZ, markZ, nextTo, railPieces, roadAtFn, type Deck, type DeckSrc, type UnderRoad } from './bridges'
 import { crossingPairs, layersOf } from './deckLevels'
 import { joinCutPieces } from './deckPieces'
@@ -1416,6 +1416,7 @@ export async function buildSiteModel(
         softR: dm.groundSoft,
         walks: walkRead.centre,
         lanes: fromMap ? own : undefined,
+        ramps: n ? rampWalls(deckSrc.filter((b) => b.deck === 'overpass').flatMap((b) => b.polys), n.walls.flatMap((w) => linesOfGeom(w.geom).map((pts) => ({ pts, h: w.h, top: w.top })))) : undefined,
         tunnels: tunnels.length ? { polys: tunnels.flatMap((t) => t.polys), portals } : undefined,
         // 하천 둘레를 단으로 (2026-12-23 사용자 요청: 무작정 부드럽게 잇지 말고 제방 처리)
         river: n

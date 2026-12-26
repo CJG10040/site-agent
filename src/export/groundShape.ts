@@ -50,6 +50,8 @@ export interface ShapeInput {
   walks?: { pts: [number, number][]; w: number }[]
   /** 차도 중심선·폭 — 이 선이 가로지르는 높이 차는 옹벽이 아니라 비탈로 폄 */
   lanes?: { pts: [number, number][]; w: number }[]
+  /** 고가 접속 경사로 옆벽의 선 (approach.rampWalls) — 그 둘레의 높이 차는 옹벽으로 보지 않음 */
+  ramps?: [number, number][][]
   /** 터널 면과 입구 (tunnels.ts) — 그 위 땅은 산 그대로 */
   tunnels?: { polys: Poly[]; portals: Portal[] }
   /** 하천 둘레를 단(둔치·제방·제방 도로)으로 세울 자료 — 2026-12-23 (riverGround.ts), 없으면 예전대로 */
@@ -78,6 +80,9 @@ const BLEND = 4
 const PAD_MAX_DROP = 1.5
 const PAD_BLEND = 3
 const PAD_MAX_CELL = 4
+
+/** 접속 경사로 옆벽 둘레로 볼 거리(m) */
+const RAMP_SIDE = 16
 
 /** 옹벽으로 볼 높이 차: 옆 칸과 이만큼 넘게 다르면 이어진 길이 아님 (1m와 칸의 절반 중 큰 값 — 도로에는 없는 50% 비탈) */
 const cliff = (cell: number) => Math.max(1, cell * 0.5)
@@ -702,7 +707,19 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
       }
     const blend = Math.max(cell, BLEND)
     // 옹벽을 사이에 둔 위아래 길은 저마다 평균 (2026-12-26 무진대로 유덕교 앞: 둑 위 길이 옆의 낮은 길과 섞여 1m 내려앉고, 낮은 길은 벽 쪽이 솟았음)
-    const side = splitLevels({ W, H, cell, z: Z, road: mR, rr, w, v, blend, open: inp.lanes && laneBreaks({ W, H, cell, z: Z, lanes: inp.lanes, col: colOf, row: rowOf }) })
+    let open = inp.lanes && laneBreaks({ W, H, cell, z: Z, lanes: inp.lanes, col: colOf, row: rowOf })
+    if (inp.ramps?.length) {
+      open ??= new Uint8Array(N)
+      const R = Math.ceil(RAMP_SIDE / cell)
+      for (const [a, b] of inp.ramps) {
+        const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / cell))
+        for (let t = 0; t <= n; t++) {
+          const [c, r] = [Math.round(colOf(a[0] + ((b[0] - a[0]) * t) / n)), Math.round(rowOf(a[1] + ((b[1] - a[1]) * t) / n))]
+          for (let y = Math.max(0, r - R); y <= Math.min(H - 1, r + R); y++) for (let x = Math.max(0, c - R); x <= Math.min(W - 1, c + R); x++) if ((x - c) ** 2 + (y - r) ** 2 <= R * R) open[y * W + x] = 1
+        }
+      }
+    }
+    const side = splitLevels({ W, H, cell, z: Z, road: mR, rr, w, v, blend, open })
     for (let i = 0; i < N; i++) {
       if (bw[i] < 1e-6 || !Number.isFinite(Z[i]) || mW[i]) continue
       const own = side.get(i)

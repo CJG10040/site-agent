@@ -1,6 +1,7 @@
 // ⑩ 새 자리에서도 다리·고가·터널이 제대로 서는지 (2026-12-26 사용자: "이 주소에서만이 아니라 어디서든"). 모두 지어낸 자리.
 import { describe, expect, test } from 'vitest'
 import { buildDiagramData, type DiagramData, type NgiiData } from '../src/diagrams/data'
+import { rampWalls } from '../src/export/approach'
 import { joinCutPieces } from '../src/export/deckPieces'
 import type { DeckSrc } from '../src/export/bridges'
 import type { Poly, XY } from '../src/export/deckLevels'
@@ -116,6 +117,25 @@ describe('옹벽을 사이에 둔 위아래 도로', () => {
       const [a, b] = [out.get(at(r, c)), out.get(at(r + 1, c))]
       if (typeof a === 'number' && typeof b === 'number') expect(Math.abs(a - b), `${r},${c}`).toBeLessThan(0.7)
     }
+  })
+})
+
+describe('고가 접속 경사로의 옆벽', () => {
+  const deck = [box(-8, -100, 8, 100)]
+  const wall = (pts: XY[], h: number | null = 3, top = true) => ({ pts, h, top })
+  test('고가 끝에서 같은 방향으로 이어지는 옹벽만, 땅에 닿는 데까지', () => {
+    for (const x of [-9, 9]) {
+      const [l] = rampWalls(deck, [wall([[x, -112], [x, -88]])])
+      expect(l[0][0]).toBeCloseTo(x, 3)
+      // 3m 높이를 6%로 내려오면 50m, 여유 10m
+      expect(l[1][1]).toBeLessThan(-150)
+      expect(l[1][1]).toBeGreaterThan(-165)
+    }
+  })
+  test('고가 옆을 나란히 따라가거나 옆구리에서 가로로 나가는 벽, 먼 벽, 낮은 벽, 아랫선은 아님', () => {
+    const not: XY[][] = [[[12, -60], [12, 60]], [[9, 0], [60, 0]], [[60, -140], [60, -90]]]
+    for (const w of not) expect(rampWalls(deck, [wall(w)])).toEqual([])
+    expect(rampWalls(deck, [wall([[9, -112], [9, -88]], 0.6), wall([[9, -112], [9, -88]], 3, false), wall([[9, -112], [9, -88]], null)])).toEqual([])
   })
 })
 

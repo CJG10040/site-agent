@@ -4,7 +4,7 @@
 
 import type { TerrainGrid } from '../lib/terrain'
 import { inPoly, overDir, type DeckSrc } from './bridges'
-import type { XY } from './deckLevels'
+import type { Poly, XY } from './deckLevels'
 
 /** 고치는 거리 (m) — 뒤 10m는 서서히 원래 땅으로 */
 const REACH = 30
@@ -95,4 +95,61 @@ export function levelApproaches(g: TerrainGrid, src: DeckSrc[], X0: number, Y0: 
     changed++
   }
   return changed
+}
+
+/** 고가 끝에서 이만큼 안의 옹벽만 봄(m) */
+const RAMP_NEAR = 15
+/** 접속 경사로가 내려오는 경사 (어림) */
+const RAMP_GRADE = 0.06
+
+/**
+ * 고가 접속 경사로의 옆벽: 고가 끝에서 시작해 고가가 뻗은 방향 그대로 바깥으로 이어지는 옹벽 → 경사로가 땅에 닿는 데까지의 선.
+ * 이 벽은 모형에서 경사로 덩어리가 나타내므로 땅의 높이 차로 보지 않음
+ * (2026-12-27: 옹벽 양쪽 도로를 따로 고르자 경사로 옆 도로에 톱니 같은 턱이 섰음)
+ */
+export function rampWalls(decks: Poly[], walls: { pts: XY[]; h: number | null; top: boolean }[]): XY[][] {
+  const out: XY[][] = []
+  for (const w of walls) {
+    if (!w.top || !w.h || w.h < 1) continue
+    const seq: XY[] = []
+    for (let i = 0; i + 1 < w.pts.length; i++) {
+      const [a, b] = [w.pts[i], w.pts[i + 1]]
+      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1])))
+      for (let t = i ? 1 : 0; t <= n; t++) seq.push([a[0] + ((b[0] - a[0]) * t) / n, a[1] + ((b[1] - a[1]) * t) / n])
+    }
+    if (seq.length < 2) continue
+    for (const p of decks) {
+      const gap = seq.map((q) => (inPoly(q, p) ? 0 : toRing(q, p.outer)))
+      const near = Math.min(...gap)
+      const far = Math.max(...gap)
+      if (near > RAMP_NEAR || far < 6) continue
+      const z = seq[gap.indexOf(far)]
+      // (고가 옆을 따라오다 나가는 벽은 마지막으로 붙어 있던 자리부터)
+      const from = gap.indexOf(far) > gap.length / 2 ? gap.lastIndexOf(near) : gap.indexOf(near)
+      const a = seq[from]
+      const L = Math.hypot(z[0] - a[0], z[1] - a[1])
+      if (L < 6) continue
+      const d: XY = [(z[0] - a[0]) / L, (z[1] - a[1]) / L]
+      // 벽 뒤로 고가가 같은 방향으로 이어지는지 (고가 옆구리에서 가로로 나가는 벽은 폭만큼만 이어짐)
+      const back = [10, 20, 30, 40].every((s) =>
+        Array.from({ length: 31 }, (_, k) => k - 15).some((t) => inPoly([a[0] - d[0] * s - d[1] * t, a[1] - d[1] * s + d[0] * t], p)),
+      )
+      if (!back) continue
+      const run = Math.max(L, w.h / RAMP_GRADE) + 10
+      out.push([a, [a[0] + d[0] * run, a[1] + d[1] * run]])
+      break
+    }
+  }
+  return out
+}
+
+function toRing([x, y]: XY, ring: XY[]): number {
+  let best = Infinity
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [[ax, ay], [bx, by]] = [ring[i], ring[j]]
+    const [sx, sy] = [bx - ax, by - ay]
+    const t = Math.max(0, Math.min(1, ((x - ax) * sx + (y - ay) * sy) / (sx * sx + sy * sy || 1)))
+    best = Math.min(best, Math.hypot(ax + sx * t - x, ay + sy * t - y))
+  }
+  return best
 }

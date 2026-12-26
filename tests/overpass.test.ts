@@ -91,13 +91,8 @@ describe('고가와 밑 도로', () => {
       for (let x = -9; x <= 9; x += 1) {
         const k = deckAt([ramp], x, y)
         if (k) expect(m.zAt(x, y), `${x},${y}`).toBeLessThan(ramp.zTop(x, y) + 0.08)
-        // 경사로 밖(옹벽까지 1m쯤)의 땅은 경사로 윗면을 넘지 않고, 길 따라 톱니처럼 솟지 않음
-        // (2026-12-26부터 옹벽 양쪽 길을 따로 고르게 해, 옹벽 안쪽 띠는 둑 높이로 남음)
-        else {
-          const side = [1, 2, 3].map((d) => x - Math.sign(x) * d).find((q) => deckAt([ramp], q, y))
-          if (side !== undefined) expect(m.zAt(x, y), `${x},${y}`).toBeLessThan(ramp.zTop(side, y) + 0.1)
-          expect(Math.abs(m.zAt(x, y) - (m.zAt(x, y - 2) + m.zAt(x, y + 2)) / 2), `톱니 ${x},${y}`).toBeLessThan(0.6)
-        }
+        // 경사로 밖의 땅은 높아지지 않음 (예전엔 톱니처럼 솟았음)
+        else expect(m.zAt(x, y), `${x},${y}`).toBeLessThan(m.zAt(x < 0 ? -16 : 16, y) + 0.6)
       }
   })
 
