@@ -3,6 +3,7 @@
 //    → 열린 쪽을 이어 면으로. 그 면과 6m 안은 지형을 만들 때 옹벽·표고점·정밀도로지도 노면 높이를 빼 땅을 매끈하게.
 //  - 지하차도(입체교차부 A009 '지하차도') 면과 10m 안도 같은 식.
 //  - 다리·고가 상판 위의 표고점은 상판 높이라 땅 높이에서 뺌.
+//  - '지하차도'로 적혔지만 실은 고가인 면 가려내기 (2026-12-26, 완주 삼례 쌍정교차로: 면 안 표고 20.3m, 둘레 도로 12m)
 
 import type { Geometry, Position } from 'geojson'
 
@@ -140,4 +141,56 @@ export function structureZones(
     onDeck: (x, y) => decks.some((s) => near(s, [x, y]) && s.rings.some((r) => inRing([x, y], r))),
     count: { garages, underpasses, decks: decks.length },
   }
+}
+
+/** '지하차도' 면인데 이름이 없고, 면 안 표고점이 가까운 바깥 표고점 셋(100m 안)보다 모두 3.5m 넘게 높으면 고가 (좌표는 경위도) */
+function raisedCrossing(geom: Geometry, name: string, spots: { lon: number; lat: number; z: number }[]): boolean {
+  if (/지하/.test(name)) return false
+  const rings = ringsOf(geom).map((r) => r.map((p): XY => [p[0], p[1]]))
+  const [x0, y0] = rings[0]?.[0] ?? [0, 0]
+  const [kx, ky] = [111320 * Math.cos((y0 * Math.PI) / 180), 110950]
+  const near = spots.filter((s) => Math.abs(s.lon - x0) * kx < 1500 && Math.abs(s.lat - y0) * ky < 1500).map((s) => ({ ...s, inn: rings.some((r) => inRing([s.lon, s.lat], r)) }))
+  const out = near.filter((s) => !s.inn)
+  return near.some((s) => {
+    if (!s.inn) return false
+    const by = out
+      .map((o) => ({ z: o.z, d: Math.hypot((o.lon - s.lon) * kx, (o.lat - s.lat) * ky) }))
+      .filter((o) => o.d < 100)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 3)
+    return by.length >= 2 && by.every((o) => s.z - o.z > 3.5)
+  })
+}
+
+/** 도엽 경계에서 나뉜 한 시설인지: 적힌 연장이 같고(0 아님) 두 면이 5m 안으로 맞닿음 (좌표는 경위도 — 전주 동산고가육교 659.5m: 한쪽 도엽만 '지하차도') */
+function samePiece(a: Geometry, la: number | null, b: Geometry, lb: number | null): boolean {
+  if (!la || !lb || Math.abs(la - lb) > 0.05) return false
+  const [A, B] = [ringsOf(a), ringsOf(b)]
+  const [x0, y0] = A[0]?.[0] ?? [0, 0]
+  const kx = 111320 * Math.cos((y0 * Math.PI) / 180)
+  const m = (p: Position): XY => [(p[0] - x0) * kx, (p[1] - y0) * 110950]
+  const segs = (rs: Position[][]) => rs.flatMap((r) => r.slice(1).map((q, i): [XY, XY] => [m(r[i]), m(q)]))
+  const touch = (rs: Position[][], ss: [XY, XY][]) => rs.some((r) => r.some((p) => ss.some((s) => segDist(m(p), s) < 5)))
+  return touch(A, segs(B)) || touch(B, segs(A))
+}
+
+/** '지하차도'로 적혔지만 고가로 볼 것의 차례 번호: 표고점이 말해 주는 것 + 그것(또는 고가차도)에서 도엽 경계로 나뉜 조각 */
+export function raisedPieces(
+  list: { geom: Geometry; name: string; deck: string; length: number | null }[],
+  spots: { lon: number; lat: number; z: number }[],
+): Set<number> {
+  const up = new Set<number>()
+  const left = list.flatMap((b, i) => (b.deck === 'underpass' && !/지하/.test(b.name) ? [i] : []))
+  for (const i of left) if (raisedCrossing(list[i].geom, list[i].name, spots)) up.add(i)
+  for (let grew = left.length > 0; grew; ) {
+    grew = false
+    for (const i of left) {
+      if (up.has(i)) continue
+      const b = list[i]
+      if (!list.some((o, j) => (o.deck === 'overpass' || up.has(j)) && samePiece(b.geom, b.length, o.geom, o.length))) continue
+      up.add(i)
+      grew = true
+    }
+  }
+  return up
 }
