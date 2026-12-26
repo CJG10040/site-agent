@@ -6,19 +6,23 @@ import { pickDeckSpots, seamHeight } from '../src/export/deckSpots'
 import { aimLamps } from '../src/export/lampAim'
 import { buildSiteModel, modelDataOf, type SiteModel } from '../src/export/siteModel'
 import { wallSider } from '../src/export/wallSide'
-import { fineTerrain } from '../src/lib/terrainFine'
+import { cutBanks } from '../src/export/deckBanks'
+import { compositeGrid, fineTerrain } from '../src/lib/terrainFine'
 import { fakeSiteProject } from './fixtures/fakeSite'
 import { CENTER, fakeNgii, ll } from './fixtures/fakeTerrain'
 
 const box = (x0: number, y0: number, x1: number, y1: number): Poly => ({ outer: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], holes: [] })
 const poly = (p: Poly) => ({ type: 'Polygon' as const, coordinates: [[...p.outer, p.outer[0]].map(([x, y]) => ll(x, y))] })
 const line = (...pts: XY[]) => ({ type: 'LineString' as const, coordinates: pts.map(([x, y]) => ll(x, y)) })
-const model = async (n: NgiiData): Promise<SiteModel> => {
+/** @param cell 땅 칸 (반경 300m까지 2m, 1000m는 5m) */
+const model = async (n: NgiiData, cell = 2): Promise<SiteModel> => {
   const d = buildDiagramData(fakeSiteProject()) as DiagramData
-  return buildSiteModel(modelDataOf({ ...d, centers: [], links: [], ngii: n } as DiagramData), 250, { grid: fineTerrain(n, CENTER, 270) })
+  const fine = fineTerrain(n, CENTER, 270)
+  return buildSiteModel(modelDataOf({ ...d, centers: [], links: [], ngii: n } as DiagramData), 250, { grid: cell === 2 ? fine : compositeGrid(null, fine, CENTER, 270, cell) })
 }
 
-describe('옹벽 위 본선이 네거리를 건너는 곳', () => {
+// (2026-12-27: 2m 칸으로만 시험해, 넓은 범위 5m 칸에서 본선이 처지고 상판이 휘는 것을 놓쳤음)
+describe.each([2, 5])('옹벽 위 본선이 네거리를 건너는 곳 (땅 %dm 칸)', (cell) => {
   // 본선: y=100 동서, 폭 24m, 28m 높이. 다리 x -20~20. 네거리 길 x=0 남북, 20m. 옆길: 본선 남쪽 옹벽 바로 아래, 20m
   let m: SiteModel
   const wall = (y: number, a: number, b: number) => ({ geom: line([a, y], [b, y]), kind: '옹벽', h: 1, top: true })
@@ -40,13 +44,14 @@ describe('옹벽 위 본선이 네거리를 건너는 곳', () => {
     n.walls = [wall(88, -240, -20), wall(88, 20, 240), wall(112, -240, -20), wall(112, 20, 240)] as NgiiData['walls']
     n.bridges = [{ geom: poly(box(-20, 88, 20, 112)), name: '시험교', kind: '도로교', length: 40, width: 24, height: null, deck: 'bridge', river: '하천없음' }]
     n.lamps = [{ lon: ll(100, 88)[0], lat: ll(100, 88)[1], kind: '가로등' }]
-    m = await model(n)
+    m = await model(n, cell)
   })
   const z = (x: number, y: number) => m.zAt(x, y) + m.origin.elev!
 
   test('본선은 가장자리까지 제 높이, 옆길은 옹벽 바로 밑까지 낮게', () => {
     for (const x of [-120, -60, -30, 30, 60, 120]) {
-      for (const y of [90, 100, 110]) expect(Math.abs(z(x, y) - 28), `${x},${y}`).toBeLessThan(0.6)
+      // (북쪽 옹벽 너머는 길이 아니라, 5m 칸이면 벽에서 한 칸은 섞임)
+      for (const y of [90, 100, cell === 2 ? 110 : 106]) expect(Math.abs(z(x, y) - 28), `${x},${y}`).toBeLessThan(0.6)
       for (const y of [76, 80, 84]) expect(Math.abs(z(x, y) - 20), `${x},${y}`).toBeLessThan(0.7)
     }
   })
@@ -67,6 +72,57 @@ describe('옹벽 위 본선이 네거리를 건너는 곳', () => {
     const [l] = m.lamps
     expect(l.toRoad![1]).toBeGreaterThan(0.95)
     expect(Math.abs(m.roadAt(l.x, l.y) + m.origin.elev! - 28)).toBeLessThan(0.6)
+  })
+})
+
+// 1:1,000 지도는 고가 면을 옹벽 사이 둑길까지 한 면으로 그리고, 위아래 차로를 네거리 한 점에서 이어 그리기도 함 (무진대로 유촌교 네거리)
+describe.each([2, 5])('둑길까지 다리로 그린 고가 (땅 %dm 칸)', (cell) => {
+  let m: SiteModel
+  beforeAll(async () => {
+    const low = Array.from({ length: 15 }, (_, i) => i * 30 - 210).flatMap((x) => [-200, -140, -80, -20, 30, 60, 77, 125, 150, 200].map((y) => ({ x, y, z: 20 })))
+    const hug = [87, 113].flatMap((y) => [20, 25].map((z) => ({ z, pts: Array.from({ length: 23 }, (_, i): XY => [21 + i * 10, y]) })))
+    const n = fakeNgii({ contours: hug, spots: [...low, { x: -60, y: 102, z: 29 }, { x: 23, y: 98, z: 28.5 }, { x: 120, y: 100, z: 27 }] })
+    n.roads = [poly(box(-300, 70, 300, 130)), poly(box(-10, -300, 10, 300))]
+    const lane = (w: number, ...pts: XY[]) => ({ geom: line(...pts), width: w, lanes: 2, name: '' })
+    n.centers = [lane(20, [-300, 100], [0, 100]), lane(20, [0, 100], [300, 100]), lane(14, [0, -300], [0, 100]), lane(14, [0, 100], [0, 300]), lane(7, [0, 100], [22, 78]), lane(7, [22, 78], [300, 78]), lane(7, [0, 100], [-22, 78]), lane(7, [-22, 78], [-300, 78])]
+    n.walls = [{ geom: line([300, 88], [20, 88], [20, 112], [300, 112]), kind: '옹벽', h: 1.5, top: true }] as NgiiData['walls']
+    n.bridges = [{ geom: poly(box(-300, 88, 300, 112)), name: '시험고가', kind: '도로교', length: 600, width: 24, height: null, deck: 'bridge', river: '' }]
+    m = await model(n, cell)
+  })
+  const z = (x: number, y: number) => m.zAt(x, y) + m.origin.elev!
+
+  test('상판은 옹벽이 막은 데서 끝나고, 돌아 나가는 밑 차로 쪽으로 처지지 않음', () => {
+    const dk = m.decks.filter((k) => k.name === '시험고가')
+    expect(Math.max(...dk.map((k) => k.bbox[2]))).toBeLessThan(21)
+    for (const x of [-40, -20, 0, 15]) for (const y of [90, 100, 110]) {
+      const top = Math.max(...dk.filter((k) => x < k.bbox[2]).map((k) => k.zTop(x, y))) + m.origin.elev!
+      expect(top, `${x},${y}`).toBeGreaterThan(28)
+      expect(top, `${x},${y}`).toBeLessThan(29.5)
+    }
+  })
+  test('둑길은 상판 끝 높이에서 이어지고, 네거리와 옆길은 낮은 그대로', () => {
+    for (const y of [92, 100, 108]) expect(Math.abs(z(30, y) - 28.4), `${y}`).toBeLessThan(0.7)
+    for (const [x, y] of [[0, 100], [0, 80], [40, 80], [-40, 80], [60, 78], [60, 122]]) expect(Math.abs(z(x, y) - 20), `${x},${y}`).toBeLessThan(0.8)
+  })
+})
+
+describe('둑길 떼어 내기', () => {
+  const src = () => [{ polys: [box(-100, 0, 200, 20)], name: '고가', kind: '', deck: 'bridge' as const, length: null, height: null }]
+  const walls = [{ pts: [[200, 0], [40, 0], [40, 20], [200, 20]] as XY[], kind: '옹벽', top: true }]
+  test('둑 위 표고점이 옆 땅보다 높을 때만 자름', () => {
+    const cut = cutBanks(src(), walls, [{ x: 45, y: 10, z: 9 }], () => 0)
+    expect(cut.banks.length).toBe(1)
+    expect(Math.max(...cut.src[0].polys[0].outer.map((p) => p[0]))).toBeCloseTo(40, 5)
+    // 높이를 모르면 그대로 (고가 규칙이 경사로를 어림함)
+    expect(cutBanks(src(), walls, [], () => 0).banks.length).toBe(0)
+    expect(cutBanks(src(), walls, [{ x: 45, y: 10, z: 1 }], () => 0).banks.length).toBe(0)
+  })
+  test('따로 그린 두 옹벽도 끝을 이어 자르고, 한쪽만 옹벽이거나 제방이면 그대로', () => {
+    const two = [{ pts: [[40, 0], [200, 0]] as XY[], kind: '옹벽', top: true }, { pts: [[200, 20], [40, 20]] as XY[], kind: '석축', top: true }]
+    const spot = [{ x: 45, y: 10, z: 9 }]
+    expect(cutBanks(src(), two, spot, () => 0).banks.length).toBe(1)
+    expect(cutBanks(src(), two.slice(0, 1), spot, () => 0).banks.length).toBe(0)
+    expect(cutBanks(src(), two.map((w) => ({ ...w, kind: '제방' })), spot, () => 0).banks.length).toBe(0)
   })
 })
 

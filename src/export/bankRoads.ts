@@ -10,9 +10,10 @@
 //   풀어 보니 옹벽 위아래가 눈에 띄게 다른 곳에만 적용 (나머지 땅은 그대로).
 
 import type { TerrainGrid } from '../lib/terrain'
-import type { UnderRoad } from './bridges'
+import { inPoly, overDir, type UnderRoad } from './bridges'
 import type { Poly, XY } from './deckLevels'
 import { chamfer } from './riverGround'
+import type { DeckJoin } from './roadNet'
 
 export interface BankIn {
   X0: number
@@ -24,7 +25,9 @@ export interface BankIn {
   /** 표고점 (해발) */
   spots: { x: number; y: number; z: number }[]
   /** 다리·고가 (밑길을 알면 under) */
-  decks: { polys: Poly[]; under?: UnderRoad[] }[]
+  decks: { polys: Poly[]; under?: UnderRoad[]; joins?: DeckJoin[] }[]
+  /** 정밀도로지도 노면 높이 (해발) */
+  hd?: { x: number; y: number; z: number }[]
   /** 차도 중심선 */
   lanes: { pts: XY[]; w: number }[]
   water: Poly[]
@@ -38,7 +41,7 @@ const REACH = 120
 const DOUBT = 9
 const TRUST = 24
 /** 높이를 아는 자리에서 길을 따라 이만큼 안은 원래 지형을 안 봄, 그 너머 이만큼에 걸쳐 다시 믿음 (m) */
-const KNOWN = 40
+const KNOWN = 100
 const BLUR = 60
 /** 이만큼 안은 푼 높이 그대로, 그 밖은 원래 지형으로 서서히 (m) */
 const FULL = 40
@@ -61,6 +64,13 @@ function walk(pts: XY[], step: number, f: (p: XY, dir: XY) => void): void {
     const d: XY = [(b[0] - a[0]) / L, (b[1] - a[1]) / L]
     for (let t = 0; t < n; t++) f([a[0] + ((b[0] - a[0]) * (t + 0.5)) / n, a[1] + ((b[1] - a[1]) * (t + 0.5)) / n], d)
   }
+}
+
+/** 점에서 선분까지 (m) */
+function toSeg(x: number, y: number, a: XY, b: XY): number {
+  const [sx, sy] = [b[0] - a[0], b[1] - a[1]]
+  const t = Math.max(0, Math.min(1, ((x - a[0]) * sx + (y - a[1]) * sy) / (sx * sx + sy * sy || 1)))
+  return Math.hypot(a[0] + sx * t - x, a[1] + sy * t - y)
 }
 
 /** 두 선분이 엇갈리는지 */
@@ -142,7 +152,10 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
   const cuts: [XY, XY][] = []
   /** 밑길과 나란한 다리의 변 */
   const abut: [XY, XY][] = []
-  for (const d of inp.decks)
+  /** 다리마다 그 교대 (다리 위 길을 양쪽에서 이을 때) */
+  const mine = new Map<BankIn['decks'][number], [XY, XY][]>()
+  for (const d of inp.decks) {
+    const over = overDir(d.joins ?? [])
     for (const p of d.polys)
       p.outer.forEach((a, i) => {
         const b = p.outer[(i + 1) % p.outer.length]
@@ -157,8 +170,13 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
             if (e < best) [best, cos] = [e, Math.abs(((s[0] - q[0]) * (b[0] - a[0]) + (s[1] - q[1]) * (b[1] - a[1])) / (L * (len(q, s) || 1)))]
           }
         // (밑길을 모르면 어느 변인지 알 수 없어 모두 막음 — 다리 밑은 건드리지 않음)
-        if (best === Infinity || cos > 0.7) abut.push([a, b])
+        // 다리 위 길이 드나드는 끝 변은 밑길이 비스듬해도 교대
+        const enters = !!over && Math.abs(((b[0] - a[0]) * over[0] + (b[1] - a[1]) * over[1]) / L) < 0.75 && d.joins!.some((j) => Math.hypot(j.x - m[0], j.y - m[1]) < j.r + 3)
+        if (best !== Infinity && cos <= 0.7 && !enters) return
+        abut.push([a, b])
+        if (enters) mine.get(d)?.push([a, b]) ?? mine.set(d, [[a, b]])
       })
+  }
   for (const w of firm) {
     for (let i = 0; i + 1 < w.pts.length; i++) cuts.push([w.pts[i], w.pts[i + 1]])
     for (const e of [w.pts[0], w.pts[w.pts.length - 1]]) {
@@ -242,11 +260,32 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
     if (o) [o.s, o.n] = [o.s + v, o.n + 1]
     else pin.set(i, { s: v, n: 1 })
   }
-  const nearEdge = (i: number) => {
+  const spans = inp.decks.flatMap((d) => d.polys).map((p) => ({ p, b: [Math.min(...p.outer.map((q) => q[0])), Math.min(...p.outer.map((q) => q[1])), Math.max(...p.outer.map((q) => q[0])), Math.max(...p.outer.map((q) => q[1]))] }))
+  /** 상판 바로 앞의 점을 놓치지 않게 칸이 아니라 점의 자리로 */
+  const onDeck = (x: number, y: number) => spans.some(({ p, b }) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && inPoly([x, y], p))
+  /** 상판 둘레 1.5m 안 */
+  const rimmed = (x: number, y: number) =>
+    spans.some(({ p, b }) => x >= b[0] - 1.5 && x <= b[2] + 1.5 && y >= b[1] - 1.5 && y <= b[3] + 1.5 && p.outer.some((a, i) => toSeg(x, y, a, p.outer[(i + 1) % p.outer.length]) < 1.5))
+  /** 그 점이 놓인 쪽의 가장 가까운 도로 칸 — 칸(5m)이 옹벽에 걸치면 칸 가운데가 벽 너머일 수 있어, 벽을 넘지 않는 칸에 (2026-12-27: 넓은 범위에서 옹벽 옆 표고점을 버려 본선이 꺼졌음) */
+  const place = (x: number, y: number): number => {
+    const i = at(x, y)
+    if (i < 0) return -1
     const [c, r] = [i % W, Math.floor(i / W)]
-    for (let q = Math.max(0, r - 1); q <= Math.min(H - 1, r + 1); q++) for (let p = Math.max(0, c - 1); p <= Math.min(W - 1, c + 1); p++) if (edge[q * W + p]) return true
-    return false
+    let [best, to] = [Infinity, -1]
+    for (let q = Math.max(0, r - 2); q <= Math.min(H - 1, r + 2); q++)
+      for (let p = Math.max(0, c - 2); p <= Math.min(W - 1, c + 2); p++) {
+        const j = q * W + p
+        if (!D[j] || !road[j] || deck[j]) continue
+        const e = Math.hypot(X(j) - x, Y(j) - y)
+        if (e >= best || e > cell * 1.6) continue
+        if ([i, j].some((k) => by.get(k)?.some(([a, b]) => hits([x, y], [X(j), Y(j)], a, b)))) continue
+        ;[best, to] = [e, j]
+      }
+    return to
   }
+  /** 넘지 못하는 선에서 이만큼 안인지 (m) */
+  const hugs = (x: number, y: number, d: number) =>
+    !!by.get(at(x, y))?.some(([a, b]) => toSeg(x, y, a, b) < d)
   /** 길을 가로질러 도로 끝(또는 옹벽)까지 같은 높이로 */
   const across = (i: number, v: number) => {
     setPin(i, v)
@@ -264,15 +303,29 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
     }
   }
   for (const s of inp.spots) {
-    const i = at(s.x, s.y)
-    if (i < 0 || !D[i] || !road[i] || deck[i] || edge[i]) continue
-    across(i, s.z)
+    if (onDeck(s.x, s.y)) continue
+    const i = place(s.x, s.y)
+    if (i >= 0) across(i, s.z)
+  }
+  // 정밀도로지도 노면 높이: 가장 정확한 값 (지형과의 기준 차이는 옹벽에서 먼 곳의 가운뎃값으로 뺌)
+  if (inp.hd?.length) {
+    const own = inp.hd.flatMap((q) => {
+      // (상판 가장자리에 걸친 점은 상판 위 노면 — 밑 도로에 묶으면 흙더미가 솟음)
+      if (onDeck(q.x, q.y) || rimmed(q.x, q.y)) return []
+      const i = place(q.x, q.y)
+      return i < 0 ? [] : [{ i, z: q.z }]
+    })
+    const off = own.filter((q) => far[q.i] > TRUST).map((q) => q.z - was[q.i]).sort((a, b) => a - b)
+    const base = off.length > 20 ? Math.max(-2, Math.min(2, off[off.length >> 1])) : 0
+    for (const q of own) setPin(q.i, q.z - base)
   }
   // (다리 끝 8m 안의 등고선은 둑 끝을 감아 도는 비탈 — 길 높이가 아님: 광주 산월 R-A2교)
   for (const c of inp.contours) {
     walk(c.pts, cell / 2, ([x, y], [dx, dy]) => {
-      const i = at(x, y)
-      if (i < 0 || !D[i] || !road[i] || deck[i] || toEnd[i] < 8 || nearEdge(i) || Number.isNaN(way[i])) return
+      const i0 = at(x, y)
+      if (i0 < 0 || !road[i0] || deck[i0] || toEnd[i0] < 8 || hugs(x, y, 4)) return
+      const i = place(x, y)
+      if (i < 0 || Number.isNaN(way[i])) return
       if (Math.abs(dx * Math.cos(way[i]) + dy * Math.sin(way[i])) > 0.7) return
       setPin(i, c.z)
     })
@@ -281,8 +334,9 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
   // ── 풀기: 이웃 칸과의 이음(가로로 세게) + 옹벽에서 먼 곳은 원래 지형
   const ids: number[] = []
   for (let i = 0; i < N; i++) if (D[i]) ids.push(i)
-  const nb = new Int32Array(ids.length * 4).fill(-1)
-  const cw = new Float32Array(ids.length * 4)
+  // (칸마다 이웃 넷 + 다리 건너편 하나)
+  const nb = new Int32Array(ids.length * 5).fill(-1)
+  const cw = new Float32Array(ids.length * 5)
   const ww = new Float32Array(ids.length)
   ids.forEach((i, k) => {
     const [c, r] = [i % W, Math.floor(i / W)]
@@ -291,15 +345,56 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
     side.forEach((j, q) => {
       if (j < 0 || !D[j] || blocked(i, j)) return
       // (다리 밑과 다리 앞뒤는 교대에서 이미 끊김)
-      nb[4 * k + q] = j
-      cw[4 * k + q] = 1 + FLAT * (q < 2 ? 1 - cos2 : cos2)
+      nb[5 * k + q] = j
+      cw[5 * k + q] = 1 + FLAT * (q < 2 ? 1 - cos2 : cos2)
     })
     const t = Math.max(0, Math.min(1, (far[i] - DOUBT) / (TRUST - DOUBT)))
     // (다리 끝 둘레의 원래 지형은 다리 밑 낮은 땅과 섞여 있음 → 40m 밖부터 온전히 믿음)
     const e = Math.max(0, Math.min(1, (toEnd[i] - 10) / 30))
     ww[k] = deck[i] ? 0 : 0.6 * t * t * e * e + (far[i] > REACH - 2 * cell ? 50 : 0)
   })
-  // 높이를 아는 자리에서 길을 따라 40m 안은 그 높이끼리 이음 — 원래 지형은 옹벽에 겹친 등고선 쪽으로 끌려 표고점 사이가 처져 있음
+  // 다리 위 길은 양쪽 둑이 이어진 한 길 (교대에서 끊어 따로 풀면 한쪽 25.5m, 다른 쪽 27.5m로 어긋나 상판이 기울었음 — 유덕교)
+  // 상판 위에 표고점이 있으면 그 점까지, 없으면 맞은편 끝까지 거리만큼 약하게 이음
+  const tieW = new Float32Array(ids.length)
+  const tieZ = new Float32Array(ids.length)
+  {
+    const where = new Map(ids.map((i, k) => [i, k]))
+    for (const [d, edges] of mine) {
+      const u = overDir(d.joins ?? [])
+      if (!u) continue
+      const inside = (x: number, y: number) => d.polys.some((p) => inPoly([x, y], p))
+      const tops = inp.spots.filter((s) => inside(s.x, s.y) && s.z - (z[at(s.x, s.y)] ?? Infinity) > 3)
+      const got: { k: number; x: number; y: number }[] = []
+      for (const e of edges)
+        walk(e, cell, ([x, y]) => {
+          const g1 = inside(x + u[0] * 0.5, y + u[1] * 0.5) ? -1 : 1
+          const i = place(x + u[0] * g1 * cell * 0.6, y + u[1] * g1 * cell * 0.6)
+          const k = i < 0 ? undefined : where.get(i)
+          if (k !== undefined && !got.some((q) => q.k === k)) got.push({ k, x, y })
+        })
+      for (const a of got) {
+        if (tops.length) {
+          const s = tops.reduce((p, q) => (Math.hypot(q.x - a.x, q.y - a.y) < Math.hypot(p.x - a.x, p.y - a.y) ? q : p))
+          tieW[a.k] = cell / Math.max(cell, Math.hypot(s.x - a.x, s.y - a.y))
+          tieZ[a.k] = s.z
+          continue
+        }
+        if (nb[5 * a.k + 4] >= 0) continue
+        let [best, to]: [number, (typeof got)[number] | null] = [cell * 1.5, null]
+        for (const b of got) {
+          if (nb[5 * b.k + 4] >= 0) continue
+          const [dx, dy] = [b.x - a.x, b.y - a.y]
+          if (Math.abs(dx * u[0] + dy * u[1]) < 8) continue
+          const side = Math.abs(dx * u[1] - dy * u[0])
+          if (side < best) [best, to] = [side, b]
+        }
+        if (!to) continue
+        const w = cell / Math.max(cell, Math.hypot(to.x - a.x, to.y - a.y))
+        ;[nb[5 * a.k + 4], cw[5 * a.k + 4], nb[5 * to.k + 4], cw[5 * to.k + 4]] = [ids[to.k], w, ids[a.k], w]
+      }
+    }
+  }
+  // 높이를 아는 자리에서 길을 따라 100m 안은 그 높이끼리 이음 — 원래 지형은 옹벽에 겹친 등고선 쪽으로 끌려 표고점 사이가 처져 있음
   {
     const where = new Map(ids.map((i, k) => [i, k]))
     const away = new Int32Array(ids.length).fill(-1)
@@ -316,7 +411,7 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
       const k = queue[q]
       if (away[k] * cell > KNOWN + BLUR) continue
       for (let e = 0; e < 4; e++) {
-        const j = nb[4 * k + e]
+        const j = nb[5 * k + e]
         const o = j < 0 ? undefined : where.get(j)
         if (o === undefined || away[o] >= 0) continue
         away[o] = away[k] + 1
@@ -345,9 +440,9 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
       let tied = false
       for (let q = 0; q < part.length; q++) {
         const k = where.get(part[q])!
-        if (lock[part[q]] || ww[k] > 0) tied = true
-        for (let e = 0; e < 4; e++) {
-          const j = nb[4 * k + e]
+        if (lock[part[q]] || ww[k] > 0 || tieW[k] > 0) tied = true
+        for (let e = 0; e < 5; e++) {
+          const j = nb[5 * k + e]
           if (j >= 0 && !seen[j]) {
             seen[j] = 1
             part.push(j)
@@ -366,27 +461,27 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
     for (let k = 0; k < K; k++) v[k] = z[ids[k]]
     const free = ids.flatMap((i, k) => (lock[i] ? [] : [k]))
     const M = free.length
-    const to = new Int32Array(M * 4).fill(K)
-    const c = new Float64Array(M * 4)
+    const to = new Int32Array(M * 5).fill(K)
+    const c = new Float64Array(M * 5)
     const base = new Float64Array(M)
     free.forEach((k, q) => {
-      let sum = ww[k]
-      for (let e = 0; e < 4; e++) if (nb[4 * k + e] >= 0) sum += cw[4 * k + e]
+      let sum = ww[k] + tieW[k]
+      for (let e = 0; e < 5; e++) if (nb[5 * k + e] >= 0) sum += cw[5 * k + e]
       if (!sum) return void (base[q] = v[k])
-      base[q] = (ww[k] * was[ids[k]]) / sum
-      for (let e = 0; e < 4; e++)
-        if (nb[4 * k + e] >= 0) {
-          to[4 * q + e] = slot[nb[4 * k + e]]
-          c[4 * q + e] = cw[4 * k + e] / sum
+      base[q] = (ww[k] * was[ids[k]] + tieW[k] * tieZ[k]) / sum
+      for (let e = 0; e < 5; e++)
+        if (nb[5 * k + e] >= 0) {
+          to[5 * q + e] = slot[nb[5 * k + e]]
+          c[5 * q + e] = cw[5 * k + e] / sum
         }
     })
     for (let t = 0; t < 2000; t++) {
       let most = 0
       for (let n = 0; n < M; n++) {
         const q = t % 2 ? M - 1 - n : n
-        const f = 4 * q
+        const f = 5 * q
         const k = free[q]
-        const d = (base[q] + c[f] * v[to[f]] + c[f + 1] * v[to[f + 1]] + c[f + 2] * v[to[f + 2]] + c[f + 3] * v[to[f + 3]] - v[k]) * 1.93
+        const d = (base[q] + c[f] * v[to[f]] + c[f + 1] * v[to[f + 1]] + c[f + 2] * v[to[f + 2]] + c[f + 3] * v[to[f + 3]] + c[f + 4] * v[to[f + 4]] - v[k]) * 1.93
         v[k] += d
         if (d > most) most = d
         else if (-d > most) most = -d

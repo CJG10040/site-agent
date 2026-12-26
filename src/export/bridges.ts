@@ -89,7 +89,7 @@ export interface Deck {
   over?: number
   /** 이 다리 밑을 지나는 길 (underBridge.ts) */
   under?: UnderRoad[]
-  /** 상판 높이를 표고점으로 정함 (deckSpots.ts) */
+  /** 상판 높이를 표고점(deckSpots.ts)이나 정밀도로지도로 정함 */
   measured?: boolean
   /** 고가의 끝 가운데 땅보다 높은 끝 (앞길이 둑 위 — 표고점으로 앎) */
   raised?: DeckJoin[]
@@ -237,6 +237,8 @@ export interface DeckOpts {
   hdDeck?: { x: number; y: number; z: number }[]
   /** 상판 자리 안에 찍힌 수치지도 표고점 (모형 높이) — 상판 윗면 높이 (deckSpots.ts) */
   spots?: ZPt[]
+  /** 옹벽 사이 둑길에 이어지는 상판 끝 둘레인지 (bankRoads.ts) — 길 폭 안에서는 거의 평평함 */
+  bankEnd?: (x: number, y: number) => boolean
   /** 물 높이 */
   waterAt?: (x: number, y: number) => number | null
   /** 다리 밑 땅 높이를 믿을 수 있는 자리 (단으로 세운 하천 둘레) — 밑길이 지날 높이를 땅을 파지 않고 상판을 올려 냄 */
@@ -1471,6 +1473,7 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
     const at = (s2: number, t: number): XY => [c[0] + u[0] * s2 + v[0] * t, c[1] + u[1] * s2 + v[1] * t]
     const inside = (x: number, y: number) => s.polys.some((p) => inPoly([x, y], p))
     const d = dims(s.kind, kind, dm)
+    const joins = kind === 'bridge' && s.joins ? highJoins(s.joins, spotsOf(s), { c, u, L, W }, inside, zAt, opts.onRoad) : s.joins
     /** 철교 상판 높이의 표본 (밑길이 없거나 밑길을 비울 높이가 안 나오면 빈 배열 = 다른 다리처럼) */
     const railDeck = (): { x: number; y: number; z: number }[] => {
       const need = (s.under ?? []).filter((q) => !q.walk).flatMap((q) => q.pts.filter(([x, y], i) => i % 3 === 0 && inside(x, y)).map(([x, y]) => ({ x, y, z: zAt(x, y) + ROOM.rail + d.thick })))
@@ -1514,7 +1517,7 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
       for (const p of upper.length ? upper : (opts.hd ?? []).filter((p) => inside(p.x, p.y))) conn.push(p)
       const known0 = [...conn]
       // 도로가 올라가지 않는 철교: 옆에 나란한 땅 위 도로에 붙이지 않고, 양 끝 철길과 밑길 통과 높이로 (2026-12-27 광주 벽진 경전선 고가)
-      const rail = /철/.test(s.kind) && !s.joins && !conn.length ? railDeck() : []
+      const rail = /철/.test(s.kind) && !joins && !conn.length ? railDeck() : []
       conn.push(...rail)
       if (opts.onRoad && !rail.length) {
         const ring: { x: number; y: number; z: number }[] = []
@@ -1531,10 +1534,15 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
               const x = ax2 + ((bx - ax2) * t) / len + nx * 3
               const y = ay2 + ((by - ay2) * t) / len + ny * 3
               // 모형 가장자리에서 잘린 자리·물 위·맞닿은 다른 다리 조각·밑길 옆은 이어지는 도로가 아님
-              if (s.joins && ((opts.half && Math.max(Math.abs(x), Math.abs(y)) > opts.half - 4) || (opts.waterAt?.(x, y) ?? null) !== null)) continue
-              if (s.joins && singles.some((o2) => o2 !== s && o2.polys.some((q) => inPoly([x, y], q)))) continue
+              if (joins && ((opts.half && Math.max(Math.abs(x), Math.abs(y)) > opts.half - 4) || (opts.waterAt?.(x, y) ?? null) !== null)) continue
+              if (joins && singles.some((o2) => o2 !== s && o2.polys.some((q) => inPoly([x, y], q)))) continue
               if (s.under?.some((q) => besideUnder(q, x, y, [nx, ny]))) continue
-              if (!inside(x, y) && opts.onRoad(x, y)) ring.push({ x, y, z: zAt(x, y) })
+              if (inside(x, y) || !opts.onRoad(x, y)) continue
+              // 상판 끝 바로 앞은 지형 칸(넓은 범위는 5m)이 밑의 낮은 땅과 섞인 높이 → 4m 더 나간 자리가 눈에 띄게 높으면 그 높이로
+              const [fx, fy] = [x + nx * 4, y + ny * 4]
+              const z = zAt(x, y)
+              const zf = Math.abs(nx * u[0] + ny * u[1]) > 0.7 && !inside(fx, fy) && opts.onRoad(fx, fy) ? zAt(fx, fy) : z
+              ring.push({ x, y, z: zf - z > 0.6 ? zf : z })
             }
           }
         }
@@ -1544,16 +1552,23 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
           // 다리 위 길이 드나드는 곳을 알면 그 자리의 도로를 먼저 잇고, 나머지는 그렇게 정해진 상판과 1m 안에서 맞는 곳만 —
           // 뜬 다리 옆에 나란한 땅 위 도로에 상판이 끌려 내려가 물결쳤음 (2026-12-23 무진교)
           // 드나드는 길 한가운데(가까운 셋의 가운데 값)보다 뚝 낮은 자리는 옹벽 밑의 옆길 (2026-12-26 유촌3교: 넓은 길의 폭 안에 옆길이 들어와 상판 모서리가 3m 내려앉았음)
-          const mids = (s.joins ?? []).map((j) => {
+          const mids = (joins ?? []).map((j) => {
             const near = ring.map((q) => ({ z: q.z, d: Math.hypot(j.x - q.x, j.y - q.y) })).filter((q) => q.d < j.r + 3).sort((a, b) => a.d - b.d)
             return near.length ? near.slice(0, 3).map((q) => q.z).sort((a, b) => a - b)[Math.min(3, near.length) >> 1] : NaN
           })
+          // 둑길 끝의 모서리는 지형 칸이 옹벽 아래와 섞여 낮게 읽힘 → 길 가운데에서 2% 넘게 처지지 않게 (2026-12-27 유덕교: 상판 귀퉁이가 1m 처져 휘어 보였음)
+          if (opts.bankEnd)
+            for (const q of ring) {
+              if (!opts.bankEnd(q.x, q.y)) continue
+              const low = Math.max(...(joins ?? []).map((j, k) => (Number.isFinite(mids[k]) && Math.hypot(j.x - q.x, j.y - q.y) < j.r + 3 ? mids[k] - 0.02 * Math.hypot(j.x - q.x, j.y - q.y) : -Infinity)))
+              if (q.z < low && q.z > low - 3) q.z = low
+            }
           const enters = (q: { x: number; y: number; z: number }) => (j: DeckJoin, k: number) => {
             const away = Math.hypot(j.x - q.x, j.y - q.y)
             return away < j.r + 3 && !(q.z < mids[k] - 0.7 - 0.06 * away)
           }
-          const at0 = s.joins ? ring.filter((q) => s.joins!.some(enters(q))) : []
-          if (s.joins && conn.length + at0.length > 1) {
+          const at0 = joins ? ring.filter((q) => joins!.some(enters(q))) : []
+          if (joins && conn.length + at0.length > 1) {
             conn.push(...at0)
             const est = deckZFn({ t: 'idw', conn: [...conn], wet: [] }, zAt)
             for (const q of ring) if (!at0.includes(q) && Math.abs(q.z - est(q.x, q.y)) < 1) conn.push(q)
@@ -1616,7 +1631,7 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
             }),
           ]
         : conn
-      measured = tied !== conn
+      measured = tied !== conn || upper.length > 2
       zSpec = calmDeck(evenDeck({ t: 'idw', conn: tied, wet }, s.polys, bboxOf(s.polys), zAt, tied !== conn), s.polys, bboxOf(s.polys), zAt, overWater)
     } else if (s.slope) {
       // 본선 옆 램프: 머리는 본선 높이, 끝은 땅 (옹벽 사이 경사로로 이어지면 옹벽 높이)
@@ -1754,7 +1769,7 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
       if (field) fillPiers(kept, field, layers[l], d.span, (x, y) => zs[l](x, y) - d.thick - zAt(x, y) > 2 && (!more.length || clear(l, x, y)), opts.onRoad, l)
       return kept
     }
-    const deck: Deck = { kind, sub: kind === 'overpass' ? s.kind || '고가차도' : s.kind || '교량', name: s.name, polys: s.polys, c, u, v, L, W, zTop, zSpec, thick: d.thick, rail: d.rail, piers: fill(0, piers), railSegs: [], ...(s.slope ? { part: true } : {}), ...(measured ? { measured } : {}), ...(raised.length ? { raised } : {}), ...(s.under?.length ? { under: s.under } : {}), ...(s.joins ? { joins: s.joins } : {}), bbox: bboxOf(s.polys), ...(approaches.length ? { approaches } : {}) }
+    const deck: Deck = { kind, sub: kind === 'overpass' ? s.kind || '고가차도' : s.kind || '교량', name: s.name, polys: s.polys, c, u, v, L, W, zTop, zSpec, thick: d.thick, rail: d.rail, piers: fill(0, piers), railSegs: [], ...(s.slope ? { part: true } : {}), ...(measured ? { measured } : {}), ...(raised.length ? { raised } : {}), ...(s.under?.length ? { under: s.under } : {}), ...(joins ? { joins: joins } : {}), bbox: bboxOf(s.polys), ...(approaches.length ? { approaches } : {}) }
     const levels = [deck]
     more.forEach((spec, k) => {
       const polys = layers[k + 1]
@@ -1843,6 +1858,51 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
     }
   }
   return out
+}
+
+/** 상판 끝에서 이만큼 안이면 끝으로 드나드는 길 (m) */
+const END = 8
+/** 짐작한 상판보다 이만큼 넘게 낮은 옆길은 다리로 오르는 길이 아님 (m) */
+const BELOW = 3
+/**
+ * 다리 옆구리로 드나드는 것으로 적힌 길 가운데 밑을 지나는 길 빼기 (2026-12-27 무진대로 유촌교 네거리: 지도가 위아래 차로를 네거리 한 점에서
+ * 이어 그려, 밑에서 도는 차로에 상판이 5m 끌려 내려갔음). 상판 위 표고점과 양 끝 길로 짐작한 높이보다 한참 낮은 옆길을 뺌
+ */
+function highJoins(
+  joins: DeckJoin[],
+  spots: ZPt[],
+  ax: { c: XY; u: XY; L: number; W: number },
+  inside: (x: number, y: number) => boolean,
+  zAt: (x: number, y: number) => number,
+  onRoad?: (x: number, y: number) => boolean,
+): DeckJoin[] {
+  if (ax.L < 1.2 * ax.W || joins.length < 2) return joins
+  const along = (q: { x: number; y: number }) => (q.x - ax.c[0]) * ax.u[0] + (q.y - ax.c[1]) * ax.u[1]
+  const ground = joins.map((j) => {
+    const zs = [3, 5].flatMap((r) => Array.from({ length: 12 }, (_, k): XY => [j.x + r * Math.cos((k * Math.PI) / 6), j.y + r * Math.sin((k * Math.PI) / 6)]))
+      .filter(([x, y]) => !inside(x, y) && (!onRoad || onRoad(x, y)))
+      .map(([x, y]) => zAt(x, y))
+      .sort((a, b) => a - b)
+    return zs.length ? zs[zs.length >> 1] : NaN
+  })
+  const known = spots.filter((p) => p.z - zAt(p.x, p.y) > 2.5).map((p) => ({ a: along(p), z: p.z }))
+  for (const sg of [-1, 1]) {
+    const z = Math.max(...joins.map((j, k) => (sg * along(j) > ax.L - END && Number.isFinite(ground[k]) ? ground[k] : -Infinity)))
+    if (Number.isFinite(z)) known.push({ a: sg * ax.L, z })
+  }
+  if (!known.length) return joins
+  known.sort((p, q) => p.a - q.a)
+  const guess = (a: number) => {
+    const k = known.findIndex((q) => q.a >= a)
+    if (k > 0) {
+      const [p, q] = [known[k - 1], known[k]]
+      return p.z + ((q.z - p.z) * (a - p.a)) / (q.a - p.a || 1)
+    }
+    const e = k < 0 ? known[known.length - 1] : known[0]
+    return e.z - SPOT_GRADE * Math.abs(a - e.a)
+  }
+  const keep = joins.filter((j, k) => Math.abs(along(j)) > ax.L - END || !(ground[k] < guess(along(j)) - BELOW))
+  return keep.length ? keep : joins
 }
 
 /** 상판 맨 끝에서 이만큼 밖까지는 상판 위로 봄 (m) */

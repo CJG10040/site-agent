@@ -13,6 +13,7 @@ import { behindPortals, clearFront, coverPortals, portalFloor, type Cells, type 
 import { laneProfiles, levelRoads, roadside } from './roadSlopes'
 import { contours } from 'd3-contour'
 import type { TerrainGrid } from '../lib/terrain'
+import { hits } from './bankRoads'
 import { inPoly } from './deckLevels'
 import { bermCells, chamfer, riverCells, riverGround, topCells, WIDE, type RiverGround, type RiverInput } from './riverGround'
 import { waterLevelFn, type WaterData } from './samplers'
@@ -52,6 +53,8 @@ export interface ShapeInput {
   lanes?: { pts: [number, number][]; w: number }[]
   /** 위아래 도로를 끊는 교대 선 (bankRoads.ts) */
   ends?: [number, number][][]
+  /** 위아래 도로를 나누는 것으로 확인된 옹벽의 선분 (bankRoads.ts) — 이 선 너머와는 절대 섞지 않음 */
+  split?: [XY, XY][]
   /** 고가 상판 자리 — 길을 따라 고를 때 상판 밑 땅 높이를 읽지 않게 */
   over?: Poly[]
   /** 고가 접속 경사로 옆벽의 선 (approach.rampWalls) — 그 둘레의 높이 차는 옹벽으로 보지 않음 */
@@ -97,11 +100,11 @@ const cliff = (cell: number) => Math.max(1, cell * 0.5)
  * 옹벽 둘레의 도로 평균: 같은 무게(네모 평균 두 번 = 세모)로, 벽을 넘지 않고 길로 이어지는 칸만 더함.
  * 벽이 가까이 없는 칸은 돌려주지 않음(넓은 평균 그대로). 도로 밖 칸은 벽을 넘지 않고 닿는 가장 가까운 도로 칸의 값, 없으면 null(땅 그대로)
  */
-export function splitLevels(q: { W: number; H: number; cell: number; z: Float32Array; road: Uint8Array; rr: number; w: Float32Array; v: Float32Array; blend: number; /** 중심선이 지나는 칸 둘레 */ open?: Uint8Array; /** 지도에 옹벽·석축이 그려진 둘레 (없으면 모든 높이 차를 벽으로 봄) */ drawn?: Uint8Array; /** 다리 교대 둘레 — 중심선이 지나도 높이 차는 끊음 (위는 상판으로 이어지고 아래는 밑길) */ ends?: Uint8Array }): Map<number, number | null> {
+export function splitLevels(q: { W: number; H: number; cell: number; z: Float32Array; road: Uint8Array; rr: number; w: Float32Array; v: Float32Array; blend: number; /** 중심선이 지나는 칸 둘레 */ open?: Uint8Array; /** 지도에 옹벽·석축이 그려진 둘레 (없으면 모든 높이 차를 벽으로 봄) */ drawn?: Uint8Array; /** 다리 교대 둘레 — 중심선이 지나도 높이 차는 끊음 (위는 상판으로 이어지고 아래는 밑길) */ ends?: Uint8Array; /** 두 이웃 칸 사이에 확인된 옹벽이 있는지 */ hard?: (i: number, j: number) => boolean }): Map<number, number | null> {
   const { W, H, cell, z, road, rr, w, v } = q
   const N = W * H
   const lim = cliff(cell)
-  const cut = (i: number, j: number) => !(Math.abs(z[i] - z[j]) <= lim) && (!!(q.ends?.[i] || q.ends?.[j]) || (!(q.open?.[i] && q.open[j]) && !(q.drawn && !q.drawn[i] && !q.drawn[j])))
+  const cut = (i: number, j: number) => !!q.hard?.(i, j) || (!(Math.abs(z[i] - z[j]) <= lim) && (!!(q.ends?.[i] || q.ends?.[j]) || (!(q.open?.[i] && q.open[j]) && !(q.drawn && !q.drawn[i] && !q.drawn[j]))))
   /** 도로에 맞닿은 벽 (벽 너머가 곧 도로가 아니어도 — 벽과 낮은 길 사이에 좁은 띠가 있는 곳) */
   const at: number[] = []
   const wall = (i: number, j: number) => (road[i] || road[j]) && Number.isFinite(z[i]) && Number.isFinite(z[j]) && cut(i, j)
@@ -743,7 +746,20 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
         }
       }
     }
-    const side = splitLevels({ W, H, cell, z: Z, road: mR, rr, w, v, blend, open, drawn, ends })
+    // 확인된 옹벽: 이웃 칸을 이은 선이 옹벽을 건너면 끊음
+    const bars = new Map<number, [XY, XY][]>()
+    for (const s of inp.split ?? []) {
+      const n = Math.max(1, Math.ceil(Math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]) / (cell / 2)))
+      const put = new Set<number>()
+      for (let t = 0; t <= n; t++) {
+        const [c, r] = [Math.round(colOf(s[0][0] + ((s[1][0] - s[0][0]) * t) / n)), Math.round(rowOf(s[0][1] + ((s[1][1] - s[0][1]) * t) / n))]
+        for (let y = Math.max(0, r - 1); y <= Math.min(H - 1, r + 1); y++) for (let x = Math.max(0, c - 1); x <= Math.min(W - 1, c + 1); x++) put.add(y * W + x)
+      }
+      for (const i of put) bars.get(i)?.push(s) ?? bars.set(i, [s])
+    }
+    const mid = (i: number): XY => [g.x0 + (c0 + (i % W) + 0.5) * cell - X0, ly(Math.floor(i / W))]
+    const hard = bars.size ? (i: number, j: number) => !!bars.get(i)?.some(([p, q]) => hits(mid(i), mid(j), p, q)) : undefined
+    const side = splitLevels({ W, H, cell, z: Z, road: mR, rr, w, v, blend, open, drawn, ends, hard })
     for (let i = 0; i < N; i++) {
       if (bw[i] < 1e-6 || !Number.isFinite(Z[i]) || mW[i]) continue
       const own = side.get(i)
