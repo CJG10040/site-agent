@@ -1326,6 +1326,11 @@ export async function buildSiteModel(
       rawGround,
       wet,
       !fromMap,
+      // (모형 가장자리에서 잘린 변은 원래 옆 변인지 알 수 없어 도로에 닿은 것으로 침)
+      (
+        (at) => (x: number, y: number) =>
+          Math.max(Math.abs(x), Math.abs(y)) > half - 0.5 || at(x, y)
+      )(insideOf(roads)),
     )
     for (const u of found.under) {
       const s = bridgeSrc[u.deck]
@@ -1335,9 +1340,19 @@ export async function buildSiteModel(
       // (모형 가장자리에서 잘린 자리는 끝이 아님)
       if (j) bridgeSrc[i].joins = j.filter((q) => Math.max(Math.abs(q.x), Math.abs(q.y)) < half - 4)
     })
-    for (const s of bridgeSrc) {
+    const lows = bridgeSrc.map((s) => (s.under ? underSurfaces(roads, s.polys, s.under, s.joins) : []))
+    // 다른 (훨씬 넓게 걸친) 다리 상판을 반 넘게 덮는 면은 그 다리 위 길 (나란한 좁은 철교에 살짝 걸친 고속도로 면이 밑길로 잡혀 상판 위 도로가 사라졌음 — 풍암교)
+    const spanBoxes = bridgeSrc.map((s) => ({ polys: s.polys, bbox: bboxOf(s.polys.flatMap((p) => p.outer)), area: areaOf(s.polys) }))
+    const top = new Set(
+      [...new Set(lows.flat())].filter((p) => {
+        const b = bboxOf(p.outer)
+        const low = Math.max(...spanBoxes.map((q, i) => (lows[i].includes(p) ? covers(p, q) * q.area : 0)))
+        return spanBoxes.some((q, i) => !lows[i].includes(p) && q.area > low * 3 && b[0] < q.bbox[2] && b[2] > q.bbox[0] && b[1] < q.bbox[3] && b[3] > q.bbox[1] && covers(p, q) > 0.5)
+      }),
+    )
+    for (const [i, s] of bridgeSrc.entries()) {
       if (!s.under) continue
-      const mine = underSurfaces(roads, s.polys, s.under, s.joins)
+      const mine = lows[i].filter((p) => !top.has(p))
       for (const p of mine) underSet.add(p)
       for (const u of s.under) underFaces.set(u, mine)
       underExtra.push(...underStrips(s.polys, s.under, mine))
@@ -1601,6 +1616,29 @@ export async function buildSiteModel(
       const inside = q.map(([x, y]) => dk.polys.some((p) => polyHas([x, y], p)))
       let ok = false
       let exits = 0
+      // 고가는 그 위 길이면 상판 변과 나란히 감 — 비스듬히 가로지르는 밑길은 낮은 고가 끝에서 높이가 비슷해도 위로 올리지 않음 (해룡교 밑 국도가 7m 솟았음)
+      if (dk.kind === 'overpass') {
+        const rings = dk.polys.flatMap((p) => [p.outer, ...p.holes])
+        let [n, sum] = [0, 0]
+        for (let i = 1; i < q.length; i++) {
+          const L = Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1])
+          if (!inside[i] || !inside[i - 1] || !L) continue
+          let [best, cos] = [Infinity, 0]
+          for (const r of rings)
+            for (let k = 0; k < r.length; k++) {
+              const [a, b] = [r[k], r[(k + 1) % r.length]]
+              const e = Math.hypot(b[0] - a[0], b[1] - a[1])
+              const d = e ? segDist(q[i][0], q[i][1], a, b) : Infinity
+              if (d < best) [best, cos] = [d, Math.abs((q[i][0] - q[i - 1][0]) * (b[0] - a[0]) + (q[i][1] - q[i - 1][1]) * (b[1] - a[1])) / (L * e)]
+            }
+          n++
+          sum += cos
+        }
+        if (n > 2 && sum / n < 0.85) {
+          landed.set(key, false)
+          return false
+        }
+      }
       for (let i = 0; i + 1 < q.length && !ok; i++) {
         if (inside[i] === inside[i + 1]) continue
         const s = inside[i] ? 1 : -1
@@ -2399,12 +2437,25 @@ export async function buildSiteModel(
   const bridges = decks.filter((dk) => dk.kind === 'bridge')
   const below = (p: Poly, drop: number) => bridges.some((dk) => exitsBelow(p, dk, besideZ, drop))
   // 자료가 다리 위·아래 길을 한 면으로 그린 것(무진교)은 상판을 반 넘게 덮으므로 상판 위 도로로 둠
-  const lowRoads = roads.filter((p) => underSet.has(p) || bridges.some((dk) => exitsBelow(p, dk, besideZ, 2.5) && covers(p, dk) < 0.5))
+  const lowRoads = roads.filter((p) => {
+    if (underSet.has(p)) return true
+    const low = bridges.filter((dk) => exitsBelow(p, dk, besideZ, 2.5) && covers(p, dk) < 0.5)
+    if (!low.length) return false
+    const most = Math.max(...low.map((dk) => covers(p, dk) * areaOf(dk.polys)))
+    return !bridges.some((dk) => !low.includes(dk) && areaOf(dk.polys) > most * 3 && covers(p, dk) > 0.5)
+  })
   const lowSet = new Set(lowRoads)
   const rs = splitOnDecks(roads.filter((p) => !lowSet.has(p)))
   const ls = splitOnDecks([...lowRoads, ...underExtra], decks.filter((dk) => dk.kind === 'overpass'))
   let roadsGround = [...rs.ground, ...ls.ground]
   const roadsOnDeck = [...rs.on, ...ls.on]
+  // 도로교인데 다리 위 도로 면이 안 그려진 도엽(순천 남순천IC교): 상판 윗면을 도로로
+  for (const dk of bridges) {
+    if (!/도로교/.test(dk.sub)) continue
+    const mine = roadsOnDeck.filter((o) => o.deck === dk)
+    if (areaOf(mine.map((o) => o.poly)) > areaOf(dk.polys) * 0.5) continue
+    roadsOnDeck.push(...minus(dk.polys, mine.map((o) => o.poly)).map((poly) => ({ poly, deck: dk })))
+  }
   // 고가차도 위에는 인도가 없음 — 고가 자리의 인도는 밑 길의 것이라 땅에 그대로 (2026-12-22, 예전엔 고가 위에 얹혔음)
   const lowWalks = walks.filter((p) => below(p, 1.5))
   const lowWalkSet = new Set(lowWalks)

@@ -261,6 +261,8 @@ export function underPaths(
   ground: (x: number, y: number) => number,
   wet: (x: number, y: number) => boolean,
   wetOnly = false,
+  /** 도로 면 위인지 */
+  paved: (x: number, y: number) => boolean = () => false,
 ): { under: UnderPath[]; joins: (DeckJoin[] | null)[] } {
   const out: UnderPath[] = []
   /** 다리마다 이어지는 곳 (다리 위 중심선이 없으면 null = 모름) */
@@ -326,6 +328,11 @@ export function underPaths(
         const top = byWater ? A.wet > 3 : byGround ? A.out > B.out : A.len >= B.len
         under.add(top ? cand[b] : cand[a])
       }
+    // 다리 위 중심선이 안 그려진 긴 다리 (2026-12-26 순천 남순천IC교: 밑을 가로지르는 길을 모두 '이어지는 길'로 보아 455m 고속도로 다리가 땅에 깔렸음):
+    // 옆 변으로 들어와 맞은편 옆 변으로 나가는 길은 밑길
+    const bare = wetOnly ? [] : polys.map(slab).filter((s) => s.L > 2.5 * s.w && !cand.some((i) => look(i).len > Math.min(s.L * 0.5, s.w * 4)) && pavedRim(s, paved) < 0.4)
+    for (const s of bare)
+      for (const i of cand) if (!under.has(i) && crossesSides(s, look(i).pts)) under.add(i)
     const seen: XY[][] = []
     for (const i of under) {
       // 같은 길의 이어지는 조각은 한 번만
@@ -352,13 +359,100 @@ export function underPaths(
       // 2026-12-26 유촌3교: 밑길이 드나드는 자리를 이어지는 곳으로 보아 상판 옆이 3m 내려앉았음)
       const near = Math.min(5, Math.max(3, width(i) / 2))
       if (mineIn.length > 3 * near && seen.some((pts) => mineIn.filter(({ p }) => pts.some((q) => dist(p, q) < near)).length > mineIn.length * 0.8)) continue
-      any = true
       const seq = alongLine(net.chain(i, 3).pts, 1)
-      for (let k = 0; k + 1 < seq.length; k++) if (inside(seq[k].p) !== inside(seq[k + 1].p)) mine.push({ x: seq[k].p[0], y: seq[k].p[1], r: width(i) / 2 + 2 })
+      // (다리 위 중심선이 없는 긴 다리에 옆 변으로 드나드는 길은 이어지는 길이 아님)
+      if (bare.length && !seq.some(({ p }, k) => k > 0 && inside(p) !== inside(seq[k - 1].p) && !bare.some((s) => sideAt(s, seq[k - 1].p, p)))) continue
+      any = true
+      for (let k = 0; k + 1 < seq.length; k++) if (inside(seq[k].p) !== inside(seq[k + 1].p) && !bare.some((s) => sideAt(s, seq[k].p, seq[k + 1].p))) mine.push({ x: seq[k].p[0], y: seq[k].p[1], r: width(i) / 2 + 2 })
     }
+    // 중심선이 다리 앞에서 끊긴 끝 (다리 위 중심선이 없는 도엽)
+    if (bare.length)
+      for (const [i, l] of net.lines.entries())
+        for (const e of [l[0], l[l.length - 1]]) {
+          if (e[0] < x0 - 3 || e[0] > x1 + 3 || e[1] < y0 - 3 || e[1] > y1 + 3 || inside(e) || under.has(i) || seen.some((pts) => pts.some((q) => dist(q, e) < 3))) continue
+          const back = alongLine(e === l[0] ? l : [...l].reverse(), 1)[Math.min(8, Math.floor(lengthOf(l)))]?.p
+          if (!back) continue
+          const d = dist(back, e) || 1
+          const on: XY = [e[0] + ((e[0] - back[0]) / d) * 3, e[1] + ((e[1] - back[1]) / d) * 3]
+          if (!inside(on)) continue
+          any = true
+          mine.push({ x: e[0], y: e[1], r: width(i) / 2 + 2 })
+        }
     if (any) joins[deck] = mine
   })
   return { under: out, joins }
+}
+
+
+interface Slab {
+  ring: XY[]
+  /** 직사각형으로 볼 때의 폭·길이 */
+  w: number
+  L: number
+}
+
+function slab(p: Poly): Slab {
+  const ring = p.outer
+  let [a, s] = [0, 0]
+  ring.forEach((q, i) => {
+    const r = ring[(i + 1) % ring.length]
+    a += q[0] * r[1] - r[0] * q[1]
+    s += dist(q, r) / 2
+  })
+  const w = (s - Math.sqrt(Math.max(0, s * s - 2 * Math.abs(a)))) / 2
+  return { ring, w, L: s - w }
+}
+
+/** 다리 둘레 바로 바깥(2m)이 도로인 몫 — 넓은 길이 개울을 건너는 짧은 다리(경간 5m × 길 폭 50m)는 긴 변이 모두 도로에 닿음 */
+function pavedRim({ ring }: Slab, paved: (x: number, y: number) => boolean): number {
+  let [n, on] = [0, 0]
+  for (const { p, dir } of alongLine([...ring, ring[0]], 2)) {
+    n++
+    // (고리 방향을 가리지 않게 양쪽을 다 봄: 안쪽은 다리 자리라 도로 면이 겹칠 수 있어 바깥만 셈)
+    const side = inPoly([p[0] + dir[1] * 2, p[1] - dir[0] * 2], { outer: ring, holes: [] }) ? -1 : 1
+    if (paved(p[0] + dir[1] * 2 * side, p[1] - dir[0] * 2 * side)) on++
+  }
+  return n ? on / n : 0
+}
+
+/** 선분 pq가 다리 둘레를 드나드는 자리마다 옆 변인지: 그 변에서 안쪽으로 곧게 잰 두께가 다리 폭쯤이면 옆 변, 훨씬 길면 다리 끝 */
+function gates({ ring, w }: Slab, p: XY, q: XY): boolean[] {
+  const r: XY = [q[0] - p[0], q[1] - p[1]]
+  return ring.flatMap((a, k) => {
+    const b = ring[(k + 1) % ring.length]
+    const t = hit(p, r, a, b)
+    if (t === null || t > 1) return []
+    const e = dist(a, b)
+    const x: XY = [p[0] + r[0] * t, p[1] + r[1] * t]
+    // 두 법선 가운데 안쪽을 향한 것으로 맞은편 변까지
+    const v: XY = [-(b[1] - a[1]) / e, (b[0] - a[0]) / e]
+    const inn = inPoly([x[0] + v[0] * 0.1, x[1] + v[1] * 0.1], { outer: ring, holes: [] }) ? 1 : -1
+    let deep = Infinity
+    ring.forEach((c, j) => {
+      const d = j === k ? null : hit([x[0] + v[0] * inn * 0.05, x[1] + v[1] * inn * 0.05], [v[0] * inn, v[1] * inn], c, ring[(j + 1) % ring.length])
+      if (d !== null) deep = Math.min(deep, d)
+    })
+    return [deep <= 1.7 * w]
+  })
+}
+
+const sideAt = (s: Slab, p: XY, q: XY) => gates(s, p, q).some(Boolean)
+
+/** 길이 다리의 옆 변으로 들어와 옆 변으로 나가는지 */
+function crossesSides(s: Slab, pts: XY[]): boolean {
+  const g = pts.slice(1).flatMap((q, i) => gates(s, pts[i], q))
+  return g.length >= 2 && g.every(Boolean)
+}
+
+/** p에서 r 방향으로 선분 ab에 닿는 자리 (r의 몇 배), 안 닿으면 null */
+function hit(p: XY, r: XY, a: XY, b: XY): number | null {
+  const s: XY = [b[0] - a[0], b[1] - a[1]]
+  const den = r[0] * s[1] - r[1] * s[0]
+  if (Math.abs(den) < 1e-9) return null
+  const q: XY = [a[0] - p[0], a[1] - p[1]]
+  const t = (q[0] * s[1] - q[1] * s[0]) / den
+  const u = (q[0] * r[1] - q[1] * r[0]) / den
+  return t >= 0 && u >= 0 && u < 1 ? t : null
 }
 
 /** 두 선이 끝점(마디)이 아닌 곳에서 20° 넘게 엇갈리는 점 */

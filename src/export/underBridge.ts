@@ -139,7 +139,7 @@ export function exitsBelow(p: Poly, dk: Deck, ground: (x: number, y: number) => 
 }
 
 /** 면이 다리 상판을 덮는 몫 (0~1) */
-export function covers(p: Poly, dk: Deck): number {
+export function covers(p: Poly, dk: Pick<Deck, 'polys' | 'bbox'>): number {
   const [x0, y0, x1, y1] = dk.bbox
   const step = Math.max(1, Math.sqrt(((x1 - x0) * (y1 - y0)) / 900))
   let n = 0
@@ -367,7 +367,10 @@ export function underGround(
   const done: { pts: XY[]; w: number }[] = []
   for (const { dk, u } of jobs) {
     trimRides(u, dk, bridges)
-    if (u.pts.length < 3) continue
+    if (u.pts.length < 3) {
+      dk.under = dk.under?.filter((v) => v !== u)
+      continue
+    }
     const need = u.walk ? CLEAR.walk : CLEAR.road
     const ceil = u.pts.map(([x, y]) => {
       const q = cover(x, y)
