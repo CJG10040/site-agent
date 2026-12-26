@@ -276,7 +276,7 @@ export function underPaths(
       return alongLine(l, 1).some(({ p }) => inside(p)) ? [i] : []
     })
     if (!cand.length) return
-    const info = new Map<number, { pts: XY[]; len: number; wet: number; out: number }>()
+    const info = new Map<number, { pts: XY[]; len: number; wet: number; through: boolean; out: number }>()
     const look = (i: number) => {
       const had = info.get(i)
       if (had) return had
@@ -293,6 +293,8 @@ export function underPaths(
         pts,
         len: inn.filter(Boolean).length,
         wet: seq.filter(({ p }, k) => inn[k] && wet(p[0], p[1])).length,
+        /** 다리 자리를 지나 양쪽으로 나감 */
+        through: outs.length === 2 && !inn[0] && !inn[inn.length - 1],
         out: outs.length ? outs.reduce((a, b) => a + b, 0) / outs.length : NaN,
       }
       info.set(i, it)
@@ -302,8 +304,21 @@ export function underPaths(
     for (let a = 0; a < cand.length; a++)
       for (let b = a + 1; b < cand.length; b++) {
         const x = crossing(net.lines[cand[a]], net.lines[cand[b]])
-        if (!x || !inside(x)) continue
         const [A, B] = [look(cand[a]), look(cand[b])]
+        if (!x) {
+          // 지도가 입체교차를 네거리처럼 한 마디로 이어 둔 곳 (2026-12-26 여수 제2산단IC1교): 두 길이 다리 자리를 곧게 지나가고
+          // 바깥 땅 높이가 2.5m 넘게 다르면 낮은 쪽이 밑길
+          if (wetOnly || !A.through || !B.through || !(Math.abs(A.out - B.out) > 2.5)) continue
+          const y = crossing(A.pts, B.pts)
+          const node = (l: XY[]) => !!y && Math.min(dist(l[0], y), dist(l[l.length - 1], y)) < NODE * 1.5
+          if (y && inside(y) && (node(net.lines[cand[a]]) || node(net.lines[cand[b]]))) {
+            // (상판을 따라 길게 가는 쪽은 언제나 다리 위 길 — 여러 층 분기점)
+            const top = Math.max(A.len, B.len) > 2.5 * Math.min(A.len, B.len) ? A.len > B.len : A.out > B.out
+            under.add(top ? cand[b] : cand[a])
+          }
+          continue
+        }
+        if (!inside(x)) continue
         const byWater = A.wet > 3 !== B.wet > 3
         if (wetOnly && !byWater) continue
         const long = Math.max(A.len, B.len) > 3 * Math.min(A.len, B.len)
