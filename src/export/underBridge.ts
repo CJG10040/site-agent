@@ -318,6 +318,30 @@ export function underHalf(u: UnderRoad, x: number, y: number): { d: number; i: n
   return { d, i, half: Math.max(u.w / 2, u.side[left ? 0 : 1][i]) }
 }
 
+/** 길이 이 다리 위로 지나가는 자리 (면 안인데 이 다리의 밑길이 아님) */
+const rides = (q: Deck, x: number, y: number) => holds(q.polys, [x, y]) && !(q.under ?? []).some((v) => nearPath(v.pts, x, y).d < 1.5)
+/**
+ * 밑길이 이어서 다른 다리 위로 올라가면 그 다리 앞에서 끊음 (2026-12-26): 산월나들목 밑을 지난 고속도로가 바로 첨단교 위로,
+ * 장성분기점 연결로가 한 다리를 건너 다음 다리 밑으로 — 다리 끝 둑까지 밑길 높이로 3~5m 파였음
+ */
+function trimRides(u: UnderRoad, dk: Deck, bridges: Deck[]): void {
+  const others = bridges.filter((q) => q !== dk && !(q.under ?? []).includes(u))
+  const up = u.pts.map(([x, y]) => others.some((q) => rides(q, x, y)))
+  if (!up.includes(true)) return
+  const mine = u.pts.map((p, i) => !up[i] && holds(dk.polys, p))
+  let [from, to] = [mine.indexOf(true), mine.lastIndexOf(true)]
+  if (from < 0) [from, to] = [0, -1]
+  else {
+    while (from > 0 && !up[from - 1]) from--
+    // (다리를 사이에 두고 다시 밑으로 가는 길은 첫 토막만)
+    const stop = up.indexOf(true, from)
+    if (stop > 0) to = stop - 1
+    while (to < u.pts.length - 1 && !up[to + 1]) to++
+  }
+  u.pts = u.pts.slice(from, to + 1)
+  if (u.side) u.side = [u.side[0].slice(from, to + 1), u.side[1].slice(from, to + 1)]
+}
+
 /** 밑길을 따라 땅을 고름: 다리 밑은 양쪽 땅을 곧게 잇되 상판 밑에 지나다닐 높이를 비우고, 밖은 10%로 원래 땅까지 (sg를 바로 고침, 해발 높이) */
 export function underGround(
   sg: TerrainGrid,
@@ -339,6 +363,7 @@ export function underGround(
   const jobs = bridges.flatMap((dk) => (dk.under ?? []).map((u) => ({ dk, u }))).sort((a, b) => b.u.pts.length - a.u.pts.length)
   const done: { pts: XY[]; w: number }[] = []
   for (const { dk, u } of jobs) {
+    trimRides(u, dk, bridges)
     if (u.pts.length < 3) continue
     const need = u.walk ? CLEAR.walk : CLEAR.road
     const ceil = u.pts.map(([x, y]) => {

@@ -13,7 +13,7 @@ import { inNgii, type DiagramData } from '../diagrams/data'
 import type { Areal } from '../lib/geo'
 import { utmkToWgs84, wgs84To5186, wgs84ToUtmk } from '../lib/proj'
 import { deckGaps, deckTrim, insideOf, joinKerbs, kerbFix, kerbsOfHd, missingBands, readWalkLines, restKerbs, walkBand } from './walkBand'
-import { buildTrees, MIX_SOURCE, type ModelTree, type TreeSrc } from './trees'
+import { buildTrees, MIX_SOURCE, type ModelTree, type TreeSrc, segDist } from './trees'
 import { fitSurvey, heightAt, insideRings, onRing, WALL_NEAR, wallBeside, withSurvey, type FitResult } from '../lib/surveyFit'
 import { terrainAround, terrainSourceLabel, terrainSourceNote, type TerrainGrid } from '../lib/terrain'
 import { densifyLine, hatchStripes, markGlyph, ribbon, roadDirs, zebraStripes } from './streetDetail'
@@ -29,7 +29,8 @@ import { bandPoly, bendGround, cellsOnRings, copingTris, faceUv, onBand, patchZ,
 import { roadNet, underPaths } from './roadNet'
 import { splitZone } from './floodplain'
 import { minus } from './groundCover'
-import { openParts, portalFloor, portalMesh, portalsOf, type TunnelSrc } from './tunnels'
+import { meetDecks } from './roadSlopes'
+import { inTunnels, openParts, portalFloor, portalMesh, portalsOf, type TunnelSrc } from './tunnels'
 import { schoolPaint } from './schoolPaint'
 import { offSiteDecks, offSiteFaces, offSiteLines, offSitePoint, offSiteRail, splitAtSite } from './siteClear'
 import { cutSite, insetPoly, lineOutside, lowestEdge, type SiteGround } from './siteGround'
@@ -884,6 +885,7 @@ export async function buildSiteModel(
         if (p) tunnels.push({ polys: [p], name: l.name, height: null })
       }
     }
+  const inTunnel = inTunnels(tunnels)
   /** 산 위에서 터널을 가로질러 넘는 길 (터널 속 도로와 겹쳐 지워지는 자리를 다시 폄) */
   const overTunnel: { pts: XY[]; w: number }[] = []
   const openLine = (line: number[][], xy: (p: number[]) => XY, w?: number | null) => {
@@ -1576,6 +1578,55 @@ export async function buildSiteModel(
   for (const dk of spans0) for (const u of dk.under ?? []) if (!u.walk && u.pts.length > 2) u.side = splitLanes(u.pts, u.w / 2, (x, y) => deckAt(spans0, x, y)?.zTop(x, y) ?? null, rawZ, onRoad, onWalk)
   // 밑길은 다리 끝 이음에 끌려 올라가지 않게 마지막에 고름
   const joints = sg ? bridgeJoins(sg, decks, X0, Y0, z0, rawZ, onRoad, waterAt, shaped?.stepped) : new Map<Deck, Joint[]>()
+  // 이음점에서 2.5m 넘게 꺼지거나 솟은 도로 (2026-12-26): 상판 높이에서 길을 따라 다닐 수 있는 기울기로 (roadSlopes.ts)
+  if (sg && fromMap && decks.length) {
+    const upTo = decks.map((dk) => ({ dk, b: bboxOf(dk.polys.flatMap((p) => p.outer)) }))
+    const on = (x: number, y: number) => upTo.filter(({ dk, b }) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && dk.polys.some((p) => polyHas([x, y], p))).map((q) => q.dk)
+    const wet = insideOf(rivers.flatMap((r) => r.polys))
+    const built = insideOf(d.buildings.filter((b) => !b.underground).flatMap((b) => polysOf(b.geom, f)))
+    const faces = roads.filter((p) => !underSet.has(p))
+    const alongUnder = (dk: Deck, x: number, y: number) => (dk.under ?? []).some((u) => !u.walk && u.pts.some((q, i) => i > 0 && segDist(x, y, u.pts[i - 1], q) < 1.5))
+    // 도로 면이 안 그려진 다리 끝(산길로 이어지는 데 등)도 길 폭만큼은 잇기
+    const ends = decks.flatMap((dk) => (dk.kind === 'bridge' ? (dk.joins ?? []) : []).map((j) => ({ x: j.x, y: j.y, r: Math.max(6, Math.min(12, j.r * 1.3)) })))
+    // 이 선이 상판 위로 지나가는지: 상판을 벗어나는 자리(4m 밖) 가운데 한 곳이라도 땅과 상판 높이가 비슷해야 함 (고가 밑을 지나는 길은 양쪽 다 한참 아래)
+    const landed = new Map<string, boolean>()
+    const lands = (dk: Deck, line: number) => {
+      const key = `${decks.indexOf(dk)},${line}`
+      const had = landed.get(key)
+      if (had !== undefined) return had
+      const q = densifyLine(own[line].pts, 2)
+      const inside = q.map(([x, y]) => dk.polys.some((p) => polyHas([x, y], p)))
+      let ok = false
+      let exits = 0
+      for (let i = 0; i + 1 < q.length && !ok; i++) {
+        if (inside[i] === inside[i + 1]) continue
+        const s = inside[i] ? 1 : -1
+        const o = Math.max(0, Math.min(q.length - 1, (inside[i] ? i + 1 : i) + s))
+        const z = dk.zTop(...q[inside[i] ? i : i + 1])
+        exits++
+        if (z !== null && Math.abs(z - rawZ(q[o][0], q[o][1])) < (dk.kind === 'bridge' ? 7 : 3)) ok = true
+      }
+      landed.set(key, ok || !exits)
+      return ok || !exits
+    }
+    const was = sg.z.slice()
+    meetDecks(
+      { W: sg.nx, H: sg.ny, cell: sg.cell, z: sg.z, x: (c) => (c + 0.5) * sg.cell + sg.x0 - X0, y: (r) => sg.y0 - Y0 - (r + 0.5) * sg.cell, col: (x) => (x + X0 - sg.x0) / sg.cell - 0.5, row: (y) => (sg.y0 - Y0 - y) / sg.cell - 0.5 },
+      own,
+      (x, y, line) => {
+        const here = on(x, y)
+        if (!here.length) return null
+        const top = here.filter((dk) => !alongUnder(dk, x, y) && lands(dk, line))
+        const z = top.length ? Math.min(...top.map((dk) => dk.zTop(x, y) ?? Infinity)) : Infinity
+        return Number.isFinite(z) ? z + z0 : 'under'
+      },
+      (x, y) => (onRoad(x, y) || ends.some((j) => (x - j.x) ** 2 + (y - j.y) ** 2 < j.r ** 2)) && !on(x, y).length,
+      (x, y) => wet(x, y) || built(x, y) || on(x, y).length > 0 || inTunnel(x, y),
+      faces.flatMap((p) => [p.outer, ...p.holes]),
+    )
+    // 밑길을 고를 때 볼 '파기 전 땅'도 이은 높이로
+    if (rawG) sg.z.forEach((v, k) => (rawG[k] += v !== was[k] ? v - rawG[k] : 0))
+  }
   const dugG = sg?.z.slice() ?? null
   if (sg) underGround(sg, decks, X0, Y0, z0, rawZ, waterAt, onRoad, (u) => underFaces.get(u) ?? [], shaped?.stepped)
   for (const dk of decks) if (dk.kind === 'bridge') clearPiers(dk, zAt)

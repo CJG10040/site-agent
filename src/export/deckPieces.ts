@@ -82,7 +82,13 @@ export function cutBetween(A: Poly, B: Poly): Seam[] | null {
     // (도엽 경계는 늘 남북·동서라 비스듬한 다리는 60° 넘게 눕기도 함 — 25°보다 눕지만 않으면 가로지른 것. 광양 정산1교)
     return Math.abs(u[0] * main[0] + u[1] * main[1]) < 0.9
   })
-  return across ? all : null
+  if (across) return all
+  // 대각선으로 잘려 두 조각이 다 세모꼴이면(도엽 경계가 넓은 다리를 비스듬히 지남 — 광주 첨단교) 한 다리
+  const full = (p: Poly) => {
+    const u = [main, axis(p)].map((d) => spanAlong(p, d) * spanAlong(p, [-d[1], d[0]]))
+    return areaOf(p) / Math.max(1, Math.min(...u))
+  }
+  return [A, B].every((p) => full(p) < 0.75) ? all : null
 }
 
 const mm = (v: number) => Math.round(v * 1000) / 1000

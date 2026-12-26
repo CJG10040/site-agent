@@ -132,8 +132,11 @@ const NEAR = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -
 
 /** 길 폭마다 다닐 수 있는 기울기 (넓은 길일수록 완만) */
 export const maxGrade = (w: number) => (w >= 12 ? 0.1 : w >= 6 ? 0.14 : 0.25)
-/** 표본 간격 (m) */
+/** 표본 간격 (m) · 뾰족한 자리를 가릴 앞뒤 표본 수 */
 const STEP = 2
+const SPIKE = 5
+/** 도로 칸과 표본이 같은 층인지 (m) */
+const SAME = 2.2
 
 export interface LaneIn {
   pts: XY[]
@@ -142,9 +145,20 @@ export interface LaneIn {
 /** 표본 자리의 지금 높이: 고정(상판 위)인지, 건너뛸 자리면 null (밑길·물 위·도로 밖) */
 export type LaneAt = (x: number, y: number, line: number) => { z: number; fixed: boolean } | null
 
+/** spike = 옆의 다른 층이 섞인 자리 (선 둘레 3m 안의 도로 칸만 옮김) */
+export interface LanePt {
+  x: number
+  y: number
+  w: number
+  was: number
+  z: number
+  fixed: boolean
+  spike?: boolean
+}
+
 /** 중심선을 따라 편 높이: 표본마다 자리·폭·지금 높이·편 높이 */
-export function laneProfiles(lanes: LaneIn[], at: LaneAt): { x: number; y: number; w: number; was: number; z: number; fixed: boolean }[] {
-  const pts: { x: number; y: number; w: number; was: number; z: number; fixed: boolean }[] = []
+export function laneProfiles(lanes: LaneIn[], at: LaneAt): LanePt[] {
+  const pts: LanePt[] = []
   const edges: [number, number, number][] = []
   const node = new Map<string, number>()
   lanes.forEach(({ pts: l, w }, line) => {
@@ -168,6 +182,33 @@ export function laneProfiles(lanes: LaneIn[], at: LaneAt): { x: number; y: numbe
       const [[ax, ay], [bx, by]] = [l[k], l[k + 1]]
       const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / STEP))
       for (let t = k ? 1 : 0; t <= n; t++) put(ax + ((bx - ax) * t) / n, ay + ((by - ay) * t) / n, (k === 0 && t === 0) || (k + 2 === l.length && t === n))
+    }
+  })
+  // 옆의 다른 층(옹벽 아래 길·둑 아래)이 한두 칸 섞여 뾰족한 자리는 둘레 높이로 — 그대로 펴면 앞뒤 수십 m가 끌려감
+  const nb: number[][] = pts.map(() => [])
+  for (const [i, j] of edges) {
+    nb[i].push(j)
+    nb[j].push(i)
+  }
+  const byDeck = pts.map(() => false)
+  const mid = pts.map((p, i) => {
+    if (p.fixed) return p.z
+    const seen = new Set([i])
+    let rim = [i]
+    for (let s = 0; s < SPIKE; s++) {
+      const next: number[] = []
+      for (const a of rim) for (const b of nb[a]) if (!seen.has(b)) seen.add(b), next.push(b)
+      rim = next
+    }
+    byDeck[i] = [...seen].some((k) => pts[k].fixed)
+    const h = [...seen].map((k) => pts[k].was).sort((a, b) => a - b)
+    return h[h.length >> 1]
+  })
+  pts.forEach((p, i) => {
+    if (!p.fixed && Math.abs(mid[i] - p.was) > 1) {
+      p.z = mid[i]
+      // (상판 끝 바로 밖이 꺼진 것은 길 폭 전체가 꺼진 것)
+      p.spike = !byDeck[i]
     }
   })
   // 기울기를 넘는 데마다 양쪽을 조금씩 옮김 (상판에 닿은 끝은 그대로)
@@ -226,7 +267,9 @@ export function levelRoads(f: Field & { x: (c: number) => number; y: (r: number)
       for (let b = -2; b <= 2; b++)
         for (const p of g.get(`${Math.floor(x / G) + a},${Math.floor(y / G) + b}`) ?? []) {
           const d = Math.hypot(p.x - x, p.y - y)
-          if (d > p.w / 2 + 2) continue
+          if (d > (p.spike ? 3 : p.w / 2 + 2)) continue
+          // 이 칸과 층이 다른 길(옹벽 위아래)의 표본은 안 씀
+          if (Math.abs(p.was - z[i]) > SAME) continue
           near.push({ p, d })
           best = Math.min(best, d / Math.max(2, p.w / 2))
         }
@@ -251,4 +294,49 @@ export function levelRoads(f: Field & { x: (c: number) => number; y: (r: number)
       out[i] = 1
     }
   return out
+}
+
+/**
+ * 상판을 만든 뒤 한 번 더: 다리·고가 끝에 닿은 도로를 상판 높이에서 다닐 수 있는 기울기로 잇고, 그 옆에 비탈을 둠.
+ * over = 그 자리 상판 윗면(위로 지나는 선이면) / 'under' = 밑으로 지나감 / null = 상판 밖. free = 옮겨도 되는 도로 칸, stop = 비탈이 넘지 않을 칸.
+ * 바뀐 칸 수를 돌려줌
+ */
+export function meetDecks(f: Parameters<typeof levelRoads>[0], lanes: LaneIn[], over: (x: number, y: number, line: number) => number | 'under' | null, free: (x: number, y: number) => boolean, stop: (x: number, y: number) => boolean, rings: XY[][]): number {
+  const { W, H, z } = f
+  const at = (x: number, y: number) => {
+    const c = Math.round(f.col(x))
+    const r = Math.round(f.row(y))
+    return c >= 0 && r >= 0 && c < W && r < H ? r * W + c : -1
+  }
+  const prof = laneProfiles(lanes, (x, y, line) => {
+    const i = at(x, y)
+    if (i < 0) return null
+    const o = over(x, y, line)
+    if (o === 'under') return null
+    if (o !== null) return { z: o, fixed: true }
+    return free(x, y) ? { z: z[i], fixed: false } : null
+  })
+  const N = W * H
+  const known = new Int8Array(N).fill(-1)
+  const road = (i: number) => (known[i] < 0 ? (known[i] = free(f.x(i % W), f.y(Math.floor(i / W))) ? 1 : 0) : known[i]) === 1
+  const moved = levelRoads(f, road, prof)
+  const mR = new Uint8Array(N)
+  const block = new Uint8Array(N)
+  const R = Math.ceil(REACH / f.cell) + 2
+  const near = new Uint8Array(N)
+  let n = 0
+  for (let i = 0; i < N; i++) {
+    if (!moved[i]) continue
+    n++
+    const [c0, r0] = [i % W, Math.floor(i / W)]
+    for (let r = Math.max(0, r0 - R); r <= Math.min(H - 1, r0 + R); r++) near.fill(1, r * W + Math.max(0, c0 - R), r * W + Math.min(W, c0 + R + 1))
+  }
+  if (!n) return 0
+  for (let i = 0; i < N; i++) {
+    if (!near[i]) continue
+    if (road(i)) mR[i] = 1
+    else if (stop(f.x(i % W), f.y(Math.floor(i / W)))) block[i] = 1
+  }
+  roadside(f, mR, block, { rings, col: f.col, row: f.row }, moved)
+  return n
 }
