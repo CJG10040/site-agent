@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { dropRemovedPast, getProject, onProjectSaved, pullProject, putProject } from './db'
 import { refreshBuildingFacts } from './buildingFacts'
 import { surveySig } from './survey'
-import { refreshTerrainFact } from './terrainFacts'
+import { fixOldTerrainNote, refreshTerrainFact } from './terrainFacts'
 import { buildingEditSig } from './edits'
 import { mergeProject } from './mergeProject'
 import { nowIso } from './project'
@@ -169,6 +169,12 @@ export function useProject(id: string | null) {
       .then(() => getProject(id))
       // 없앤 '과거와 현재' 단계의 옛 자료가 남아 있으면 정리 (2026-12-12)
       .then((p) => (p ? dropRemovedPast(p).catch(() => p) : p))
+      // '지형 격자 밖'이라고 잘못 적힌 카드 바로잡기 (2026-12-27)
+      .then(async (p) => {
+        const q = p && fixOldTerrainNote(p)
+        if (q && q !== p) await putProject(q).catch(() => undefined)
+        return q
+      })
       .then((p) => {
         if (doc.current !== d) return
         if (!p) return setLoadError('프로젝트를 찾을 수 없습니다.')
