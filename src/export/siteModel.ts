@@ -1765,7 +1765,9 @@ export async function buildSiteModel(
   }
   const dugG = sg?.z.slice() ?? null
   const splits = banked ? [...banked.walls.keys()].flatMap((i) => wallsOf[i].pts.slice(1).map((b, k): [XY, XY] => [wallsOf[i].pts[k], b])) : []
-  const apart = (a: XY, b: XY) => splits.some(([p, q]) => Math.max(p[0], q[0]) >= Math.min(a[0], b[0]) && Math.min(p[0], q[0]) <= Math.max(a[0], b[0]) && Math.max(p[1], q[1]) >= Math.min(a[1], b[1]) && Math.min(p[1], q[1]) <= Math.max(a[1], b[1]) && hits(a, b, p, q))
+  // (다리 끝의 교대 선 너머도 — 다리 앞 둑 모서리가 밑길 쪽으로 깎였음, 산월 R-A2교)
+  const noDig = [...splits, ...(banked?.ends ?? []).map(([a, b]): [XY, XY] => [a, b])]
+  const apart = (a: XY, b: XY) => noDig.some(([p, q]) => Math.max(p[0], q[0]) >= Math.min(a[0], b[0]) && Math.min(p[0], q[0]) <= Math.max(a[0], b[0]) && Math.max(p[1], q[1]) >= Math.min(a[1], b[1]) && Math.min(p[1], q[1]) <= Math.max(a[1], b[1]) && hits(a, b, p, q))
   if (sg) underGround(sg, decks, X0, Y0, z0, rawZ, waterAt, onRoad, (u) => underFaces.get(u) ?? [], shaped?.stepped, apart)
   for (const dk of decks) if (dk.kind === 'bridge') clearPiers(dk, zAt)
   // 고가 접속 경사로 (2026-12-03): 옹벽 사이 흙 경사로를 가지 끝 높이에서 경사로 내려오게 땅을 높임

@@ -37,6 +37,9 @@ const REACH = 120
 /** 옹벽에서 이만큼 안은 원래 지형을 믿지 않음 → 이만큼 밖은 믿음 (m) */
 const DOUBT = 9
 const TRUST = 24
+/** 높이를 아는 자리에서 길을 따라 이만큼 안은 원래 지형을 안 봄, 그 너머 이만큼에 걸쳐 다시 믿음 (m) */
+const KNOWN = 40
+const BLUR = 60
 /** 이만큼 안은 푼 높이 그대로, 그 밖은 원래 지형으로 서서히 (m) */
 const FULL = 40
 const FADE = 80
@@ -192,6 +195,10 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
   const line = new Uint8Array(N)
   for (const w of split) walk(w.pts, cell / 2, ([x, y]) => { const i = at(x, y); if (i >= 0) line[i] = 1 })
   const far = chamfer(line, W, H).map((v) => v * cell)
+  /** 교대까지의 거리 (m) */
+  const lids = new Uint8Array(N)
+  for (const [a, b] of abut) walk([a, b], cell / 2, ([x, y]) => { const i = at(x, y); if (i >= 0) lids[i] = 1 })
+  const toEnd = chamfer(lids, W, H).map((v) => v * cell)
   /** 넘지 못하는 선까지의 거리 (칸) — 이 가까이의 등고선·표고점은 위인지 아래인지 모름 */
   const edge = new Uint8Array(N)
   for (const [a, b] of cuts) walk([a, b], cell / 2, ([x, y]) => { const i = at(x, y); if (i >= 0) edge[i] = 1 })
@@ -261,10 +268,11 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
     if (i < 0 || !D[i] || !road[i] || deck[i] || edge[i]) continue
     across(i, s.z)
   }
+  // (다리 끝 8m 안의 등고선은 둑 끝을 감아 도는 비탈 — 길 높이가 아님: 광주 산월 R-A2교)
   for (const c of inp.contours) {
     walk(c.pts, cell / 2, ([x, y], [dx, dy]) => {
       const i = at(x, y)
-      if (i < 0 || !D[i] || !road[i] || deck[i] || nearEdge(i) || Number.isNaN(way[i])) return
+      if (i < 0 || !D[i] || !road[i] || deck[i] || toEnd[i] < 8 || nearEdge(i) || Number.isNaN(way[i])) return
       if (Math.abs(dx * Math.cos(way[i]) + dy * Math.sin(way[i])) > 0.7) return
       setPin(i, c.z)
     })
@@ -287,8 +295,40 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
       cw[4 * k + q] = 1 + FLAT * (q < 2 ? 1 - cos2 : cos2)
     })
     const t = Math.max(0, Math.min(1, (far[i] - DOUBT) / (TRUST - DOUBT)))
-    ww[k] = deck[i] ? 0 : 0.6 * t * t + (far[i] > REACH - 2 * cell ? 50 : 0)
+    // (다리 끝 둘레의 원래 지형은 다리 밑 낮은 땅과 섞여 있음 → 40m 밖부터 온전히 믿음)
+    const e = Math.max(0, Math.min(1, (toEnd[i] - 10) / 30))
+    ww[k] = deck[i] ? 0 : 0.6 * t * t * e * e + (far[i] > REACH - 2 * cell ? 50 : 0)
   })
+  // 높이를 아는 자리에서 길을 따라 40m 안은 그 높이끼리 이음 — 원래 지형은 옹벽에 겹친 등고선 쪽으로 끌려 표고점 사이가 처져 있음
+  {
+    const where = new Map(ids.map((i, k) => [i, k]))
+    const away = new Int32Array(ids.length).fill(-1)
+    const queue: number[] = []
+    for (const [i, o] of pin) {
+      const k = where.get(i)
+      if (k !== undefined) {
+        away[k] = 0
+        z[i] = o.s / o.n
+        queue.push(k)
+      }
+    }
+    for (let q = 0; q < queue.length; q++) {
+      const k = queue[q]
+      if (away[k] * cell > KNOWN + BLUR) continue
+      for (let e = 0; e < 4; e++) {
+        const j = nb[4 * k + e]
+        const o = j < 0 ? undefined : where.get(j)
+        if (o === undefined || away[o] >= 0) continue
+        away[o] = away[k] + 1
+        // (가장 가까운 아는 높이에서 풀기 시작 — 긴 길도 금방 풀림)
+        z[j] = z[ids[k]]
+        queue.push(o)
+      }
+    }
+    ids.forEach((_, k) => {
+      if (away[k] >= 0 && ww[k] < 1) ww[k] *= Math.max(0, Math.min(1, (away[k] * cell - KNOWN) / BLUR))
+    })
+  }
   const lock = new Uint8Array(N)
   for (const [i, o] of pin) {
     z[i] = o.s / o.n
@@ -317,25 +357,43 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
       if (!tied) for (const i of part) lock[i] = 1
     }
   }
-  for (let t = 0; t < 1500; t++) {
-    let most = 0
-    for (let q = 0; q < ids.length; q++) {
-      const k = t % 2 ? ids.length - 1 - q : q
-      const i = ids[k]
-      if (lock[i]) continue
-      let [a, b] = [ww[k] * was[i], ww[k]]
-      for (let e = 0; e < 4; e++) {
-        const j = nb[4 * k + e]
-        if (j < 0) continue
-        a += cw[4 * k + e] * z[j]
-        b += cw[4 * k + e]
+  // (되풀이 계산이 길어 필요한 칸만 이어 붙인 배열로)
+  {
+    const slot = new Int32Array(N).fill(-1)
+    ids.forEach((i, k) => (slot[i] = k))
+    const K = ids.length
+    const v = new Float64Array(K + 1)
+    for (let k = 0; k < K; k++) v[k] = z[ids[k]]
+    const free = ids.flatMap((i, k) => (lock[i] ? [] : [k]))
+    const M = free.length
+    const to = new Int32Array(M * 4).fill(K)
+    const c = new Float64Array(M * 4)
+    const base = new Float64Array(M)
+    free.forEach((k, q) => {
+      let sum = ww[k]
+      for (let e = 0; e < 4; e++) if (nb[4 * k + e] >= 0) sum += cw[4 * k + e]
+      if (!sum) return void (base[q] = v[k])
+      base[q] = (ww[k] * was[ids[k]]) / sum
+      for (let e = 0; e < 4; e++)
+        if (nb[4 * k + e] >= 0) {
+          to[4 * q + e] = slot[nb[4 * k + e]]
+          c[4 * q + e] = cw[4 * k + e] / sum
+        }
+    })
+    for (let t = 0; t < 2000; t++) {
+      let most = 0
+      for (let n = 0; n < M; n++) {
+        const q = t % 2 ? M - 1 - n : n
+        const f = 4 * q
+        const k = free[q]
+        const d = (base[q] + c[f] * v[to[f]] + c[f + 1] * v[to[f + 1]] + c[f + 2] * v[to[f + 2]] + c[f + 3] * v[to[f + 3]] - v[k]) * 1.93
+        v[k] += d
+        if (d > most) most = d
+        else if (-d > most) most = -d
       }
-      if (!b) continue
-      const v = z[i] + (a / b - z[i]) * 1.85
-      most = Math.max(most, Math.abs(v - z[i]))
-      z[i] = v
+      if (most < 0.0004) break
     }
-    if (most < 0.003) break
+    for (const k of free) z[ids[k]] = v[k]
   }
 
   // ── 위아래가 눈에 띄게 다른 옹벽만 남김
