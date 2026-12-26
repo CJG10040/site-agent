@@ -1387,7 +1387,16 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
           const p80 = zs[Math.min(zs.length - 1, Math.floor(zs.length * 0.8))]
           // 다리 위 길이 드나드는 곳을 알면 그 자리의 도로를 먼저 잇고, 나머지는 그렇게 정해진 상판과 1m 안에서 맞는 곳만 —
           // 뜬 다리 옆에 나란한 땅 위 도로에 상판이 끌려 내려가 물결쳤음 (2026-12-23 무진교)
-          const at0 = s.joins ? ring.filter((q) => s.joins!.some((j) => Math.hypot(j.x - q.x, j.y - q.y) < j.r + 3)) : []
+          // 드나드는 길 한가운데(가까운 셋의 가운데 값)보다 뚝 낮은 자리는 옹벽 밑의 옆길 (2026-12-26 유촌3교: 넓은 길의 폭 안에 옆길이 들어와 상판 모서리가 3m 내려앉았음)
+          const mids = (s.joins ?? []).map((j) => {
+            const near = ring.map((q) => ({ z: q.z, d: Math.hypot(j.x - q.x, j.y - q.y) })).filter((q) => q.d < j.r + 3).sort((a, b) => a.d - b.d)
+            return near.length ? near.slice(0, 3).map((q) => q.z).sort((a, b) => a - b)[Math.min(3, near.length) >> 1] : NaN
+          })
+          const enters = (q: { x: number; y: number; z: number }) => (j: DeckJoin, k: number) => {
+            const away = Math.hypot(j.x - q.x, j.y - q.y)
+            return away < j.r + 3 && !(q.z < mids[k] - 0.7 - 0.06 * away)
+          }
+          const at0 = s.joins ? ring.filter((q) => s.joins!.some(enters(q))) : []
           if (s.joins && conn.length + at0.length > 1) {
             conn.push(...at0)
             const est = deckZFn({ t: 'idw', conn: [...conn], wet: [] }, zAt)

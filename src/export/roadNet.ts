@@ -333,6 +333,10 @@ export function underPaths(
       // 밑길에 이어지는 조각(다리 자리 안에서 밑길과 겹치는 것)은 다리 위 길이 아님
       const mineIn = alongLine(net.lines[i], 1).filter(({ p }) => inside(p))
       if (under.has(i) || seen.some((pts) => mineIn.every(({ p }) => pts.some((q) => dist(p, q) < 1.5)))) continue
+      // 1:1,000과 1:5,000에 같은 밑길이 몇 m 어긋나 따로 있는 것도 (한쪽은 다리 위 길과 마디를 나눠 가져 엇갈림으로 안 보임 —
+      // 2026-12-26 유촌3교: 밑길이 드나드는 자리를 이어지는 곳으로 보아 상판 옆이 3m 내려앉았음)
+      const near = Math.min(5, Math.max(3, width(i) / 2))
+      if (mineIn.length > 3 * near && seen.some((pts) => mineIn.filter(({ p }) => pts.some((q) => dist(p, q) < near)).length > mineIn.length * 0.8)) continue
       any = true
       const seq = alongLine(net.chain(i, 3).pts, 1)
       for (let k = 0; k + 1 < seq.length; k++) if (inside(seq[k].p) !== inside(seq[k + 1].p)) mine.push({ x: seq[k].p[0], y: seq[k].p[1], r: width(i) / 2 + 2 })
