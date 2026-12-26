@@ -1715,6 +1715,7 @@ export async function buildSiteModel(
             ...(n.rails ?? []).flatMap((r) => linesOfGeom(r.geom).map((pts) => ({ pts, w: 4 }))),
           ],
           walls: n.walls.flatMap((w) => linesOfGeom(w.geom)),
+          contours: n.contours.flatMap((c) => linesOfGeom(c.geom).map((pts) => ({ pts, z: c.z }))),
           spots: n.spots.map((q) => ({ x: f([q.lon, q.lat])[0], y: f([q.lon, q.lat])[1], z: q.z - z0 })),
           zAt,
         }).filter((c) => c.secs.filter((q) => spanAt(q.c[0], q.c[1])).length < 4)

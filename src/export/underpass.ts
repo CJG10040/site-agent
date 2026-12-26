@@ -33,6 +33,7 @@ export interface UnderpassIn {
   lines: { pts: XY[]; w: number }[]
   /** 옹벽 선 */
   walls: XY[][]
+  contours: { pts: XY[]; z: number }[]
   spots: { x: number; y: number; z: number }[]
   zAt: ZFn
 }
@@ -204,7 +205,7 @@ const ease = (t: number) => {
 }
 
 /** 지하차도마다 트인 구간과 바닥 높이 */
-export function underpassCuts({ src, lines, walls, spots, zAt }: UnderpassIn): OpenCut[] {
+export function underpassCuts({ src, lines, walls, contours, spots, zAt }: UnderpassIn): OpenCut[] {
   const out: OpenCut[] = []
   for (const { polys, name } of pairUp(src)) {
     const S = sectionsOf(polys)
@@ -236,7 +237,24 @@ export function underpassCuts({ src, lines, walls, spots, zAt }: UnderpassIn): O
     }
     // 위를 가로지르는 길 → 덮인 구간
     const cover = new Uint8Array(N)
-    S.forEach((s, i) => (cover[i] = s.on ? 0 : 1))
+    for (let i = 0; i < N; i++) {
+      if (S[i].on) continue
+      let j = i
+      while (j + 1 < N && !S[j + 1].on) j++
+      // 8m 안의 틈은 도엽 경계에서 나뉜 것
+      if (j - i < 8) {
+        // (비스듬히 잘린 끝은 폭만큼 단면이 일그러짐)
+        const far = 4 + Math.round(w * 0.8)
+        const [p, q] = [Math.max(0, i - far), Math.min(N - 1, j + far)]
+        const [a, b] = [S[p], S[q]]
+        for (let k = p; k <= q; k++) {
+          const mix = (v: XY, u: XY): XY => move(v, sub(u, v), (k - p) / (q - p))
+          S[k] = { ...S[k], c: mix(a.c, b.c), l: mix(a.l, b.l), r: mix(a.r, b.r), on: true }
+        }
+      }
+      else cover.fill(1, i, j + 1)
+      i = j
+    }
     /** 가로지르는 선이 왼쪽 변·오른쪽 변에 닿은 자리 */
     const [left, right] = [new Uint8Array(N), new Uint8Array(N)]
     for (const l of lines)
@@ -300,6 +318,33 @@ export function underpassCuts({ src, lines, walls, spots, zAt }: UnderpassIn): O
         }
         i = j
       }
+    }
+    // 옹벽이 안 그려진 쪽의 어귀: 높이가 다른 등고선 둘이 3m 안에 겹쳐 길을 가로지르면 수직으로 떨어지는 곳
+    // (경사로라면 등고선 사이가 10m는 떨어짐) → 등고선이 변을 따라가는 쪽이 트인 구간, 반대쪽은 다음 덮개까지 덮임
+    const cuts: { i: number; z: number }[] = []
+    const hug = new Uint8Array(N)
+    for (const { pts, z } of contours) {
+      const hit: { i: number; d: number }[] = []
+      walk(pts, (p, dir) => {
+        const q = locate(p)
+        if (!q || Math.abs(q.d) > w * 0.6 + 1) return
+        const s = S[q.i]
+        const cos = Math.abs(dir[0] * s.dir[0] + dir[1] * s.dir[1])
+        if (cos > 0.85 && Math.abs(q.d) > w * 0.35) hug[q.i] = 1
+        if (cos < 0.5 && s.on) hit.push({ i: q.i, d: q.d })
+      })
+      for (const h of hit)
+        if (Math.abs(h.d) < 1 && [-1, 1].every((e) => hit.some((o) => o.d * e > w * 0.3 && Math.abs(o.i - h.i) < 6)) && !cuts.some((c) => c.z === z && Math.abs(c.i - h.i) < 2)) cuts.push({ i: h.i, z })
+    }
+    for (const c of cuts) {
+      if (cover[c.i] || !cuts.some((o) => o.z > c.z && Math.abs(o.i - c.i) <= 3)) continue
+      const beside = (e: number) => Array.from({ length: 15 }, (_, k) => hug[c.i + e * (k + 3)] ?? 0).reduce((t, v) => t + v, 0)
+      const [back, on] = [beside(-1), beside(1)]
+      if (Math.abs(on - back) < 5) continue
+      const e = on > back ? -1 : 1
+      let j = c.i
+      while (S[j] && !cover[j] && !(wall[j] && j !== c.i)) j += e
+      if (S[j] && cover[j]) cover.fill(1, Math.min(c.i, j), Math.max(c.i, j) + 1)
     }
     // 면이 옹벽 선보다 안쪽(1m쯤)이나 바깥에 그려진 도엽: 변을 옹벽 선으로 (사이에 빈 땅이 띠로 남지 않게)
     const [gl, gr] = gap.map((v) => (v.length > 20 ? mid(v) : 0))
