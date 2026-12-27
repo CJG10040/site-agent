@@ -67,7 +67,7 @@ export function deckJoints(dk: Deck, decks: Deck[], was: ZFn, onRoad: (x: number
         const max = near ? 3 : beside ? 0.3 : open ? 3 : 1
         // (바로 밖은 지형 칸이 다리 밑 낮은 땅과 섞임 → 확실한 끝은 3m 밖의 높이로)
         const s = aIn ? -1 : 1
-        const zw = sure(pout[0], pout[1]) ? Math.max(was(pout[0], pout[1]), was(x + nx * 3 * s, y + ny * 3 * s)) : was(pout[0], pout[1])
+        const zw = sure(pout[0], pout[1]) ? Math.max(was(pout[0], pout[1]), was(x + nx * 3 * s, y + ny * 3 * s), sure(x + nx * 6 * s, y + ny * 6 * s) ? was(x + nx * 6 * s, y + ny * 6 * s) : -Infinity) : was(pout[0], pout[1])
         if (Math.abs(zt - zw) > max) continue
         out.push({ x: pout[0], y: pout[1], z: zt, ...(end ? { end } : {}) })
       }
@@ -119,7 +119,7 @@ const GAP = 10
  * @param joints 길이 이어지는 자리(deckJoints), lid 파지 않았을 때의 땅(lidGround), now 지금 땅
  * @param onRoad 다리 위로 이어지는 도로 면, taken 이미 지도의 옹벽·석축이 선 자리
  */
-export function abutments(decks: Deck[], joints: Map<Deck, Joint[]>, lid: ZFn, now: ZFn, cell: number, onRoad: (x: number, y: number) => boolean, taken: (x: number, y: number) => boolean = () => false): WallRun[] {
+export function abutments(decks: Deck[], joints: Map<Deck, Joint[]>, lid: ZFn, now: ZFn, cell: number, onRoad: (x: number, y: number) => boolean, taken: (x: number, y: number) => boolean = () => false, /** 높이를 확실히 푼 넓은 본선 — 밑길이 그 밑에 묻혀 있어도 어귀가 아님 */ solid: (x: number, y: number) => boolean = () => false): WallRun[] {
   const out: WallRun[] = []
   const bridges = decks.filter((d) => d.kind === 'bridge')
   for (const dk of bridges) {
@@ -161,7 +161,7 @@ export function abutments(decks: Deck[], joints: Map<Deck, Joint[]>, lid: ZFn, n
         }
         // (옆 상판과 맞닿은 변과 이미 벽이 있는 자리는 뺌)
         // 밑길 어귀: 바로 밖이 밑길이고 한 칸 밖 땅도 낮으면 둑이 아님 — 교대를 세우면 어귀의 길이 상판 높이로 솟았음 (2026-12-27 광천교·남원IC교)
-        const mouth = byUnder(dk, o[0], o[1], 0) && hi - now(far[0], far[1]) > 1.2
+        const mouth = !solid(o[0], o[1]) && byUnder(dk, o[0], o[1], 0) && hi - now(far[0], far[1]) > 1.2
         const free0 = !mouth && Number.isFinite(lo) && !taken(p[0], p[1]) && !bridges.some((b) => b !== dk && deckAt([b], o[0], o[1]))
         const ok = free0 && (joined || road) && hi - lo > MIN
         return { top: at(0.02), foot: at(0.02 + FACE), hi, lo, up: n, ok, free: free0 }

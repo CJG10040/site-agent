@@ -1755,7 +1755,12 @@ export async function buildSiteModel(
   const onWalk = insideOf((n?.walks ?? []).flatMap((g) => polysOf(g, f)))
   for (const dk of spans0) for (const u of dk.under ?? []) if (!u.walk && u.pts.length > 2) u.side = splitLanes(u.pts, u.w / 2, (x, y) => deckAt(spans0, x, y)?.zTop(x, y) ?? null, rawZ, onRoad, onWalk)
   // 밑길은 다리 끝 이음에 끌려 올라가지 않게 마지막에 고름
-  const joinUp = (of: Deck[]) => (sg ? bridgeJoins(sg, decks, of, X0, Y0, z0, rawZ, onRoad, waterAt, shaped?.stepped, (x, y) => !!banked?.ends.some(([a, b]) => segDist(x, y, a, b) < 1.5)) : new Map<Deck, Joint[]>())
+  /** 다리 위 길에 이어지는 것이 확실한 자리: 옹벽 사이 둑길의 끝, 옆 다리에 바로 붙은 넓은 본선 */
+  // (상판 가장자리의 칸은 상판과 본선에 걸쳐 있음 → 바로 옆 칸까지)
+  const onTrunk = (x: number, y: number) =>
+    !!grid && trunk.size > 0 && [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => trunk.has((Math.floor((grid.y0 - y - Y0) / grid.cell) + b) * grid.nx + Math.floor((x + X0 - grid.x0) / grid.cell) + a))
+  const sureAt = (x: number, y: number) => !!banked?.ends.some(([a, b]) => segDist(x, y, a, b) < 1.5) || onTrunk(x, y)
+  const joinUp = (of: Deck[]) => (sg ? bridgeJoins(sg, decks, of, X0, Y0, z0, rawZ, onRoad, waterAt, shaped?.stepped, sureAt) : new Map<Deck, Joint[]>())
   const joints = joinUp(decks)
   /** 지금 땅에서 파낼 지하차도 (다리 밑길로 이미 판 것은 뺌) */
   const spanAt = insideOf(decks.filter((dk) => dk.kind === 'bridge').flatMap((dk) => dk.polys))
@@ -1970,7 +1975,7 @@ export async function buildSiteModel(
         const t = Math.max(0, Math.min(1, ((x - a[0]) * sx + (y - a[1]) * sy) / (sx * sx + sy * sy || 1)))
         return Math.abs(a[0] + sx * t - x) < 0.6 && Math.abs(a[1] + sy * t - y) < 0.6
       })
-    runs.push(...abutments(decks, joints, lidAt, zAt, terrain.cell, onRoad, byWall))
+    runs.push(...abutments(decks, joints, lidAt, zAt, terrain.cell, onRoad, byWall, onTrunk))
     stitchRuns(runs, terrain.cell, (a, b) => own.some((l) => l.pts.some((q, i) => i > 0 && Math.abs(q[0] - a[0]) + Math.abs(q[1] - a[1]) < 400 && hits(a, b, l.pts[i - 1], q))))
   }
   if (terrain) runs.push(...pitRuns)
