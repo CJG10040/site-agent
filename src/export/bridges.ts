@@ -1464,7 +1464,18 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
       // 다리 위 길이 드나드는 곳을 알면 그 방향이 건너는 방향 (2026-12-26 유덕교: 41×39m 다리 밑으로 넓은 길이 지나 교각·난간이 90° 돌아갔음)
       const over = overDir(s.joins ?? [])
       const turn = over ? Math.abs(over[0] * v[0] + over[1] * v[1]) > Math.abs(over[0] * u[0] + over[1] * u[1]) + 0.2 : ends(v, u, W, L) > ends(u, v, L, W)
-      if (W > STUBBY * L && turn) {
+      // 넓은 길 밑을 좁은 길이 지나는 짧은 다리(통로)는 밑길 쪽으로 길쭉함: 위 길이 짧은 쪽을 건너고 밑길이 긴 쪽을 따라가면 돌림
+      // (2026-12-27 남원IC교 30×14m: 축이 밑길을 따라가, 밑길 어귀를 다리 끝의 둑으로 보아 막았음)
+      const passage =
+        !!over &&
+        Math.abs(over[0] * v[0] + over[1] * v[1]) > 0.8 &&
+        !!s.under?.some((q) => {
+          const seg = q.walk ? [] : q.pts.filter(([x, y]) => s.polys.some((p) => inPoly([x, y], p)))
+          const [a, b] = [seg[0], seg[seg.length - 1]]
+          const l = seg.length > 1 ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0
+          return l > L && Math.abs((b[0] - a[0]) * u[0] + (b[1] - a[1]) * u[1]) / l > 0.8
+        })
+      if ((W > STUBBY * L || passage) && turn) {
         // 새 u = 옛 v, 새 v = 새 u를 왼쪽으로 90° 돌린 것 = -옛 u
         ;[u, v] = [v, [-u[0], -u[1]] as XY]
         ;[L, W] = [W, L]
@@ -2113,8 +2124,9 @@ function crossing(a: XY, b: XY, c: XY, d: XY): boolean {
  * 담장·가드레일·방호시설 선을 상판 위 조각(deck = 상판 번호)과 땅 조각으로 나눔 (2026-12-23 사용자: 다리 위 가드레일이 하천 바닥에 섬).
  *  - 상판을 따라가는 토막은 그 상판 위, 가로지르거나 밑길을 따라가는 토막은 밑 땅
  *  - 상판 난간과 겹치는 토막은 뺌 (난간은 상판이 이미 세움)
+ * @param tall 난간보다 높은 것(방음벽) — 상판 난간과 겹쳐도 빼지 않음
  */
-export function railPieces(decks: Deck[], pts: XY[]): { pts: XY[]; deck?: number }[] {
+export function railPieces(decks: Deck[], pts: XY[], tall = false): { pts: XY[]; deck?: number }[] {
   const box = (d: Deck) => pts.some((q, i) => {
     const o = pts[Math.min(i + 1, pts.length - 1)]
     const [x0, y0, x1, y1] = d.bbox
@@ -2164,13 +2176,13 @@ export function railPieces(decks: Deck[], pts: XY[]): { pts: XY[]; deck?: number
       if (cos > 0.75 && all > 2 && inn > all / 2 && !alongUnder([d], seq.slice(i, j + 1).map((q) => q.p)))
         for (let k = i; k < j; k++) if (!on[k] || on[k]!.cos < cos) on[k] = { deck: di, cos, twin: twin[k - i] }
       // 상판 모서리에 한두 걸음 걸친 토막은 비움 (땅에 두면 벽을 타고 내려감)
-      if (all <= 3 && inn > 0 && all < sumLen - 0.5) for (let k = i; k < j; k++) if (!on[k]) on[k] = { deck: di, cos: 0, twin: true }
+      if (!tall && all <= 3 && inn > 0 && all < sumLen - 0.5) for (let k = i; k < j; k++) if (!on[k]) on[k] = { deck: di, cos: 0, twin: true }
       i = j
     }
   }
   // 상판 옆 변에서 몇 m 밖에 그려진 다리 난간 (2026-12-27 유덕교: 난간 선이 상판 밖 1m라 땅에 떨어져 밑 도로를 가로막았음).
   // 밑길을 가로지르거나 상판을 거의 다 따라가면 땅 위의 울타리일 수 없음
-  for (const di of near) {
+  for (const di of tall ? [] : near) {
     const d = decks[di]
     const by = (r: number) => ({ mid, dir }: (typeof seg)[number]) =>
       d.railSegs.some(([a, b]) => {

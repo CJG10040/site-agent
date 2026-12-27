@@ -158,7 +158,9 @@ export function abutments(decks: Deck[], joints: Map<Deck, Joint[]>, lid: ZFn, n
           if (inside(q)) lo = Math.min(lo, now(q[0], q[1]))
         }
         // (옆 상판과 맞닿은 변과 이미 벽이 있는 자리는 뺌)
-        const ok = (joined || road) && Number.isFinite(lo) && hi - lo > MIN && !taken(p[0], p[1]) && !bridges.some((b) => b !== dk && deckAt([b], o[0], o[1]))
+        // 밑길 어귀: 바로 밖이 밑길이고 한 칸 밖 땅도 낮으면 둑이 아님 — 교대를 세우면 어귀의 길이 상판 높이로 솟았음 (2026-12-27 광천교·남원IC교)
+        const mouth = byUnder(dk, o[0], o[1], 0) && hi - now(far[0], far[1]) > 1.2
+        const ok = !mouth && (joined || road) && Number.isFinite(lo) && hi - lo > MIN && !taken(p[0], p[1]) && !bridges.some((b) => b !== dk && deckAt([b], o[0], o[1]))
         return { top: at(0.02), foot: at(0.02 + FACE), hi, lo, up: n, ok }
       })
       const n = seg.length

@@ -261,12 +261,14 @@ export function wallRuns(walls: WallLine[], zAt: (x: number, y: number) => numbe
 
 /** 교대 끝과 옹벽 끝을 이을 거리 (m) */
 const TIE = 3.5
+/** 교대를 곧게 늘이면 만나는 옹벽까지 (m): 다리 옆 몇 m 밖에 선 날개벽 */
+const WING = 12
 
 /**
  * 다리 교대와 둑 옹벽을 모서리에서 이음 (runs를 바로 고침).
  * 지도의 옹벽은 상판 모서리에서 1m쯤 떨어져 끝나, 그 틈의 땅이 위에서 아래까지 비탈로 흘러내렸음 (2026-12-27 유덕교 네 귀퉁이의 세모난 흙)
  */
-export function stitchRuns(runs: WallRun[], cell: number): void {
+export function stitchRuns(runs: WallRun[], cell: number, bars: (a: XY, b: XY) => boolean = () => false): void {
   type End = { w: WallRun; e: 0 | 1 }
   const tip = ({ w, e }: End) => (e ? w.top.length - 1 : 0)
   const meet = (a: XY, da: XY, b: XY, db: XY): XY | null => {
@@ -287,30 +289,39 @@ export function stitchRuns(runs: WallRun[], cell: number): void {
     const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
     return [(b[0] - a[0]) / L, (b[1] - a[1]) / L]
   }
-  const ends = runs.flatMap((w): End[] => (w.sort === 'levee' || w.top.length < 2 ? [] : [{ w, e: 0 }, { w, e: 1 }]))
+  const long = (w: WallRun) => w.top.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - w.top[i][0], q[1] - w.top[i][1]), 0)
+  // (몇 m짜리 짧은 벽은 물가 계단·화단 등이라 둑이 아님)
+  const ends = runs.flatMap((w): End[] => (w.sort === 'levee' || w.top.length < 2 || (w.kind !== '교대' && long(w) < 8) ? [] : [{ w, e: 0 }, { w, e: 1 }]))
   for (const a of ends) {
     if (a.w.kind !== '교대' || a.w.tied?.[a.e]) continue
     const pa = a.w.top[tip(a)]
-    let [best, b]: [number, End | null] = [TIE, null]
+    const go = out(a.w.top, a.e)
+    let [best, b]: [number, End | null] = [WING, null]
     for (const q of ends) {
       if (q.w === a.w || q.w.kind === '교대' || q.w.tied?.[q.e]) continue
       const p = q.w.top[tip(q)]
       const d = Math.hypot(p[0] - pa[0], p[1] - pa[1])
+      if (d > TIE && ((p[0] - pa[0]) * go[0] + (p[1] - pa[1]) * go[1]) / d < 0.75) continue
+      // (늘인 벽이 길을 막으면 안 됨 — 옆 다리로 드나드는 길, 효덕교)
+      if (d > TIE && d < best && bars(pa, p)) continue
       if (d < best) [best, b] = [d, q]
     }
     if (!b) continue
     const pb = b.w.top[tip(b)]
+    // 몇 m 떨어진 날개벽: 교대를 그 옹벽 끝까지 늘임
+    const link = best > TIE
     // 교대 윗선의 끝은 둑과 다리 밑 바닥이 섞인 높이라, 안쪽의 제 높이로
     const hi = b.w.hi[tip(b)]
     const run = a.w.top.map((q) => Math.hypot(q[0] - pa[0], q[1] - pa[1]))
     const solid = Math.max(...a.w.hi.filter((_, i) => run[i] < cell * 2.5 + 1))
     if (Math.abs(solid - hi) > 1.2) continue
     const [da, db] = [out(a.w.top, a.e), out(b.w.top, b.e)]
-    const far = (q: XY | null) => !q || Math.hypot(q[0] - pa[0], q[1] - pa[1]) > TIE || Math.hypot(q[0] - pb[0], q[1] - pb[1]) > TIE
+    const far = (q: XY | null) =>
+      link || !q || Math.hypot(q[0] - pa[0], q[1] - pa[1]) > TIE || Math.hypot(q[0] - pb[0], q[1] - pb[1]) > TIE
     let T = meet(pa, da, pb, db)
     if (!T || far(T)) T = pb
-    let F = meet(a.w.foot[tip(a)], da, b.w.foot[tip(b)], db)
     const fb = b.w.foot[tip(b)]
+    let F = link ? fb : meet(a.w.foot[tip(a)], da, fb, db)
     if (!F || Math.hypot(F[0] - T[0], F[1] - T[1]) > 2) F = [T[0] + fb[0] - pb[0], T[1] + fb[1] - pb[1]]
     a.w.hi = a.w.hi.map((v, i) => (run[i] < cell * 1.6 ? Math.max(v, Math.min(solid, hi + 0.1)) : v))
     const lo = Math.min(a.w.lo[tip(a)], b.w.lo[tip(b)])

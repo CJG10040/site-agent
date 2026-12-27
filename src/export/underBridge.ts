@@ -377,6 +377,46 @@ function trimRides(u: UnderRoad, dk: Deck, bridges: Deck[]): void {
   if (u.side) u.side = [u.side[0].slice(from, to + 1), u.side[1].slice(from, to + 1)]
 }
 
+/** 상판 둘레의 땅을 의심하는 거리 (m): 교대·옹벽에 붙은 등고선이 삼각망으로 밑길까지 끌려 와, 밑길이 다리 쪽으로 솟음 */
+const HAZE = 25
+/** 그 너머 이만큼에서 밑길의 높이와 기울기를 잼 (m) */
+const CLEAN = 20
+
+/**
+ * 밑길의 미더운 높이: 다리에서 25m 밖 두 토막의 높이와 기울기로 이은 것보다 높은 자리는 다리 둑이 섞인 것 → 그 선까지 낮춤.
+ * (2026-12-27 사용자 "다리와 지형이 헷갈려하는 경우가 많은 것 같아") 낮은 자리(지하차도처럼 꺼지는 길)와 밑길 위 표고점은 그대로 믿음
+ * @param h 길을 따라 1m마다의 땅, a·b 상판 밑의 처음·끝 번호, low 밑길 위 표고점 (번호와 높이)
+ */
+export function clearHaze(h: number[], a: number, b: number, low: { i: number; z: number }[] = []): number[] {
+  const n = h.length
+  /** 다리 밖 [d0, d1] m 토막의 가운데 자리·높이·다리 쪽으로 가는 기울기 */
+  const side = (at: number, dir: 1 | -1) => {
+    const room = dir < 0 ? at : n - 1 - at
+    const d1 = Math.min(room, HAZE + CLEAN)
+    const d0 = Math.min(HAZE, d1 - 8)
+    if (d0 < 10) return null
+    const q = Array.from({ length: Math.floor(d1 - d0) + 1 }, (_, k) => h[at + dir * Math.round(d0 + k)])
+    const mid = [...q].sort((x, y) => x - y)[q.length >> 1]
+    const g = (q[0] - q[q.length - 1]) / Math.max(1, q.length - 1)
+    return { i: at + dir * ((d0 + d1) / 2), z: mid, g: Math.max(-0.06, Math.min(0.06, g)), from: at + dir * d0 }
+  }
+  const [p, q] = [side(a, -1), side(b, 1)]
+  if (!p && !q) return h
+  const [i0, i1] = [p ? p.from : 0, q ? q.from : n - 1]
+  return h.map((v, i) => {
+    if (i < i0 || i > i1) return v
+    const left = p ? p.z + p.g * (i - p.i) : Infinity
+    const right = q ? q.z + q.g * (q.i - i) : Infinity
+    // 양쪽을 곧게 이은 선, 고갯마루면 두 비탈이 만나는 데까지
+    const line = p && q ? p.z + ((q.z - p.z) * (i - p.i)) / (q.i - p.i) : (p ?? q)!.z
+    let top = Math.max(line, Math.min(left, right)) + 0.1
+    for (const s of low) top = Math.max(top, s.z - 0.05 * Math.abs(i - s.i))
+    // (끝에서는 원래 땅과 서서히 만남)
+    const ease = Math.min(1, Math.min(p ? i - i0 : Infinity, q ? i1 - i : Infinity) / 8)
+    return v > top ? v - (v - top) * ease : v
+  })
+}
+
 /** 밑길을 따라 땅을 고름: 다리 밑은 양쪽 땅을 곧게 잇되 상판 밑에 지나다닐 높이를 비우고, 밖은 10%로 원래 땅까지 (sg를 바로 고침, 해발 높이) */
 export function underGround(
   sg: TerrainGrid,
@@ -392,6 +432,8 @@ export function underGround(
   berm: (x: number, y: number) => boolean = () => false,
   /** 위아래 도로를 나누는 옹벽이 두 점 사이에 있는지 (bankRoads.ts) — 옹벽 너머 길은 밑길을 따라 낮추지 않음 */
   apart: (a: XY, b: XY) => boolean = () => false,
+  /** 도로 위 표고점 (모형 높이) */
+  spots: { x: number; y: number; z: number }[] = [],
 ): void {
   // 밑길이 나란한 다리 여럿 밑을 지날 수 있어, 덮는 다리를 모두 봄
   const bridges = decks.filter((q) => q.kind === 'bridge')
@@ -415,9 +457,24 @@ export function underGround(
     for (let i = ceil.length - 2; i >= 0; i--) ceil[i] = Math.min(ceil[i], ceil[i + 1] + DIP)
     // 다리 밖 30m까지만 고르고, 더 멀리는 아직 땅을 낮춰야 하는 데까지만 (이미 낮은 길은 먼 땅을 건드리지 않게 — 무진교)
     const mine = u.pts.map((p) => holds(dk.polys, p))
-    const low = (i: number) => ceil[i] < zAt(u.pts[i][0], u.pts[i][1])
-    let from = Math.max(0, mine.indexOf(true) - NEAR)
-    let to = Math.min(u.pts.length - 1, mine.lastIndexOf(true) + NEAR)
+    const land = u.pts.map(([x, y]) => zAt(x, y))
+    const [in0, in1] = [mine.indexOf(true), mine.lastIndexOf(true)]
+    const clean =
+      u.walk || in0 < 0
+        ? land
+        : clearHaze(
+            land,
+            in0,
+            in1,
+            spots.flatMap((s) => {
+              const { d, i } = nearPath(u.pts, s.x, s.y)
+              const lid = cover(s.x, s.y)
+              return d < u.w / 2 + 2 && s.z < dk.zTop(...u.pts[Math.max(in0, Math.min(in1, i))]) - 2.5 && (!lid || s.z < lid.zTop(s.x, s.y) - 2.5) ? [{ i, z: s.z }] : []
+            }),
+          )
+    const low = (i: number) => ceil[i] < clean[i]
+    let from = Math.max(0, in0 - NEAR)
+    let to = Math.min(u.pts.length - 1, in1 + NEAR)
     // (낮춘 데서 원래 땅으로 넘어갈 10m 더)
     if (low(from)) {
       while (from > 0 && low(from)) from--
@@ -454,7 +511,7 @@ export function underGround(
     const next = pts.map(([x, y]) => beside(x, y))
     /** 밑 차도를 따라가는 보도 */
     const along = pts.filter((_, i) => mineAt(i) && Number.isFinite(next[i])).length > inside.length * 0.6
-    const was = pts.map(([x, y], i) => (along && Number.isFinite(next[i]) ? next[i] : zAt(x, y)))
+    const was = pts.map(([x, y], i) => (along && Number.isFinite(next[i]) ? next[i] : (clean[from + i] ?? zAt(x, y))))
     const z = [...was]
     const under = [...inn]
     for (let i = 0; i < n; i++) {

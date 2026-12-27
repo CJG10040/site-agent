@@ -278,7 +278,7 @@ export function underPaths(
       return alongLine(l, 1).some(({ p }) => inside(p)) ? [i] : []
     })
     if (!cand.length) return
-    const info = new Map<number, { pts: XY[]; len: number; wet: number; through: boolean; out: number }>()
+    const info = new Map<number, { pts: XY[]; len: number; wet: number; through: boolean; out: number; far: number }>()
     const look = (i: number) => {
       const had = info.get(i)
       if (had) return had
@@ -286,10 +286,12 @@ export function underPaths(
       const seq = alongLine(pts, 1)
       const inn = seq.map(({ p }) => inside(p))
       const outs: number[] = []
+      const fars: number[] = []
       for (let k = 0; k + 1 < seq.length; k++)
         if (inn[k] !== inn[k + 1]) {
-          const q = seq[inn[k] ? Math.min(seq.length - 1, k + 6) : Math.max(0, k - 5)].p
-          outs.push(ground(q[0], q[1]))
+          const at = (d: number) => seq[inn[k] ? Math.min(seq.length - 1, k + d) : Math.max(0, k + 1 - d)].p
+          outs.push(ground(...at(6)))
+          fars.push(ground(...at(20)))
         }
       const it = {
         pts,
@@ -298,6 +300,7 @@ export function underPaths(
         /** 다리 자리를 지나 양쪽으로 나감 */
         through: outs.length === 2 && !inn[0] && !inn[inn.length - 1],
         out: outs.length ? outs.reduce((a, b) => a + b, 0) / outs.length : NaN,
+        far: fars.length ? fars.reduce((a, b) => a + b, 0) / fars.length : NaN,
       }
       info.set(i, it)
       return it
@@ -310,7 +313,10 @@ export function underPaths(
         if (!x) {
           // 지도가 입체교차를 네거리처럼 한 마디로 이어 둔 곳 (2026-12-26 여수 제2산단IC1교): 두 길이 다리 자리를 곧게 지나가고
           // 바깥 땅 높이가 2.5m 넘게 다르면 낮은 쪽이 밑길
-          if (wetOnly || !A.through || !B.through || !(Math.abs(A.out - B.out) > 2.5)) continue
+          // (다리 바로 옆은 둑의 등고선에 끌려 밑길도 높게 재임 — 20m 밖에서 뚜렷이 갈려도 밑길. 2026-12-27 남원IC교: 밑길이 상판에 막혀 있었음)
+          const [d6, d20] = [A.out - B.out, A.far - B.far]
+          const apart = Math.abs(d6) > 2.5 || (!A.wet && !B.wet && Math.abs(d20) > 2.5 && Math.sign(d6) === Math.sign(d20) && Math.abs(d6) > 0.8)
+          if (wetOnly || !A.through || !B.through || !apart) continue
           const y = crossing(A.pts, B.pts)
           const node = (l: XY[]) => !!y && Math.min(dist(l[0], y), dist(l[l.length - 1], y)) < NODE * 1.5
           if (y && inside(y) && (node(net.lines[cand[a]]) || node(net.lines[cand[b]]))) {
