@@ -27,7 +27,7 @@ import { cutBanks } from './deckBanks'
 import { contourWalls } from './contourWalls'
 import { offDeckTops } from './deckSpots'
 import { wallSider } from './wallSide'
-import { clearRoads } from './fenceGaps'
+import { clearRoads, clearWide } from './fenceGaps'
 import { aimLamps, type LampSpot } from './lampAim'
 import { levelApproaches, rampWalls } from './approach'
 import { belowAtFn, buildDecks, deckAt, inPoly as polyHas, lineZ, markZ, nextTo, railPieces, roadAtFn, type Deck, type DeckSrc, type UnderRoad } from './bridges'
@@ -1897,9 +1897,11 @@ export async function buildSiteModel(
   // 벽 아래 차도에서 벽면을 멈춤 — 머리 위로 지나가는 다리·고가의 도로는 아님
   const overBoxes = deckSrc.filter((b) => b.deck !== 'underpass').flatMap((b) => b.polys).map((p) => ({ p, b: bboxOf(p.outer) }))
   const underDeck = (x: number, y: number) => overBoxes.some(({ p, b }) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && polyHas([x, y], p))
+  // (둑길 옹벽이 교대 자리를 막은 곳의 아래쪽은 상판 밑의 파낸 바닥 — 상판 높이로 재면 교대 앞에 흙더미가 남음, 유촌교 네거리)
   // 상판 가장자리를 따라가는 벽(1.2m 안)은 파기 전 땅으로 재야 윗선이 도로 높이에 맞음 (멀리 있는 벽은 파낸 뒤 땅 그대로)
   const spanEdge = decks.filter((dk) => dk.kind === 'bridge')
-  const wallAt = lidAt === zAt ? wasAt : (x: number, y: number) => (spanEdge.some((dk) => nearDeck(dk, x, y, 1.2)) ? lidAt(x, y) : wasAt(x, y))
+  const capped = spanEdge.filter((dk) => trimmed.banks.some((b) => b.outer.some(([x, y]) => nearDeck(dk, x, y, 0.5))))
+  const wallAt = lidAt === zAt ? wasAt : (x: number, y: number) => (spanEdge.some((dk) => nearDeck(dk, x, y, 1.2)) && !deckAt(capped, x, y) ? lidAt(x, y) : wasAt(x, y))
   const runs = terrain ? wallRuns(walls, wallAt, terrain.cell, (x, y) => onRoad(x, y) && !underDeck(x, y), pinned, mapSpots, { on: wetOn, at: waterAt }) : []
   // 다리 끝의 교대: 상판 가장자리에서 땅을 꺾어 밖은 도로 높이, 안은 파낸 바닥 (지도의 벽이 이미 선 자리는 그 벽으로)
   if (terrain && lidUp) {
@@ -2455,12 +2457,14 @@ export async function buildSiteModel(
   // 다리 난간과 4m 넘게 나란한(1m 안) 담장은 그 난간 — 상판에 이미 있으므로 또 세우지 않음 (방음벽은 높아서 둠)
   const deckRails = roadDirs(decks.flatMap((dk) => dk.railSegs))
   const byRail = (x: number, y: number) => !!deckRails.near(x, y, 1)
+  const offWide = clearWide(own)
   const fences: SiteModel['fences'] = !n
     ? []
     : n.fences.flatMap((w) => {
         const guard = /가드|레일/.test(w.kind) && barriers.length > 0
         return linesOfGeom(w.geom)
           .flatMap((l) => clipLine(l, half))
+          .flatMap((l) => (/가드|레일|소음|방음|분리/.test(w.kind) ? [l] : offWide(l)))
           .flatMap((l) => (guard ? keepLine(l, 1, (x, y) => !barrierAt.near(x, y, 0.7)) : [l]))
           .flatMap((l) => (decks.length && !/소음|방음/.test(w.kind) ? dropRuns(l, byRail, 4) : [l]))
           .flatMap((l) => railPieces(decks, l, /소음|방음/.test(w.kind)))

@@ -11,6 +11,61 @@ const LONG = 90
 /** 선이 길 가장자리 가까이에서 끝나면 건너편까지 닿은 것으로 (m) */
 const RIM = 2.5
 
+/** 이만큼 넓은 길을 가로지르면 어디서 끝나든 비움 (m) */
+const WIDE = 10
+/**
+ * 담장·울타리(가드레일 말고)가 넓은 찻길의 중심선을 가로지르는 토막을 그 길 폭만큼 비움.
+ * 본선 밑을 비스듬히 지나는 강변길의 울타리는 길에서 시작해 길에서 끝나, 한쪽 끝에서 다른 쪽 끝까지인지로는 못 가림 (2026-12-27 무진교 서쪽 끝: 본선 한가운데 갈색 울타리)
+ */
+export function clearWide(lanes: { pts: XY[]; w: number }[]): (pts: XY[]) => XY[][] {
+  const wide = lanes.filter((l) => l.w >= WIDE)
+  return (pts) => {
+    const cut: [number, number][] = []
+    let s = 0
+    const at = [0]
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]]
+      const [rx, ry] = [b[0] - a[0], b[1] - a[1]]
+      const L = Math.hypot(rx, ry)
+      for (const l of wide)
+        for (let k = 1; k < l.pts.length; k++) {
+          const [c, d] = [l.pts[k - 1], l.pts[k]]
+          if (Math.max(c[0], d[0]) < Math.min(a[0], b[0]) || Math.min(c[0], d[0]) > Math.max(a[0], b[0]) || Math.max(c[1], d[1]) < Math.min(a[1], b[1]) || Math.min(c[1], d[1]) > Math.max(a[1], b[1])) continue
+          const [qx, qy] = [d[0] - c[0], d[1] - c[1]]
+          const M = Math.hypot(qx, qy)
+          const den = rx * qy - ry * qx
+          const sin = Math.abs(den) / (L * M || 1)
+          if (sin < 0.35) continue
+          const t = ((c[0] - a[0]) * qy - (c[1] - a[1]) * qx) / den
+          const u = ((c[0] - a[0]) * ry - (c[1] - a[1]) * rx) / den
+          if (t < 0 || t > 1 || u < 0 || u > 1) continue
+          const half = (l.w / 2 + 1) / sin
+          cut.push([s + t * L - half, s + t * L + half])
+        }
+      s += L
+      at.push(s)
+    }
+    if (!cut.length) return [pts]
+    cut.sort((p, q) => p[0] - q[0])
+    const point = (v: number): XY => {
+      const i = Math.max(1, at.findIndex((q) => q >= v))
+      const t = (v - at[i - 1]) / (at[i] - at[i - 1] || 1)
+      return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t]
+    }
+    const out: XY[][] = []
+    const keep = (from: number, to: number) => {
+      if (to - from > 1) out.push([point(from), ...pts.filter((_, i) => at[i] > from + 1e-6 && at[i] < to - 1e-6), point(to)])
+    }
+    let from = 0
+    for (const [p, q] of cut) {
+      keep(from, Math.min(p, s))
+      from = Math.max(from, q)
+    }
+    keep(from, s)
+    return out
+  }
+}
+
 /**
  * @param lanes 차도 중심선
  * @param paved 차도 면인지

@@ -473,14 +473,18 @@ export function underGround(
             }),
           )
     const low = (i: number) => ceil[i] < clean[i]
-    let from = Math.max(0, in0 - NEAR)
-    let to = Math.min(u.pts.length - 1, in1 + NEAR)
+    // 다리 끝 변(위 길이 드나드는 변)으로 나가고 다리 밖에서도 위 길 높이가 계속되면 밑길은 그 밑에 묻혀 있음 (지도의 다리 면이 실제보다 짧음) → 다리 가장자리에서 멈춤.
+    // 그대로 파면 본선 가장자리가 1m씩 패였음 (2026-12-27 무진교 서쪽 끝)
+    const buried = (e: number, dir: 1 | -1) => !u.walk && e >= 0 && !!u.pts[e + dir * 4] && beyondEnd(dk, ...u.pts[e + dir * 4]) && [4, 12, 20].every((d) => clean[e + dir * d] !== undefined && Math.abs(clean[e + dir * d] - dk.zTop(...u.pts[e])) < 1.5 && onRoad(...u.pts[e + dir * d]))
+    const [stop0, stop1] = [buried(in0, -1), buried(in1, 1)]
+    let from = stop0 ? in0 : Math.max(0, in0 - NEAR)
+    let to = stop1 ? in1 : Math.min(u.pts.length - 1, in1 + NEAR)
     // (낮춘 데서 원래 땅으로 넘어갈 10m 더)
-    if (low(from)) {
+    if (!stop0 && low(from)) {
       while (from > 0 && low(from)) from--
       from = Math.max(0, from - 10)
     }
-    if (low(to)) {
+    if (!stop1 && low(to)) {
       while (to < u.pts.length - 1 && low(to)) to++
       to = Math.min(u.pts.length - 1, to + 10)
     }
