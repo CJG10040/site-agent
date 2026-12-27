@@ -23,6 +23,7 @@ import { crossingPairs, inPoly, layersOf, type Poly, type XY } from './deckLevel
 import { pickDeckSpots, seamHeight, type ZPt } from './deckSpots'
 import { cut } from './drape'
 import { alongLine, deckGaps, openRun, roadNet, type DeckJoin } from './roadNet'
+import { rampGrade } from './roadSlopes'
 
 export { inPoly }
 
@@ -1281,6 +1282,29 @@ function besideUnder(u: UnderRoad, x: number, y: number, out: XY): boolean {
 /**
  * @param zAt 다듬은 땅 높이 (도로는 매끈한 면)
  */
+/** 옆 다리의 노면 점으로 볼 가장자리 폭 (m) — 정밀도로지도 노면 높이는 5m 칸 평균이라 이만큼 번짐 */
+const LEAK = 3.5
+/**
+ * 위층 노면 점이 이 다리의 것인지. 나란히 붙은 옆 다리의 점 몇 개가 옆 변에 걸친 것뿐이면 버리고 이 다리의 노면 점을 씀
+ * (2026-12-27 무진교 양옆 경사로: 본선 점 4~6개 때문에 제 노면 300점을 버려, 2~3% 경사로가 끝 40m에서 14%로 떨어졌음)
+ */
+export function ownSurface<T extends { x: number; y: number }>(upper: T[], own: T[], polys: Poly[], u: XY): T[] {
+  if (!upper.length || upper.length > own.length * 0.1) return upper
+  const beside = upper.filter((p) =>
+    polys.some(({ outer: o }) =>
+      o.some((a, i) => {
+        const b = o[(i + 1) % o.length]
+        const [sx, sy] = [b[0] - a[0], b[1] - a[1]]
+        const M = Math.hypot(sx, sy) || 1
+        if (Math.abs(sx * u[0] + sy * u[1]) / M < 0.8) return false
+        const t = Math.max(0, Math.min(1, ((p.x - a[0]) * sx + (p.y - a[1]) * sy) / (M * M)))
+        return Math.hypot(a[0] + sx * t - p.x, a[1] + sy * t - p.y) < LEAK
+      }),
+    ),
+  )
+  return beside.length === upper.length ? [] : upper
+}
+
 export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number, opts: DeckOpts = {}): Deck[] {
   const dm: DeckDims = opts.dims ?? DEFAULT_DIMS
   const out: Deck[] = []
@@ -1524,8 +1548,9 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
       //  - 물 위 여유: 상판 안에서 물 위인 점마다 물 높이 + 0.3m + 두께(상판 밑이 물에서 0.3m), 물에서 멀어지면 8%로 낮아짐 — 둘 중 높은 값
       const conn: { x: number; y: number; z: number }[] = []
       // 상판 위 실측: 위 층(고가·다리 위) 노면 높이가 있으면 그것, 없으면 한 층뿐인 노면 높이 (밑으로 길이 지나면 아래 층이라 쓰면 안 됨)
-      const upper = (opts.hdDeck ?? []).filter((p) => inside(p.x, p.y))
-      for (const p of upper.length ? upper : (opts.hd ?? []).filter((p) => inside(p.x, p.y))) conn.push(p)
+      const own = (opts.hd ?? []).filter((p) => inside(p.x, p.y))
+      const upper = ownSurface((opts.hdDeck ?? []).filter((p) => inside(p.x, p.y)), own, s.polys, u)
+      for (const p of upper.length ? upper : own) conn.push(p)
       const known0 = [...conn]
       // 도로가 올라가지 않는 철교: 옆에 나란한 땅 위 도로에 붙이지 않고, 양 끝 철길과 밑길 통과 높이로 (2026-12-27 광주 벽진 경전선 고가)
       const rail = /철/.test(s.kind) && !joins && !conn.length ? railDeck() : []
@@ -1621,6 +1646,16 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
           }
       }
       const overWater = [...wet]
+      // 노면을 잰 자료가 없으면 이음점끼리 설계 기준 경사를 넘지 않게 낮은 끝을 올림 (3m까지 — 나머지 경사는 접속부가 받음, meetDecks).
+      // 더 벌어진 것은 밑길을 잘못 이은 것일 수 있어 그대로
+      if (!known0.length && !rail.length) {
+        const g = rampGrade(2 * W)
+        const was = conn.map((q) => q.z)
+        conn.forEach((q, i) => {
+          const to = Math.max(...conn.map((p, j) => was[j] - g * Math.hypot(p.x - q.x, p.y - q.y)))
+          if (to > q.z && to - q.z < 3) conn[i] = { ...q, z: to }
+        })
+      }
       // 밑길 여유 (2026-12-23 제2광천교 사진: 천변 도로가 둔치와 같은 높이로 다리 밑을 지남): 둔치 높이를 아는 곳에서는
       // 이어지는 도로에서 6%로 올라갈 수 있는 데까지 상판을 들어 밑길 위를 비움 — 모자란 만큼만 땅을 낮춤(underGround)
       if (opts.known && conn.length) {

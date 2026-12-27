@@ -84,6 +84,12 @@ describe('교대', () => {
     for (const x of [-2, 0, 2]) expect(at(x, 35), `상판 밑 x ${x}`).toBeLessThan(7.6)
   })
 
+  test('끝 변의 모서리 옆이 낮은 길이어도 다리로 이어지는 도로에 구멍이 나지 않음 (무진교 경사로)', () => {
+    // 도로 바로 동쪽(x > 6)은 6까지 낮은 옆길
+    const { at } = make((x, y) => within(box(-6, 40, 6, 90), x, y), (x, y) => (x > 6 ? 6 : y > 30 ? 9.9 : 7))
+    for (const x of [0, 2, 4, 5, 5.7]) expect(at(x, 40.1), `끝 변 x ${x}`).toBeGreaterThan(9.4)
+  })
+
   test('길이 닿지 않는 옆 변에는 세우지 않음 — 강가 비탈이 텐트처럼 솟지 않게', () => {
     const { runs } = make((x, y) => within(box(-6, 40, 6, 90), x, y), (_x, y) => (y > 30 ? 9.9 : 7))
     for (const w of runs) for (const [x, y] of w.top) expect(y > 39 || Math.abs(x) < 5.5, `${x},${y}`).toBe(true)

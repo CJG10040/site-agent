@@ -7,7 +7,7 @@ import { offDeckTops } from '../src/export/deckSpots'
 import { clearRoads, clearWide, outsideWide } from '../src/export/fenceGaps'
 import { laneProfiles } from '../src/export/roadSlopes'
 import { buildSiteModel, modelDataOf, type SiteModel } from '../src/export/siteModel'
-import { clearHaze, walksBeneath } from '../src/export/underBridge'
+import { alongSide, clearHaze, exitsBelow, walksBeneath } from '../src/export/underBridge'
 import { stitchRuns, type WallRun } from '../src/export/wallGround'
 import { compositeGrid, fineTerrain } from '../src/lib/terrainFine'
 import { fakeSiteProject } from './fixtures/fakeSite'
@@ -219,5 +219,18 @@ describe('밑길의 인도', () => {
     expect(walksBeneath(box(-60, 9, 60, 12), deck())).toBe(false)
     expect(walksBeneath(strip(35), deck())).toBe(false)
     expect(walksBeneath(strip(8), deck('보도교'))).toBe(false)
+  })
+  test('옆 변에 붙어 다리를 따라가는 것만 다리 위 인도', () => {
+    const dk = { ...deck(), c: [0, 0] } as Parameters<typeof alongSide>[1]
+    expect(alongSide(box(-60, 9, 60, 12), dk)).toBe(true)
+    expect(alongSide(strip(8), dk)).toBe(false)
+    expect(alongSide(box(-60, -2, 60, 1), dk)).toBe(false)
+  })
+  test('나란히 붙은 낮은 옆 다리로 나가는 면은 밑길로 보지 않음', () => {
+    const dk = { ...deck(), c: [0, 0], bbox: [-60, -12, 60, 12], zTop: () => 10 } as unknown as Parameters<typeof exitsBelow>[1]
+    const wide = box(-50, 5, 50, 20)
+    expect(exitsBelow(wide, dk, () => 5, 1.5)).toBe(true)
+    // 값 없음 = 옆 다리 (siteModel의 exitZ)
+    expect(exitsBelow(wide, dk, () => NaN, 1.5)).toBe(false)
   })
 })

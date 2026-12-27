@@ -153,7 +153,12 @@ export function abutments(decks: Deck[], joints: Map<Deck, Joint[]>, lid: ZFn, n
         // 다리로 이어지지 않는 나란한 옆길은 한 칸 밖 그 길의 높이에서 6% 비탈까지 (상판 밑 원래 땅이 높아도 길을 끌어 올리지 않게 — 무진교)
         const far = at(-cell)
         const free = !joined && onRoad(far[0], far[1]) ? now(far[0], far[1]) + 0.06 * cell : Infinity
-        const hi = Math.min(lid(o[0], o[1]), free, dk.zTop(p[0], p[1]) - 0.02)
+        // 넓은 본선이 높이가 다른 옆 다리(경사로)에 바로 붙은 변: 본선 높이 그대로 벽 — 상판에 맞추면 본선 가장자리가 꺼짐 (무진교 서쪽)
+        const bank = !joined && solid(far[0], far[1]) && Math.abs(now(far[0], far[1]) - dk.zTop(p[0], p[1])) < 2.5
+        // 길이 이어지는 끝에서 한 칸 밖 길이 상판 높이면 가장자리도 그 높이 — 끝 변의 모서리 칸은 옆의 낮은 땅과 섞여 길에 삼각 구멍이 났음 (2026-12-27 무진교 경사로)
+        const even = joined && onRoad(far[0], far[1]) && Math.abs(now(far[0], far[1]) - dk.zTop(p[0], p[1])) < 0.6
+        const top = dk.zTop(p[0], p[1])
+        const hi = bank ? now(far[0], far[1]) - 0.02 : Math.max(Math.min(lid(o[0], o[1]), free, top - 0.02), even ? top - 0.1 : -Infinity)
         let lo = Infinity
         for (const d of [0.4, cell * 0.5, cell]) {
           const q = at(d)
@@ -163,10 +168,25 @@ export function abutments(decks: Deck[], joints: Map<Deck, Joint[]>, lid: ZFn, n
         // 밑길 어귀: 바로 밖이 밑길이고 한 칸 밖 땅도 낮으면 둑이 아님 — 교대를 세우면 어귀의 길이 상판 높이로 솟았음 (2026-12-27 광천교·남원IC교)
         const mouth = !solid(o[0], o[1]) && byUnder(dk, o[0], o[1], 0) && hi - now(far[0], far[1]) > 1.2
         const free0 = !mouth && Number.isFinite(lo) && !taken(p[0], p[1]) && !bridges.some((b) => b !== dk && deckAt([b], o[0], o[1]))
-        const ok = free0 && (joined || road) && hi - lo > MIN
-        return { p, z: dk.zTop(p[0], p[1]), top: at(0.02), foot: at(0.02 + FACE), hi, lo, up: n, ok, free: free0 }
+        const ok = free0 && (joined || road || bank) && hi - lo > MIN
+        return { p, z: dk.zTop(p[0], p[1]), top: at(0.02), foot: at(0.02 + FACE), hi, lo, up: n, ok, free: free0, even: even && ok }
       })
       const n = seg.length
+      // 그 변이 끝나는 꼭짓점까지 (3m 안) 같은 높이 — 옆의 낮은 길과 섞인 마지막 1~2m에 틈이 남았음
+      seg.forEach((a, i) => {
+        if (!a.even) return
+        for (const d of [1, -1])
+          for (let k = 1; k <= 3; k++) {
+            const s = seg[(i + d * k + n * 3) % n]
+            if (s.even || !s.free || Math.max(s.hi, s.z - 0.1) - s.lo <= MIN) break
+            const turn = s.up[0] * a.up[0] + s.up[1] * a.up[1]
+            // 끝 변의 바깥쪽 길이 상판 높이일 때만, 그쪽으로만 올림 — 꼭짓점의 대각선 쪽은 옆의 낮은 길일 수 있음 (유촌교 동쪽: 밑길에 5m 혹)
+            const q: XY = [s.p[0] + a.up[0] * cell, s.p[1] + a.up[1] * cell]
+            if (turn < 0.3 || !onRoad(q[0], q[1]) || s.z - now(q[0], q[1]) > 2.5) break
+            Object.assign(s, { hi: Math.max(s.hi, s.z - 0.1), up: a.up, ok: true })
+            if (turn < 0.97) break
+          }
+      })
       // 곧은 끝 변에서 몇 m 끊긴 자리(중앙분리대·도로 면의 틈)는 양옆 교대로 메움 — 그 틈으로 흙이 흘러내렸음 (2026-12-27 유덕교 동쪽)
       for (let i = 0; i < n; i++) {
         if (seg[i].ok || !seg[(i + n - 1) % n].ok) continue

@@ -44,7 +44,7 @@ import { schoolPaint } from './schoolPaint'
 import { offSiteDecks, offSiteFaces, offSiteLines, offSitePoint, offSiteRail, splitAtSite } from './siteClear'
 import { cutSite, insetPoly, lineOutside, lowestEdge, type SiteGround } from './siteGround'
 import { abutments, deckJoints, hangsOff, insideShare, lidGround, nearDeck, type Joint } from './deckEnds'
-import { clearPiers, covers, exitsBelow, nearPath, splitLanes, underGround, underStrips, underSurfaces, underWalks, walksBeneath } from './underBridge'
+import { clearPiers, covers, exitsBelow, nearPath, splitLanes, underGround, underStrips, underSurfaces, underWalks, alongSide, SIDEWALK, walksBeneath } from './underBridge'
 import type { RailKind } from '../lib/rail'
 
 /** 레일 높이(m)·궤간(표준궤 1.435m)·승강장 지붕 두께 — 어림 치수에 넣지 않은 고정값 */
@@ -1710,6 +1710,14 @@ export async function buildSiteModel(
   // 다리 밑을 지나는 보도 (상판이 만들어진 뒤, 상판 높이와 견주어 고름)
   const walkW = new Map(walkRead.centre.map((w) => [w.pts.map(String).join(), w.w] as const))
   const besideZ = nextTo(decks, rawZ)
+  /**
+   * 면이 다리 밖으로 나간 자리의 높이. 나란히 붙은 옆 다리로 나간 것은 값 없음 — 옆 다리가 경사로라 몇 m 낮아도 그 면이 이 다리 밑으로 지나가는 것은 아님
+   * (2026-12-27 무진교: 경사로 다리가 제 높이로 내려가자 다리 위 인도가 모두 밑길 인도로 읽혀 사라졌음)
+   */
+  const exitZ = (dk: Deck) => {
+    const sides = decks.filter((o) => o !== dk && o.kind === 'bridge' && Math.abs(o.u[0] * dk.u[0] + o.u[1] * dk.u[1]) > 0.95)
+    return sides.length ? (x: number, y: number) => (deckAt(sides, x, y) ? NaN : besideZ(x, y)) : besideZ
+  }
   for (const dk of decks) {
     if (dk.kind !== 'bridge') continue
     const w = underWalks(dk, walkNet, (i) => walkW.get(walkNet.lines[i].map(String).join()) ?? 2, besideZ, decks)
@@ -1877,6 +1885,14 @@ export async function buildSiteModel(
       return ok || !exits
     }
     const was = sg.z.slice()
+    const marked = new Map<string, [number, number, number][]>()
+    for (const q of n?.spots ?? []) {
+      const [x, y] = f([q.lon, q.lat])
+      for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) {
+        const k = `${Math.floor(x / 10) + a},${Math.floor(y / 10) + b}`
+        marked.get(k)?.push([x, y, q.z]) ?? marked.set(k, [[x, y, q.z]])
+      }
+    }
     meetDecks(
       { W: sg.nx, H: sg.ny, cell: sg.cell, z: sg.z, x: (c) => (c + 0.5) * sg.cell + sg.x0 - X0, y: (r) => sg.y0 - Y0 - (r + 0.5) * sg.cell, col: (x) => (x + X0 - sg.x0) / sg.cell - 0.5, row: (y) => (sg.y0 - Y0 - y) / sg.cell - 0.5 },
       topLanes,
@@ -1891,6 +1907,7 @@ export async function buildSiteModel(
       (x, y) => wet(x, y) || built(x, y) || on(x, y).length > 0 || inTunnel(x, y),
       faces.flatMap((p) => [p.outer, ...p.holes]),
       splits.length ? (a, b) => splits.some(([p, q]) => Math.max(p[0], q[0]) >= Math.min(a[0], b[0]) && Math.min(p[0], q[0]) <= Math.max(a[0], b[0]) && Math.max(p[1], q[1]) >= Math.min(a[1], b[1]) && Math.min(p[1], q[1]) <= Math.max(a[1], b[1]) && hits(a, b, p, q)) : undefined,
+      (x, y, v) => !!marked.get(`${Math.floor(x / 10)},${Math.floor(y / 10)}`)?.some(([a, b, h]) => Math.hypot(a - x, b - y) < 6 && Math.abs(h - v) < 0.8),
     )
     // 밑길을 고를 때 볼 '파기 전 땅'도 이은 높이로
     if (rawG) sg.z.forEach((v, k) => (rawG[k] += v !== was[k] ? v - rawG[k] : 0))
@@ -2310,7 +2327,7 @@ export async function buildSiteModel(
   }
   // 다리 밑을 지나는 인도는 다리 위 인도·연석과 따로 (합치면 상판 위로 올라옴)
   const spansBridge = decks.filter((dk) => dk.kind === 'bridge')
-  const under = (p: Poly) => spansBridge.some((dk) => exitsBelow(p, dk, besideZ, 1.5))
+  const under = (p: Poly) => spansBridge.some((dk) => exitsBelow(p, dk, exitZ(dk), 1.5))
   const fitKerb = (ps: Poly[], low = false): Poly[] => {
     if (!ps.length) return ps
     const { cut, fill } = kerbFix(ps, low ? kerbs.flatMap((k) => keepLine(k.pts, 3, (x, y) => !bridgeAt(x, y)).map((pts) => ({ ...k, pts }))) : kerbs, 2.5, bridgeAt)
@@ -2724,11 +2741,11 @@ export async function buildSiteModel(
   }
   // 다리 밑길의 면은 땅에 그대로 (중심선으로 못 가린 것도, 다리 밖 땅이 상판보다 2.5m 넘게 낮으면 밑길)
   const bridges = decks.filter((dk) => dk.kind === 'bridge')
-  const below = (p: Poly, drop: number) => bridges.some((dk) => exitsBelow(p, dk, besideZ, drop))
+  const below = (p: Poly, drop: number) => bridges.some((dk) => exitsBelow(p, dk, exitZ(dk), drop))
   // 자료가 다리 위·아래 길을 한 면으로 그린 것(무진교)은 상판을 반 넘게 덮으므로 상판 위 도로로 둠
   const lowRoads = roads.filter((p) => {
     if (underSet.has(p)) return true
-    const low = bridges.filter((dk) => exitsBelow(p, dk, besideZ, 2.5) && covers(p, dk) < 0.5)
+    const low = bridges.filter((dk) => exitsBelow(p, dk, exitZ(dk), 2.5) && covers(p, dk) < 0.5)
     if (!low.length) return false
     const most = Math.max(...low.map((dk) => covers(p, dk) * areaOf(dk.polys)))
     return !bridges.some((dk) => !low.includes(dk) && areaOf(dk.polys) > most * 3 && covers(p, dk) > 0.5)
@@ -2746,12 +2763,29 @@ export async function buildSiteModel(
     roadsOnDeck.push(...minus(dk.polys, mine.map((o) => o.poly)).map((poly) => ({ poly, deck: dk })))
   }
   // 고가차도 위에는 인도가 없음 — 고가 자리의 인도는 밑 길의 것이라 땅에 그대로 (2026-12-22, 예전엔 고가 위에 얹혔음)
-  const lowWalks = walks.filter((p) => below(p, 1.5))
-  const lowWalkSet = new Set(lowWalks)
+  const lowWalkSet = new Set(walks.filter((p) => below(p, 1.5)))
   const ws = splitOnDecks(
     walks.filter((p) => !lowWalkSet.has(p)),
     bridges,
   )
+  // 다리 위 인도와 밑길 인도가 지도에서 한 면으로 이어진 것: 다리마다 잘라, 옆 변을 따라가는 조각은 다리 위에 (무진교 — 통째로 밑으로 내려가 다리에 인도가 없었음)
+  const lowWalks = [...lowWalkSet].flatMap((p) => {
+    const up = splitOnDecks([p], bridges).on.flatMap((o) => {
+      if (walksBeneath(o.poly, o.deck)) return []
+      // (밑길 인도가 다리 위 인도에 붙어 있으면 가장자리 폭만)
+      const edge = (q: Poly, w: number) => (o.deck.W > w ? minus([q], o.deck.polys.map((r) => insetPoly(r, w))) : [q]).filter((r) => alongSide(r, o.deck))
+      return edge(o.poly, SIDEWALK)
+        .flatMap((q) => {
+          // 그 인도의 폭 (넓이 ÷ 길이) — 붙은 토막까지 잘라 냄
+          const t = q.outer.map(([x, y]) => x * o.deck.u[0] + y * o.deck.u[1])
+          return edge(q, Math.min(SIDEWALK, (areaOf([q]) / (Math.max(...t) - Math.min(...t))) * 1.15 + 0.3))
+        })
+        .map((poly) => ({ poly, deck: o.deck }))
+    })
+    if (!up.length) return [p]
+    ws.on.push(...up)
+    return minus([p], up.map((o) => o.poly))
+  })
   // 밑길을 따라가며 상판을 가로지르는 조각은 밑길의 인도 → 땅에
   const sunk = ws.on.filter((o) => walksBeneath(o.poly, o.deck))
   ws.on = ws.on.filter((o) => !sunk.includes(o))

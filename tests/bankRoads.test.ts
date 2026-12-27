@@ -4,6 +4,8 @@ import { buildDiagramData, type DiagramData, type NgiiData } from '../src/diagra
 import type { Poly, XY } from '../src/export/deckLevels'
 import { pickDeckSpots, seamHeight } from '../src/export/deckSpots'
 import { bankRoads } from '../src/export/bankRoads'
+import { buildDecks, ownSurface, type DeckSrc } from '../src/export/bridges'
+import { rampGrade } from '../src/export/roadSlopes'
 import { shapeGround } from '../src/export/groundShape'
 import { aimLamps } from '../src/export/lampAim'
 import { buildSiteModel, modelDataOf, type SiteModel } from '../src/export/siteModel'
@@ -307,5 +309,37 @@ describe('하천 둘레의 둑길', () => {
     for (const x of [-120, 120]) expect(Math.abs(now[at(x, 80)] - 20), `옆길 ${x}`).toBeLessThan(0.7)
     // 지키지 않으면 꺼짐 (이 시험이 그 버그를 정말 겨누는지)
     expect(Math.min(...[-120, -60, 0, 60, 120].map((x) => was[at(x, 93)]))).toBeLessThan(27)
+  })
+})
+
+describe('다리에서 내려가는 경사로', () => {
+  // 길이 250m·폭 16m 경사로 다리 (x −125~125). 서쪽 끝 29m, 동쪽 끝 25m. 북쪽 변에 29m 본선 다리가 붙어 있음
+  // (2026-12-27 사용자 "경사가 실제보다 좀 급한것 같은데" — 무진교 양옆 경사로)
+  const src: DeckSrc[] = [{ polys: [box(-125, -8, 125, 8)], name: '경사로', kind: '도로교', deck: 'bridge', length: 250, height: null }]
+  const grade = (z: (x: number, y: number) => number) => Math.max(...Array.from({ length: 24 }, (_, i) => Math.abs(z(-115 + i * 10 + 10, 0) - z(-115 + i * 10, 0)) / 10).slice(0, 23))
+  const ground = (x: number) => (x < -125 ? 29 : x > 125 ? 25 : 15)
+  const onRoad = (x: number, y: number) => Math.abs(y) < 8 && Math.abs(x) > 125
+
+  test('옆 다리 노면 점 몇 개가 변에 걸쳐도 제 노면을 씀', () => {
+    const own = Array.from({ length: 150 }, (_, i) => ({ x: -122 + (i % 50) * 5, y: -5 + Math.floor(i / 50) * 5, z: 0 }))
+    const leak = [{ x: 80, y: 6.5, z: 29 }, { x: 85, y: 7, z: 29 }]
+    expect(ownSurface(leak, own, src[0].polys, [1, 0])).toEqual([])
+    // 진짜 위층(한가운데에도 있음)이나 넉넉한 위층은 그대로
+    expect(ownSurface([...leak, { x: 0, y: 0, z: 29 }], own, src[0].polys, [1, 0]).length).toBe(3)
+    expect(ownSurface(leak, own.slice(0, 10), src[0].polys, [1, 0]).length).toBe(2)
+  })
+  test('잰 노면이 있으면 그 경사 (끝에서 뚝 떨어지지 않게)', () => {
+    const hd = Array.from({ length: 150 }, (_, i) => ({ x: -122 + (i % 50) * 5, y: -5 + Math.floor(i / 50) * 5 })).map((q) => ({ ...q, z: 29 - ((q.x + 125) / 250) * 4 }))
+    const [dk] = buildDecks(src, ground, { onRoad, hd, hdDeck: [{ x: 80, y: 6.5, z: 29 }, { x: 85, y: 7, z: 29 }] })
+    expect(grade(dk.zTop)).toBeLessThan(0.03)
+    expect(Math.abs(dk.zTop(60, 0) - 26)).toBeLessThan(0.4)
+  })
+  test('잰 노면이 없어도 설계 기준(폭 12m 넘으면 8%)을 넘지 않음', () => {
+    const short: DeckSrc[] = [{ ...src[0], polys: [box(-15, -8, 15, 8)], length: 30 }]
+    const low = (x: number) => (x < -15 ? 29 : x > 15 ? 24.5 : 15)
+    const [dk] = buildDecks(short, low, { onRoad: (x, y) => Math.abs(y) < 8 && Math.abs(x) > 15 })
+    expect(rampGrade(16)).toBe(0.08)
+    expect(rampGrade(8)).toBe(0.1)
+    for (let x = -14; x < 4; x += 2) expect(Math.abs(dk.zTop(x + 10, 0) - dk.zTop(x, 0)) / 10, `${x}`).toBeLessThan(0.1)
   })
 })

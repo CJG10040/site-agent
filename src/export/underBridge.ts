@@ -156,6 +156,26 @@ export function underStrips(deck: Poly[], paths: UnderRoad[], surfaces: Poly[], 
   return out
 }
 
+/** 다리 위 인도로 볼 옆 변에서의 거리 (m) */
+export const SIDEWALK = 5
+/** 상판 옆 변에 붙어 다리를 따라가는 조각인지 = 다리 위 인도 */
+export function alongSide(p: Poly, dk: Deck): boolean {
+  const ring = alongLine([...p.outer, p.outer[0]], 2).map((q) => q.p)
+  const t = ring.map(([x, y]) => (x - dk.c[0]) * dk.u[0] + (y - dk.c[1]) * dk.u[1])
+  const v = ring.map(([x, y]) => (x - dk.c[0]) * dk.v[0] + (y - dk.c[1]) * dk.v[1])
+  const long = Math.max(...t) - Math.min(...t)
+  if (ring.length < 6 || long < 12 || long < 2 * (Math.max(...v) - Math.min(...v))) return false
+  const sides = dk.polys.flatMap((q) => q.outer.map((a, k): [XY, XY] => [a, q.outer[(k + 1) % q.outer.length]])).filter(([a, b]) => Math.abs((b[0] - a[0]) * dk.u[0] + (b[1] - a[1]) * dk.u[1]) > 0.8 * Math.hypot(b[0] - a[0], b[1] - a[1]))
+  const by = ring.filter(([x, y]) =>
+    sides.some(([a, b]) => {
+      const [sx, sy] = [b[0] - a[0], b[1] - a[1]]
+      const k = Math.max(0, Math.min(1, ((x - a[0]) * sx + (y - a[1]) * sy) / (sx * sx + sy * sy || 1)))
+      return Math.hypot(a[0] + sx * k - x, a[1] + sy * k - y) < SIDEWALK + 0.5
+    }),
+  ).length
+  return by > ring.length * 0.85
+}
+
 /**
  * 상판 자리의 인도 조각이 밑길의 인도인지: 밑길(차도)을 나란히 따라가며 상판을 비스듬히·가로로 건너감.
  * 나란히 붙은 다리 여럿이면 바로 밖이 옆 다리라 높이로는 못 가림 (exitsBelow) — 밑길 인도가 본선 위에 띠로 얹혔음 (2026-12-27 무진교 천변좌하로)
@@ -210,8 +230,11 @@ export function exitsBelow(p: Poly, dk: Deck, ground: (x: number, y: number) => 
       // 반시계 고리의 바깥 = 오른쪽
       const o: XY = [e[0] + dir[1] * 1.5, e[1] - dir[0] * 1.5]
       if (holds(dk.polys, o) || !inPoly(o, p)) continue
+      const g = ground(o[0], o[1])
+      // (값이 없으면 근거로 안 봄 — 나란히 붙은 옆 다리로 나감)
+      if (!Number.isFinite(g)) continue
       n++
-      if (dk.zTop(e[0], e[1]) - ground(o[0], o[1]) > drop) low++
+      if (dk.zTop(e[0], e[1]) - g > drop) low++
     }
   return n >= 2 && low / n >= 0.8
 }

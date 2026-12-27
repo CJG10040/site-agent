@@ -132,6 +132,11 @@ const NEAR = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -
 
 /** 길 폭마다 다닐 수 있는 기울기 (넓은 길일수록 완만). 10·14%로는 언덕 도시의 비탈길을 펴느라 네거리가 1m 물결쳤음 (2026-12-27 여수) */
 export const maxGrade = (w: number) => (w >= 12 ? 0.13 : w >= 6 ? 0.17 : 0.25)
+/**
+ * 다리·고가와 그 접속부의 최대 종단경사 (도로의 구조·시설 기준에 관한 규칙 제25조, 설계속도 50~60km/h · 고가가 필요한 평지):
+ * 간선도로 8%, 집산도로·연결로 10% (2026-12-27 사용자 "차도 권장 경사로"). 언덕의 보통 길에는 걸지 않음 (maxGrade의 까닭)
+ */
+export const rampGrade = (w: number) => (w >= 12 ? 0.08 : 0.1)
 /** 표본 간격 (m) · 뾰족한 자리를 가릴 앞뒤 표본 수 */
 const STEP = 2
 const SPIKE = 5
@@ -157,7 +162,7 @@ export interface LanePt {
 }
 
 /** 중심선을 따라 편 높이: 표본마다 자리·폭·지금 높이·편 높이 */
-export function laneProfiles(lanes: LaneIn[], at: LaneAt, /** 두 점 사이를 위아래로 나누는 옹벽이 막는지 */ apart?: (a: XY, b: XY) => boolean): LanePt[] {
+export function laneProfiles(lanes: LaneIn[], at: LaneAt, /** 두 점 사이를 위아래로 나누는 옹벽이 막는지 */ apart?: (a: XY, b: XY) => boolean, grade: (w: number) => number = maxGrade): LanePt[] {
   const pts: LanePt[] = []
   const edges: [number, number, number][] = []
   const node = new Map<string, number>()
@@ -176,7 +181,7 @@ export function laneProfiles(lanes: LaneIn[], at: LaneAt, /** 두 점 사이를 
         if (end) node.set(key, i)
       } else pts[i].w = Math.max(pts[i].w, w)
       // (옹벽을 넘어 그려진 중심선 — 그대로 펴면 벽 위 본선이 움푹 꺼짐, 2026-12-27 제2순환로)
-      if (last >= 0 && last !== i && !apart?.([pts[last].x, pts[last].y], [pts[i].x, pts[i].y])) edges.push([last, i, maxGrade(w) * Math.max(0.5, Math.hypot(pts[i].x - pts[last].x, pts[i].y - pts[last].y))])
+      if (last >= 0 && last !== i && !apart?.([pts[last].x, pts[last].y], [pts[i].x, pts[i].y])) edges.push([last, i, grade(w) * Math.max(0.5, Math.hypot(pts[i].x - pts[last].x, pts[i].y - pts[last].y))])
       last = i
     }
     for (let k = 0; k + 1 < l.length; k++) {
@@ -302,7 +307,7 @@ export function levelRoads(f: Field & { x: (c: number) => number; y: (r: number)
  * over = 그 자리 상판 윗면(위로 지나는 선이면) / 'under' = 밑으로 지나감 / null = 상판 밖. free = 옮겨도 되는 도로 칸, stop = 비탈이 넘지 않을 칸.
  * 바뀐 칸 수를 돌려줌
  */
-export function meetDecks(f: Parameters<typeof levelRoads>[0], lanes: LaneIn[], over: (x: number, y: number, line: number) => number | 'under' | null, free: (x: number, y: number) => boolean, stop: (x: number, y: number) => boolean, rings: XY[][], apart?: (a: XY, b: XY) => boolean): number {
+export function meetDecks(f: Parameters<typeof levelRoads>[0], lanes: LaneIn[], over: (x: number, y: number, line: number) => number | 'under' | null, free: (x: number, y: number) => boolean, stop: (x: number, y: number) => boolean, rings: XY[][], apart?: (a: XY, b: XY) => boolean, /** 지도에 높이가 적힌 자리인지 (이미 그 높이인 땅 v) — 접속부를 펴도 그대로 */ kept?: (x: number, y: number, v: number) => boolean): number {
   const { W, H, z } = f
   const at = (x: number, y: number) => {
     const c = Math.round(f.col(x))
@@ -315,8 +320,8 @@ export function meetDecks(f: Parameters<typeof levelRoads>[0], lanes: LaneIn[], 
     const o = over(x, y, line)
     if (o === 'under') return null
     if (o !== null) return { z: o, fixed: true }
-    return free(x, y) ? { z: z[i], fixed: false } : null
-  }, apart)
+    return free(x, y) ? { z: z[i], fixed: !!kept?.(x, y, z[i]) } : null
+  }, apart, (w) => Math.min(maxGrade(w), rampGrade(w)))
   const N = W * H
   const known = new Int8Array(N).fill(-1)
   const road = (i: number) => (known[i] < 0 ? (known[i] = free(f.x(i % W), f.y(Math.floor(i / W))) ? 1 : 0) : known[i]) === 1
