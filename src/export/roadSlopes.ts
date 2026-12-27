@@ -157,7 +157,7 @@ export interface LanePt {
 }
 
 /** 중심선을 따라 편 높이: 표본마다 자리·폭·지금 높이·편 높이 */
-export function laneProfiles(lanes: LaneIn[], at: LaneAt): LanePt[] {
+export function laneProfiles(lanes: LaneIn[], at: LaneAt, /** 두 점 사이를 위아래로 나누는 옹벽이 막는지 */ apart?: (a: XY, b: XY) => boolean): LanePt[] {
   const pts: LanePt[] = []
   const edges: [number, number, number][] = []
   const node = new Map<string, number>()
@@ -175,7 +175,8 @@ export function laneProfiles(lanes: LaneIn[], at: LaneAt): LanePt[] {
         i = pts.push({ x, y, w, was: h.z, z: h.z, fixed: h.fixed }) - 1
         if (end) node.set(key, i)
       } else pts[i].w = Math.max(pts[i].w, w)
-      if (last >= 0 && last !== i) edges.push([last, i, maxGrade(w) * Math.max(0.5, Math.hypot(pts[i].x - pts[last].x, pts[i].y - pts[last].y))])
+      // (옹벽을 넘어 그려진 중심선 — 그대로 펴면 벽 위 본선이 움푹 꺼짐, 2026-12-27 제2순환로)
+      if (last >= 0 && last !== i && !apart?.([pts[last].x, pts[last].y], [pts[i].x, pts[i].y])) edges.push([last, i, maxGrade(w) * Math.max(0.5, Math.hypot(pts[i].x - pts[last].x, pts[i].y - pts[last].y))])
       last = i
     }
     for (let k = 0; k + 1 < l.length; k++) {
@@ -301,7 +302,7 @@ export function levelRoads(f: Field & { x: (c: number) => number; y: (r: number)
  * over = 그 자리 상판 윗면(위로 지나는 선이면) / 'under' = 밑으로 지나감 / null = 상판 밖. free = 옮겨도 되는 도로 칸, stop = 비탈이 넘지 않을 칸.
  * 바뀐 칸 수를 돌려줌
  */
-export function meetDecks(f: Parameters<typeof levelRoads>[0], lanes: LaneIn[], over: (x: number, y: number, line: number) => number | 'under' | null, free: (x: number, y: number) => boolean, stop: (x: number, y: number) => boolean, rings: XY[][]): number {
+export function meetDecks(f: Parameters<typeof levelRoads>[0], lanes: LaneIn[], over: (x: number, y: number, line: number) => number | 'under' | null, free: (x: number, y: number) => boolean, stop: (x: number, y: number) => boolean, rings: XY[][], apart?: (a: XY, b: XY) => boolean): number {
   const { W, H, z } = f
   const at = (x: number, y: number) => {
     const c = Math.round(f.col(x))
@@ -315,7 +316,7 @@ export function meetDecks(f: Parameters<typeof levelRoads>[0], lanes: LaneIn[], 
     if (o === 'under') return null
     if (o !== null) return { z: o, fixed: true }
     return free(x, y) ? { z: z[i], fixed: false } : null
-  })
+  }, apart)
   const N = W * H
   const known = new Int8Array(N).fill(-1)
   const road = (i: number) => (known[i] < 0 ? (known[i] = free(f.x(i % W), f.y(Math.floor(i / W))) ? 1 : 0) : known[i]) === 1

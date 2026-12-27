@@ -2130,7 +2130,8 @@ export function railPieces(decks: Deck[], pts: XY[], tall = false): { pts: XY[];
   const box = (d: Deck) => pts.some((q, i) => {
     const o = pts[Math.min(i + 1, pts.length - 1)]
     const [x0, y0, x1, y1] = d.bbox
-    return Math.max(q[0], o[0]) >= x0 - 1 && Math.min(q[0], o[0]) <= x1 + 1 && Math.max(q[1], o[1]) >= y0 - 1 && Math.min(q[1], o[1]) <= y1 + 1
+    const m = NEAR_RAIL
+    return Math.max(q[0], o[0]) >= x0 - m && Math.min(q[0], o[0]) <= x1 + m && Math.max(q[1], o[1]) >= y0 - m && Math.min(q[1], o[1]) <= y1 + m
   })
   const near = decks.flatMap((d, i) => (box(d) ? [i] : []))
   if (!near.length) return [{ pts }]

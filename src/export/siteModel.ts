@@ -614,7 +614,9 @@ function bridgeJoins(
         let best = Infinity
         let zt = 0
         for (const j of joints) {
-          const d = (j.x - x) ** 2 + (j.y - y) ** 2
+          // 다리 축 방향으로는 25m, 옆으로는 세 배 빨리 잦아듦 — 다리 모퉁이 옆길까지 둥근 혹이 솟았음 (2026-12-27 상무교 북쪽)
+          const [dx, dy] = [x - j.x, y - j.y]
+          const d = (dx * dk.u[0] + dy * dk.u[1]) ** 2 + (3 * (dx * dk.v[0] + dy * dk.v[1])) ** 2
           if (d < best) {
             best = d
             zt = j.z
@@ -1723,6 +1725,9 @@ export async function buildSiteModel(
           zAt,
         }).filter((c) => c.secs.filter((q) => spanAt(q.c[0], q.c[1])).length < 4)
       : []
+  // (다리 끝의 교대 선 너머도 — 다리 앞 둑 모서리가 밑길 쪽으로 깎였음, 산월 R-A2교)
+  const noDig = [...splits, ...(banked?.ends ?? []).map(([a, b]): [XY, XY] => [a, b])]
+  const apart = (a: XY, b: XY) => noDig.some(([p, q]) => Math.max(p[0], q[0]) >= Math.min(a[0], b[0]) && Math.min(p[0], q[0]) <= Math.max(a[0], b[0]) && Math.max(p[1], q[1]) >= Math.min(a[1], b[1]) && Math.min(p[1], q[1]) <= Math.max(a[1], b[1]) && hits(a, b, p, q))
   // 이음점에서 2.5m 넘게 꺼지거나 솟은 도로 (2026-12-26): 상판 높이에서 길을 따라 다닐 수 있는 기울기로 (roadSlopes.ts)
   if (sg && fromMap && decks.length) {
     const upTo = decks.map((dk) => ({ dk, b: bboxOf(dk.polys.flatMap((p) => p.outer)) }))
@@ -1819,6 +1824,7 @@ export async function buildSiteModel(
       (x, y) => (onRoad(x, y) || ends.some((j) => (x - j.x) ** 2 + (y - j.y) ** 2 < j.r ** 2)) && !on(x, y).length,
       (x, y) => wet(x, y) || built(x, y) || on(x, y).length > 0 || inTunnel(x, y),
       faces.flatMap((p) => [p.outer, ...p.holes]),
+      splits.length ? (a, b) => splits.some(([p, q]) => Math.max(p[0], q[0]) >= Math.min(a[0], b[0]) && Math.min(p[0], q[0]) <= Math.max(a[0], b[0]) && Math.max(p[1], q[1]) >= Math.min(a[1], b[1]) && Math.min(p[1], q[1]) <= Math.max(a[1], b[1]) && hits(a, b, p, q)) : undefined,
     )
     // 밑길을 고를 때 볼 '파기 전 땅'도 이은 높이로
     if (rawG) sg.z.forEach((v, k) => (rawG[k] += v !== was[k] ? v - rawG[k] : 0))
@@ -1826,9 +1832,6 @@ export async function buildSiteModel(
     for (const [dk, j] of joinUp(decks.filter((q) => q.measured))) joints.set(dk, j)
   }
   const dugG = sg?.z.slice() ?? null
-  // (다리 끝의 교대 선 너머도 — 다리 앞 둑 모서리가 밑길 쪽으로 깎였음, 산월 R-A2교)
-  const noDig = [...splits, ...(banked?.ends ?? []).map(([a, b]): [XY, XY] => [a, b])]
-  const apart = (a: XY, b: XY) => noDig.some(([p, q]) => Math.max(p[0], q[0]) >= Math.min(a[0], b[0]) && Math.min(p[0], q[0]) <= Math.max(a[0], b[0]) && Math.max(p[1], q[1]) >= Math.min(a[1], b[1]) && Math.min(p[1], q[1]) <= Math.max(a[1], b[1]) && hits(a, b, p, q))
   if (sg) underGround(sg, decks, X0, Y0, z0, rawZ, waterAt, onRoad, (u) => underFaces.get(u) ?? [], shaped?.stepped, apart, (n?.spots ?? []).map((s) => {
     const [x, y] = f([s.lon, s.lat])
     return { x, y, z: s.z - z0 }
