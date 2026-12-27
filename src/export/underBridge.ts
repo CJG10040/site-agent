@@ -33,6 +33,9 @@ const boxOf = (polys: Poly[]): Box => {
 }
 const holds = (polys: Poly[], p: XY) => polys.some((q) => inPoly(p, q))
 
+/** 밑길 차도 가장자리에서 이만큼 안이면 그 길의 인도 (m) */
+const BY_LOW = 8
+
 /** 길 가운데에서 떨어진 거리와 가장 가까운 자리 */
 export function nearPath(pts: XY[], x: number, y: number): { d: number; i: number } {
   let d = Infinity
@@ -151,6 +154,49 @@ export function underStrips(deck: Poly[], paths: UnderRoad[], surfaces: Poly[], 
     }
   }
   return out
+}
+
+/**
+ * 상판 자리의 인도 조각이 밑길의 인도인지: 밑길(차도)을 나란히 따라가며 상판을 비스듬히·가로로 건너감.
+ * 나란히 붙은 다리 여럿이면 바로 밖이 옆 다리라 높이로는 못 가림 (exitsBelow) — 밑길 인도가 본선 위에 띠로 얹혔음 (2026-12-27 무진교 천변좌하로)
+ */
+export function walksBeneath(p: Poly, dk: Deck): boolean {
+  if (/보도|육교/.test(dk.sub)) return false
+  const roads = (dk.under ?? []).filter((u) => !u.walk && u.pts.length > 4)
+  if (!roads.length) return false
+  const ring = alongLine([...p.outer, p.outer[0]], 1.5).map((q) => q.p)
+  if (ring.length < 6) return false
+  // (밑길 옆에 80% 넘게 든 것만 자세히 — 긴 인도는 점이 천 개가 넘음)
+  const beside = roads.map((u) => {
+    const [a, b, c, d] = boxOf([{ outer: u.pts, holes: [] }])
+    const far = u.w / 2 + BY_LOW
+    const at: { i: number; k: number }[] = []
+    ring.forEach(([x, y], k) => {
+      if (x < a - far || x > c + far || y < b - far || y > d + far) return
+      const q = nearPath(u.pts, x, y)
+      if (q.d <= far) at.push({ i: q.i, k })
+    })
+    return at
+  })
+  if (!beside.some((at) => at.length > ring.length * 0.8)) return false
+  // 긴 방향: 한 점에서 가장 먼 점, 그 점에서 다시 가장 먼 점
+  const farthest = (o: XY) => ring.reduce((m, q) => ((q[0] - o[0]) ** 2 + (q[1] - o[1]) ** 2 > (m[0] - o[0]) ** 2 + (m[1] - o[1]) ** 2 ? q : m), o)
+  const e0 = farthest(ring[0])
+  const e1 = farthest(e0)
+  const far = Math.hypot(e1[0] - e0[0], e1[1] - e0[1])
+  if (far < 5) return false
+  const dir: XY = [(e1[0] - e0[0]) / far, (e1[1] - e0[1]) / far]
+  if (Math.abs(dir[0] * dk.u[0] + dir[1] * dk.u[1]) > 0.9) return false
+  return roads.some((u, r) => {
+    const at = beside[r]
+    if (at.length <= ring.length * 0.8) return false
+    const along = at.filter(({ i }) => {
+      const [a, b] = [u.pts[Math.max(0, i - 3)], u.pts[Math.min(u.pts.length - 1, i + 3)]]
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+      return Math.abs((b[0] - a[0]) * dir[0] + (b[1] - a[1]) * dir[1]) / L > 0.8
+    }).length
+    return along > at.length * 0.6
+  })
 }
 
 /** 면이 다리 자리를 드나드는 곳의 바깥 땅이 모두 상판보다 drop m 넘게 낮은지 (= 밑으로 지나감) */

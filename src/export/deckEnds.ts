@@ -164,7 +164,7 @@ export function abutments(decks: Deck[], joints: Map<Deck, Joint[]>, lid: ZFn, n
         const mouth = !solid(o[0], o[1]) && byUnder(dk, o[0], o[1], 0) && hi - now(far[0], far[1]) > 1.2
         const free0 = !mouth && Number.isFinite(lo) && !taken(p[0], p[1]) && !bridges.some((b) => b !== dk && deckAt([b], o[0], o[1]))
         const ok = free0 && (joined || road) && hi - lo > MIN
-        return { top: at(0.02), foot: at(0.02 + FACE), hi, lo, up: n, ok, free: free0 }
+        return { p, z: dk.zTop(p[0], p[1]), top: at(0.02), foot: at(0.02 + FACE), hi, lo, up: n, ok, free: free0 }
       })
       const n = seg.length
       // 곧은 끝 변에서 몇 m 끊긴 자리(중앙분리대·도로 면의 틈)는 양옆 교대로 메움 — 그 틈으로 흙이 흘러내렸음 (2026-12-27 유덕교 동쪽)
@@ -187,6 +187,24 @@ export function abutments(decks: Deck[], joints: Map<Deck, Joint[]>, lid: ZFn, n
         const [a, b] = [(i + n - 1) % n, (i + 1) % n]
         if (s.ok && seg[a].ok && seg[b].ok) s.hi = Math.max(s.hi, Math.min(his[a], his[b]))
       })
+      // 계단 모양 끝의 안쪽 구석: 큰 칸이 밑의 낮은 땅과 섞여 몇 m가 낮게 읽힘 → 양옆이 모두 상판 높이면 그 사이도 (상판에 구멍이 났음, 유촌3교 남쪽)
+      const level = seg.map((s) => s.ok && s.hi > s.z - 0.35)
+      for (let i = 0; i < n; i++) {
+        if (!level[i] || level[(i + 1) % n]) continue
+        let k = 1
+        let run = 0
+        for (; k < n && run <= GAP && !level[(i + k) % n] && seg[(i + k) % n].ok; k++) {
+          const [a, b] = [seg[(i + k - 1) % n].p, seg[(i + k) % n].p]
+          run += Math.hypot(b[0] - a[0], b[1] - a[1])
+        }
+        const b = seg[(i + k) % n]
+        if (k >= n || run > GAP || !level[(i + k) % n]) continue
+        const a = seg[i]
+        for (let j = 1; j < k; j++) {
+          const s = seg[(i + j) % n]
+          s.hi = Math.max(s.hi, s.z + a.hi - a.z + ((b.hi - b.z - a.hi + a.z) * j) / k)
+        }
+      }
       const start = seg.findIndex((s) => !s.ok)
       for (let i = 0; i < n; ) {
         const at = (k: number) => seg[(start + k + n) % n]

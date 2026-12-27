@@ -235,28 +235,40 @@ describe.each([2, 5])('끝이 계단 모양인 다리와 방음벽 (땅 %dm 칸)
 })
 
 describe('끝이 계단 모양인 다리의 옆면', () => {
-  test('둑 위 길의 높이가 계단 옆면으로 새어 다리 밑길·옆길을 올리지 않음', () => {
-    // 5m 칸. 둑길 y 88~112 (28m), 나머지 20m. 다리는 x -20~20, 오른쪽 위만 28까지 나온 계단
-    const N = 120
+  // 옆면 8m(북쪽 끝)와 60m(남쪽 끝) — 길이로 가리면 긴 쪽을 놓침
+  const N = 120
+  const at = (x: number, y: number) => Math.floor((300 - y) / 5) * N + Math.floor((x + 300) / 5)
+  const solve = (tip: number, dropped: { x: number; y: number; z: number }[] = []) => {
+    // 5m 칸. 둑길 y 88~112 (28m), 나머지 20m. 다리는 x -20~20, 오른쪽 위만 tip까지 나온 계단
     const g = { nx: N, ny: N, x0: -300, y0: 300, cell: 5, z: new Float32Array(N * N) } as Parameters<typeof bankRoads>[0]
-    const at = (x: number, y: number) => Math.floor((300 - y) / 5) * N + Math.floor((x + 300) / 5)
     for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) g.z[r * N + c] = Math.abs(300 - (r + 0.5) * 5 - 100) < 12 && Math.abs(-300 + (c + 0.5) * 5) > 20 ? 28 : 20
-    const deck: Poly = { outer: [[-20, 88], [20, 88], [20, 100], [28, 100], [28, 112], [-20, 112]], holes: [] }
+    const deck: Poly = { outer: [[-20, 88], [20, 88], [20, 100], [tip, 100], [tip, 112], [-20, 112]], holes: [] }
     const wall = (y: number, a: number, b: number) => ({ pts: [[a, y], [b, y]] as XY[], kind: '옹벽', top: true })
     const under = Array.from({ length: 121 }, (_, i): XY => [0, i + 40])
     const r = bankRoads(g, {
       X0: 0, Y0: 0, half: 250,
       roads: [box(-300, 88, 300, 112), box(-8, -300, 8, 300), box(-300, 74, 300, 87)],
-      walls: [wall(88, -240, -20), wall(88, 20, 240), wall(112, -240, -20), wall(112, 28, 240)],
+      walls: [wall(88, -240, -20), wall(88, 20, 240), wall(112, -240, -20), wall(112, tip, 240)],
       contours: [],
+      dropped,
       spots: [...[-200, -60, 60, 200].map((x) => ({ x, y: 100, z: 28 })), ...[-200, 200].map((x) => ({ x, y: 80, z: 20 }))],
       decks: [{ polys: [deck], under: [{ pts: under, w: 16 }], joins: [{ x: -20, y: 100, r: 12 }, { x: 24, y: 100, r: 12 }] }],
       lanes: [{ pts: [[-300, 100], [300, 100]], w: 24 }, { pts: [[0, -300], [0, 300]], w: 16 }, { pts: [[-300, 80], [300, 80]], w: 12 }],
       water: [],
     })
+    return { g, r }
+  }
+  test.each([28, 80])('둑 위 길의 높이가 계단 옆면으로 새어 다리 밑길·옆길을 올리지 않음 (계단 끝 x %d)', (tip) => {
+    const { g, r } = solve(tip)
     expect(r.walls.size).toBeGreaterThan(0)
     for (const x of [-60, -20, 0, 22, 60]) expect(Math.abs(g.z[at(x, 80)] - 20), `옆길 ${x}`).toBeLessThan(0.3)
-    for (const x of [-60, -30, 24, 34, 60]) expect(Math.abs(g.z[at(x, 93)] - 28), `둑길 ${x}`).toBeLessThan(0.3)
+    for (const x of [-60, -30, 24, 34, 60, tip + 10]) expect(Math.abs(g.z[at(x, 93)] - 28), `둑길 ${x}`).toBeLessThan(0.3)
+  })
+  test('튀는 점으로 걸러진 상판 위 표고점도 둑길 높이에 씀', () => {
+    // 상판에 30m — 걸러진 채 두면 둑길이 28m에 머물러 상판과 2m 어긋남
+    const { g } = solve(80, [{ x: 40, y: 106, z: 30 }])
+    expect(g.z[at(40, 93)]).toBeGreaterThan(28.8)
+    expect(Math.abs(g.z[at(40, 80)] - 20)).toBeLessThan(0.3)
   })
 })
 

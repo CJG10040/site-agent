@@ -7,7 +7,7 @@ import { offDeckTops } from '../src/export/deckSpots'
 import { clearRoads, clearWide, outsideWide } from '../src/export/fenceGaps'
 import { laneProfiles } from '../src/export/roadSlopes'
 import { buildSiteModel, modelDataOf, type SiteModel } from '../src/export/siteModel'
-import { clearHaze } from '../src/export/underBridge'
+import { clearHaze, walksBeneath } from '../src/export/underBridge'
 import { stitchRuns, type WallRun } from '../src/export/wallGround'
 import { compositeGrid, fineTerrain } from '../src/lib/terrainFine'
 import { fakeSiteProject } from './fixtures/fakeSite'
@@ -205,5 +205,19 @@ describe('겹친 등고선에서 옹벽·교대 찾기', () => {
     // 길이 아닌 데를 지나거나 다리에서 멀면 그대로
     expect(growEnds(deck, cap, () => false)).toEqual([])
     expect(growEnds(deck, [{ ...cap[0], pts: cap[0].pts.map(([x, y]): XY => [x, y + 60]) }], () => true)).toEqual([])
+  })
+})
+
+describe('밑길의 인도', () => {
+  // 다리 x −60~60 (동서), y −12~12. 밑길은 비스듬히 가로지름 (2026-12-27 무진교: 천변좌하로 인도가 본선 위에 띠로 얹혔음)
+  const under = Array.from({ length: 81 }, (_, i): XY => [(i - 40) * 0.7, (i - 40) * 0.7])
+  const deck = (sub = '도로교') => ({ kind: 'bridge', sub, name: '시험교', polys: [box(-60, -12, 60, 12)], u: [1, 0], v: [0, 1], under: [{ pts: under, w: 8 }] }) as unknown as Parameters<typeof walksBeneath>[1]
+  const strip = (off: number): Poly => ({ outer: [[-12 + off, -12], [-9 + off, -12], [15 + off, 12], [12 + off, 12]], holes: [] })
+  test('밑길을 따라 상판을 가로지르는 띠만 아래로', () => {
+    expect(walksBeneath(strip(8), deck())).toBe(true)
+    // 다리를 따라가는 진짜 다리 위 인도, 밑길에서 먼 띠, 보도교는 그대로
+    expect(walksBeneath(box(-60, 9, 60, 12), deck())).toBe(false)
+    expect(walksBeneath(strip(35), deck())).toBe(false)
+    expect(walksBeneath(strip(8), deck('보도교'))).toBe(false)
   })
 })

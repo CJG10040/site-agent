@@ -33,7 +33,7 @@ import { levelApproaches, rampWalls } from './approach'
 import { belowAtFn, buildDecks, deckAt, inPoly as polyHas, lineZ, markZ, nextTo, railPieces, roadAtFn, type Deck, type DeckSrc, type UnderRoad } from './bridges'
 import { crossingPairs, layersOf } from './deckLevels'
 import { joinCutPieces } from './deckPieces'
-import { bandPoly, bendGround, cellsOnRings, copingTris, faceUv, onBand, patchZ, settleGround, splitRunAt, stitchRuns, terrainZ, wallRuns, type GroundPatch, type WallSort } from './wallGround'
+import { bandPoly, bendGround, cellsOnRings, copingTris, faceUv, onBand, patchZ, settleGround, splitRunAt, stitchRuns, terrainZ, wallRuns, type GroundPatch, type WallSort, type WallRun } from './wallGround'
 import { alongLine, roadNet, underPaths } from './roadNet'
 import { splitZone } from './floodplain'
 import { minus } from './groundCover'
@@ -44,7 +44,7 @@ import { schoolPaint } from './schoolPaint'
 import { offSiteDecks, offSiteFaces, offSiteLines, offSitePoint, offSiteRail, splitAtSite } from './siteClear'
 import { cutSite, insetPoly, lineOutside, lowestEdge, type SiteGround } from './siteGround'
 import { abutments, deckJoints, hangsOff, insideShare, lidGround, nearDeck, type Joint } from './deckEnds'
-import { clearPiers, covers, exitsBelow, nearPath, splitLanes, underGround, underStrips, underSurfaces, underWalks } from './underBridge'
+import { clearPiers, covers, exitsBelow, nearPath, splitLanes, underGround, underStrips, underSurfaces, underWalks, walksBeneath } from './underBridge'
 import type { RailKind } from '../lib/rail'
 
 /** 레일 높이(m)·궤간(표준궤 1.435m)·승강장 지붕 두께 — 어림 치수에 넣지 않은 고정값 */
@@ -1512,6 +1512,10 @@ export async function buildSiteModel(
             }),
             ...bankTops,
           ],
+          dropped: (n.spotsDropped ?? []).map((s) => {
+            const [x, y] = f([s.lon, s.lat])
+            return { x, y, z: s.z }
+          }),
           decks: deckSrc.filter((b) => b.deck !== 'underpass').map((b) => ({ polys: b.polys, under: b.under, joins: b.joins })),
           hd: hdPts,
           lanes: own,
@@ -1524,15 +1528,23 @@ export async function buildSiteModel(
   if (terrainIn && terrainIn !== grid) levelApproaches(terrainIn, bridgeSrc, X0, Y0, insideOf(roads.filter((p) => !underSet.has(p))))
   // 옹벽 위아래로 높이를 푼 칸 가운데 넓은 본선(20m 넘는 길)만 — 좁은 둑길까지 지키면 둘레 길과 만나는 데서 턱이 짐
   const trunk = new Set<number>()
-  if (banked?.solved.size && grid)
+  if (banked?.solved.size && grid && terrainIn) {
+    const zs = terrainIn.z
     for (const l of own) {
       if (l.w < 20) continue
       for (const { p } of alongLine(l.pts, grid.cell / 2)) {
         const R = Math.ceil(l.w / 2 / grid.cell)
         const [c, r] = [Math.floor((p[0] + X0 - grid.x0) / grid.cell), Math.floor((grid.y0 - p[1] - Y0) / grid.cell)]
-        for (let y = r - R; y <= r + R; y++) for (let x = c - R; x <= c + R; x++) if ((x - c) ** 2 + (y - r) ** 2 <= R * R && banked.solved.has(y * grid.nx + x)) trunk.add(y * grid.nx + x)
+        const cells: number[] = []
+        for (let y = r - R; y <= r + R; y++) for (let x = c - R; x <= c + R; x++) if ((x - c) ** 2 + (y - r) ** 2 <= R * R && banked.solved.has(y * grid.nx + x)) cells.push(y * grid.nx + x)
+        if (!cells.length) continue
+        // 길 폭 안이라도 옹벽 너머 옆길은 층이 다름 → 중심선이 놓인 층만 (중심선이 상판 위면 폭 안의 위층)
+        const own0 = r * grid.nx + c
+        const here = banked.solved.has(own0) ? zs[own0] : Math.max(...cells.map((k) => zs[k]))
+        for (const k of cells) if (Math.abs(zs[k] - here) < 1.5) trunk.add(k)
       }
     }
+  }
   const shaped = terrainIn
     ? shapeGround(terrainIn, {
         X0,
@@ -1976,6 +1988,20 @@ export async function buildSiteModel(
         return Math.abs(a[0] + sx * t - x) < 0.6 && Math.abs(a[1] + sy * t - y) < 0.6
       })
     runs.push(...abutments(decks, joints, lidAt, zAt, terrain.cell, onRoad, byWall, onTrunk))
+    // 넓은 본선에 붙은 옹벽의 윗선은 그 본선 높이 (모서리에서 벽 아래 칸과 섞여 1m 낮게 읽혀 본선 가장자리가 꺼졌음 — 2026-12-27 무진교 동쪽 끝)
+    if (sg && grid && trunk.size)
+      for (const w of runs) {
+        if (w.sort === 'levee') continue
+        w.top.forEach((q, i) => {
+          const zs = [3, 5, 7].flatMap((e) => {
+            const k = Math.floor((grid.y0 - (q[1] + w.up[i][1] * e) - Y0) / grid.cell) * grid.nx + Math.floor((q[0] + w.up[i][0] * e + X0 - grid.x0) / grid.cell)
+            return trunk.has(k) ? [sg.z[k] - z0] : []
+          })
+          if (!zs.length) return
+          const to = zs.sort((m, n) => m - n)[zs.length >> 1] - 0.03
+          if (w.hi[i] < to && to - w.hi[i] < 1.5) w.hi[i] = to
+        })
+      }
     stitchRuns(runs, terrain.cell, (a, b) => own.some((l) => l.pts.some((q, i) => i > 0 && Math.abs(q[0] - a[0]) + Math.abs(q[1] - a[1]) < 400 && hits(a, b, l.pts[i - 1], q))))
   }
   if (terrain) runs.push(...pitRuns)
@@ -2726,9 +2752,15 @@ export async function buildSiteModel(
     walks.filter((p) => !lowWalkSet.has(p)),
     bridges,
   )
+  // 밑길을 따라가며 상판을 가로지르는 조각은 밑길의 인도 → 땅에
+  const sunk = ws.on.filter((o) => walksBeneath(o.poly, o.deck))
+  ws.on = ws.on.filter((o) => !sunk.includes(o))
   // 상판 밖으로 몇 cm 삐져나온 인도가 다리 밑 비탈로 떨어지지 않게
   const trim = deckTrim(ws.ground, ws.on.length ? bridges.flatMap((dk) => dk.railSegs) : [])
-  let walksGround = [...minus(ws.ground, trim.outer), ...lowWalks, ...walksLow]
+  // (변이 거의 겹친 채 따로 두면 면 빼기가 몇 분씩 걸림 → 바닥 인도와 한 면으로)
+  const round = (p: Poly): Poly => ({ outer: p.outer.map(([x, y]): XY => [Math.round(x * 100) / 100, Math.round(y * 100) / 100]), holes: p.holes })
+  const flatWalks = [...minus(ws.ground, trim.outer), ...lowWalks, ...walksLow]
+  let walksGround = sunk.length ? weave(flatWalks, sunk.map((o) => round(o.poly))) : flatWalks
   const walksOnDeck = ws.on.flatMap((o) => minus([o.poly], trim.inner).map((poly) => ({ poly, deck: o.deck })))
   // 다리 밑의 횡단보도·교통섬·보도 면은 통째로 땅에 (belowAtFn이 봄 — 면 가장자리까지 들게 15cm 넓힘)
   const islands = safety.filter((q) => q.kind === 'island').map((q) => q.poly)
@@ -2771,6 +2803,22 @@ export async function buildSiteModel(
     for (const w of pitRuns) for (const pts of keepRuns(w.top.map((p, i): XY => [p[0] + w.up[i][0] * 0.2, p[1] + w.up[i][1] * 0.2]), (i) => w.hi[i] - w.lo[i] > 0.6)) fences.push({ pts, kind: '난간 (지하차도)', material: '콘크리트' })
   }
   const siteRings = flat ? sitePolys.flatMap((p) => [p.outer, ...p.holes]) : []
+  /** 지도의 옹벽 선이 다리와 길이 만나는 이음매를 가로지르는 자리 (한쪽은 상판, 한쪽은 같은 높이의 길) — 윗머리가 길 위 턱으로 보임 (2026-12-27 무진교 동쪽 끝) */
+  const spansNow = decks.filter((dk) => dk.kind === 'bridge')
+  const onSeam = (x: number, y: number, w: WallRun): boolean => {
+    let [best, up]: [number, XY | null] = [2, null]
+    for (let i = 1; i < w.top.length; i++) {
+      const d = segDist(x, y, w.top[i - 1], w.top[i])
+      if (d < best) [best, up] = [d, w.up[i]]
+    }
+    if (!up) return false
+    const [ux, uy] = up as XY
+    if (![1, 2, 3].some((d) => inPaved(x + ux * d, y + uy * d))) return false
+    return [0.5, 1.5, 3].some((d) => {
+      const dk = deckAt(spansNow, x - ux * d, y - uy * d)
+      return !!dk && Math.abs(dk.zTop(x, y) - zAt(x + ux * 1.5, y + uy * 1.5)) < 1.2
+    })
+  }
   const wallBodies: WallFace[] = runs
     .map((w, i) => ({
       kind: w.kind,
@@ -2779,7 +2827,7 @@ export async function buildSiteModel(
       tris: faceOf[i],
       ...(w.sort === 'stone' ? { uv: faceUv(w, faceOf[i]) } : {}),
       // (교대 위에는 상판이 얹히므로 윗머리 없음)
-      cap: w.kind === '교대' ? [] : copingTris(splitRunAt(w, siteRings), (x, y) => !inFlat(x, y) && !stepCells?.has(Math.floor((terrain!.y0 - y) / terrain!.cell) * terrain!.cols + Math.floor((x - terrain!.x0) / terrain!.cell)), inPaved),
+      cap: w.kind === '교대' ? [] : copingTris(splitRunAt(w, siteRings), (x, y) => !inFlat(x, y) && !onSeam(x, y, w) && !stepCells?.has(Math.floor((terrain!.y0 - y) / terrain!.cell) * terrain!.cols + Math.floor((x - terrain!.x0) / terrain!.cell)), inPaved),
     }))
     .filter((w) => w.tris.length)
   // 지하차도 어귀

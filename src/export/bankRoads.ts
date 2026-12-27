@@ -24,6 +24,8 @@ export interface BankIn {
   contours: { pts: XY[]; z: number }[]
   /** 표고점 (해발) */
   spots: { x: number; y: number; z: number }[]
+  /** 둘레 지형과 안 맞아 뺀 표고점 — 다리 위에 찍힌 것만 상판 높이로 씀 (땅보다 몇 m 높아 '튀는 점'으로 걸러짐) */
+  dropped?: { x: number; y: number; z: number }[]
   /** 다리·고가 (밑길을 알면 under) */
   decks: { polys: Poly[]; under?: UnderRoad[]; joins?: DeckJoin[] }[]
   /** 정밀도로지도 노면 높이 (해발) */
@@ -50,8 +52,6 @@ const FADE = 80
 const RISE = 2
 /** 옹벽 양쪽이 모두 도로인 길이가 이만큼은 되어야 (m) */
 const BOTH = 15
-/** 다리 끝의 계단으로 볼 옆면의 가장 긴 길이 (m) */
-const STAIR = 15
 /** 길을 가로지르는 쪽은 이만큼 더 세게 이음 (길은 가로로 평평함) */
 const FLAT = 10
 
@@ -141,6 +141,11 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
     const i = at(x, y)
     return i >= 0 && road[i] === 1 && !deck[i]
   }
+  /** 원래 지형 높이 */
+  const raw = (x: number, y: number) => {
+    const i = at(x, y)
+    return i < 0 ? NaN : g.z[(r0 + Math.floor(i / W)) * g.nx + c0 + (i % W)]
+  }
   const split = firm.filter((w) => {
     let both = 0
     walk(w.pts, 2, ([x, y], [dx, dy]) => {
@@ -156,6 +161,8 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
   const abut: [XY, XY][] = []
   /** 다리마다 그 교대 (다리 위 길을 양쪽에서 이을 때) */
   const mine = new Map<BankIn['decks'][number], [XY, XY][]>()
+  /** 다리마다 밑길의 높이 (해발) */
+  const under = new Map<BankIn['decks'][number], number>()
   for (const d of inp.decks) {
     const over = overDir(d.joins ?? [])
     for (const p of d.polys) {
@@ -180,20 +187,48 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
         if (enters) mine.get(d)?.push([a, b]) ?? mine.set(d, [[a, b]])
         end[i] = enters
       })
-      // 끝이 계단 모양인 다리: 두 끝 변 사이의 짧은 옆면도 교대 (2026-12-27 유촌3교: 그 8m로 본선 높이가 다리 밑을 지나 옆길까지 새어 4m 솟았음)
-      if (!over || !end.includes(true)) continue
+      // 끝이 계단 모양인 다리: 같은 쪽을 보는 두 끝 변 사이의 옆면도 교대
+      // (2026-12-27 유촌3교: 북쪽은 8m, 남쪽은 80m짜리 옆면으로 본선 높이가 다리 밑을 지나 옆길까지 새어 4m 솟고 상판에 구멍이 났음)
+      if (!over) continue
       const n = p.outer.length
       const along = p.outer.map((q) => q[0] * over[0] + q[1] * over[1])
-      const most = Math.min(STAIR, (Math.max(...along) - Math.min(...along)) * 0.3)
+      const size = Math.max(...along) - Math.min(...along)
+      /** 밑길의 높이 */
+      const lows = (d.under ?? []).filter((u) => !u.walk).flatMap((u) => u.pts.filter((q) => inPoly(q, p)).map(([x, y]) => raw(x, y))).filter(Number.isFinite).sort((a, b) => a - b)
+      const low = lows.length ? lows[lows.length >> 2] : NaN
+      if (lows.length) under.set(d, Math.min(low, under.get(d) ?? Infinity))
+      const ccw = p.outer.reduce((t, q, i) => t + q[0] * p.outer[(i + 1) % n][1] - p.outer[(i + 1) % n][0] * q[1], 0) > 0 ? 1 : -1
+      /** 끝 변이 보는 쪽 (다리 방향 ±1, 끝 변이 아니면 0): 다리를 가로지르고, 바로 밖이 밑길보다 한참 높은 도로 */
+      const facing = p.outer.map((a, i) => {
+        const b = p.outer[(i + 1) % n]
+        const L = len(a, b)
+        if (L < 0.5) return 0
+        const o: XY = [((b[1] - a[1]) / L) * ccw, (-(b[0] - a[0]) / L) * ccw]
+        const f = o[0] * over[0] + o[1] * over[1]
+        if (Math.abs(f) < 0.6) return 0
+        if (end[i]) return Math.sign(f)
+        const m: XY = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+        return L >= 3 && [5, 9].some((e) => paved(m[0] + o[0] * e, m[1] + o[1] * e) && raw(m[0] + o[0] * e, m[1] + o[1] * e) > low + 3) ? Math.sign(f) : 0
+      })
       for (let i = 0; i < n; i++) {
-        if (!end[i] || end[(i + 1) % n]) continue
+        if (!facing[i] || facing[(i + 1) % n]) continue
         const run: [XY, XY][] = []
         let sum = 0
-        for (let k = (i + 1) % n; !end[k] && sum <= most; k = (k + 1) % n) {
+        let k = (i + 1) % n
+        for (; !facing[k] && sum <= size * 0.7; k = (k + 1) % n) {
           run.push([p.outer[k], p.outer[(k + 1) % n]])
           sum += len(...run[run.length - 1])
         }
-        if (sum <= most) abut.push(...run)
+        if (k === i || !facing[k] || facing[k] !== facing[i]) continue
+        abut.push(...run)
+        // (옆면을 사이에 둔 상판과 둑길은 같은 길 → 상판에 적힌 높이에 함께 묶음)
+        mine.get(d)?.push(...run) ?? mine.set(d, [...run])
+        for (const q of [i, k]) if (!end[q]) {
+          end[q] = true
+          const e: [XY, XY] = [p.outer[q], p.outer[(q + 1) % n]]
+          abut.push(e)
+          mine.get(d)?.push(e) ?? mine.set(d, [e])
+        }
       }
     }
   }
@@ -383,12 +418,14 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
       const u = overDir(d.joins ?? [])
       if (!u) continue
       const inside = (x: number, y: number) => d.polys.some((p) => inPoly([x, y], p))
-      const tops = inp.spots.filter((s) => inside(s.x, s.y) && s.z - (z[at(s.x, s.y)] ?? Infinity) > 3)
+      const tops = [...inp.spots, ...(inp.dropped ?? [])].filter((s) => inside(s.x, s.y) && s.z - Math.min(z[at(s.x, s.y)] ?? Infinity, under.get(d) ?? Infinity) > 3)
       const got: { k: number; x: number; y: number }[] = []
       for (const e of edges)
-        walk(e, cell, ([x, y]) => {
-          const g1 = inside(x + u[0] * 0.5, y + u[1] * 0.5) ? -1 : 1
-          const i = place(x + u[0] * g1 * cell * 0.6, y + u[1] * g1 * cell * 0.6)
+        walk(e, cell, ([x, y], [dx, dy]) => {
+          const [nx, ny] = [-dy, dx]
+          // 변의 바깥쪽으로 (끝 변이면 다리 방향, 계단 옆면이면 그 옆)
+          const g1 = inside(x + nx * 0.5, y + ny * 0.5) ? -1 : 1
+          const i = place(x + nx * g1 * cell * 0.6, y + ny * g1 * cell * 0.6)
           const k = i < 0 ? undefined : where.get(i)
           if (k !== undefined && !got.some((q) => q.k === k)) got.push({ k, x, y })
         })
