@@ -24,13 +24,15 @@ import type { RoofTitle } from '../sources/buildingRegister'
 import { gableFloorRule, pitchedFits, roofKindOf, ruleRoof, type ModelRoof } from './roofs'
 import { bankRoads, hits } from './bankRoads'
 import { cutBanks } from './deckBanks'
+import { offDeckTops } from './deckSpots'
 import { wallSider } from './wallSide'
+import { clearRoads } from './fenceGaps'
 import { aimLamps, type LampSpot } from './lampAim'
 import { levelApproaches, rampWalls } from './approach'
 import { belowAtFn, buildDecks, deckAt, inPoly as polyHas, lineZ, markZ, nextTo, railPieces, roadAtFn, type Deck, type DeckSrc, type UnderRoad } from './bridges'
 import { crossingPairs, layersOf } from './deckLevels'
 import { joinCutPieces } from './deckPieces'
-import { bandPoly, bendGround, cellsOnRings, copingTris, faceUv, onBand, patchZ, settleGround, splitRunAt, terrainZ, wallRuns, type GroundPatch, type WallSort } from './wallGround'
+import { bandPoly, bendGround, cellsOnRings, copingTris, faceUv, onBand, patchZ, settleGround, splitRunAt, stitchRuns, terrainZ, wallRuns, type GroundPatch, type WallSort } from './wallGround'
 import { roadNet, underPaths } from './roadNet'
 import { splitZone } from './floodplain'
 import { minus } from './groundCover'
@@ -1415,12 +1417,12 @@ export async function buildSiteModel(
   // ── 땅 다듬기 (groundShape.ts): 물 밑을 파고 물 높이를 고르게, 도로 면을 매끈하게 (정밀도로지도 노면 높이가 있으면 기준점으로)
   // 지하주차장 출입구·지하차도 둘레의 정밀도로지도 노면 높이는 뺌 (2026-12-03 — 경사로를 따라 내려가는 노면이 도로 면을 끌어내렸음)
   const zones = structureZones(n, f)
-  const hdPts = (d.hd?.ground ?? [])
+  const hdPts = offDeckTops((d.hd?.ground ?? [])
     .map((g) => {
       const [x, y] = f([g.lon, g.lat])
       return { x, y, z: g.z }
     })
-    .filter((q) => !zones.nearRamp(q.x, q.y))
+    .filter((q) => !zones.nearRamp(q.x, q.y)), bridgeSrc)
   const linesOfGeom = (g: { type: string; coordinates: unknown }) =>
     (g.type === 'LineString' ? [g.coordinates as Position[]] : (g.coordinates as Position[][])).map((c) => c.map(f))
   /** 상판 옆 변을 따라 그린 등고선 빼기 (deckContours.ts) */
@@ -1879,6 +1881,7 @@ export async function buildSiteModel(
         return Math.abs(a[0] + sx * t - x) < 0.6 && Math.abs(a[1] + sy * t - y) < 0.6
       })
     runs.push(...abutments(decks, joints, lidAt, zAt, terrain.cell, onRoad, byWall))
+    stitchRuns(runs, terrain.cell)
   }
   if (terrain) runs.push(...pitRuns)
   /** 잰 높이로 단이 선 대지 경계가 지나는 칸은 그대로 */
@@ -2078,6 +2081,9 @@ export async function buildSiteModel(
   const green = banks.flatMap((b) => b.polys).map((p) => ({ p, b: bboxOf(p.outer) }))
   const onGreen = (x: number, y: number) => green.some(({ p, b }) => x > b[0] && x < b[2] && y > b[1] && y < b[3] && polyHas([x, y], p))
   const lowPaths = decks.flatMap((dk) => (dk.under ?? []).filter((u) => u.walk))
+  /** 다리 밑 차도 옆 (산책로가 아니라 그 차도의 인도 — 2026-12-27 유덕교: 다리 밑 인도가 차도 면 아래에 깔려 안 보였음) */
+  const lowRoadPaths = decks.flatMap((dk) => (dk.under ?? []).filter((u) => !u.walk))
+  const byLowRoad = (x: number, y: number) => lowRoadPaths.some((u) => nearPath(u.pts, x, y).d < u.w / 2 + 10)
   if (n)
     for (const [i, { pts: mid, w: width }] of walkRead.centre.entries()) {
       // centre의 앞쪽은 연석선과 같은 차례
@@ -2094,7 +2100,7 @@ export async function buildSiteModel(
           const [a, b] = [d[Math.max(0, i - 1)], d[Math.min(d.length - 1, i + 1)]]
           const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
           const [nx, ny] = [(-(b[1] - a[1]) / L) * (width / 2 + 1.5), ((b[0] - a[0]) / L) * (width / 2 + 1.5)]
-          if (bridgeSrc.some((s) => s.polys.some((r) => polyHas([x, y], r)))) return lowPaths.some((u) => nearPath(u.pts, x, y).d < 1)
+          if (bridgeSrc.some((s) => s.polys.some((r) => polyHas([x, y], r)))) return !byLowRoad(x, y) && lowPaths.some((u) => nearPath(u.pts, x, y).d < 1)
           return onGreen(x, y) && !onRoad(x + nx, y + ny) && !onRoad(x - nx, y - ny)
         })
         const trail = side.map((_, i) => {
@@ -2403,7 +2409,9 @@ export async function buildSiteModel(
     .map((p) => ({ ...shift(p), arms: p.arms.map((a) => ({ ...a, to: beside(a.to) ?? a.to })), kinds: [...p.kinds] }))
   /** 위아래 도로를 나누는 옹벽에 붙은 선은 한쪽으로 (벽을 타고 오르내리지 않게) */
   const oneSide = wallSider(splits, zAt)
-  const barriers = hdd ? hdd.barriers.flatMap((b) => linesOfGeom(b.geom).flatMap((q) => clipLine(q, half)).flatMap((l) => railPieces(decks, l)).flatMap((q) => (q.deck === undefined ? offSiteRail(q.pts, sitePolys).map((pts) => ({ ...q, pts })) : [q])).map((q) => ({ ...q, pts: q.deck === undefined ? oneSide(q.pts) : q.pts, central: b.central }))) : []
+  /** 찻길을 가로막는 토막을 비움 (fenceGaps.ts) */
+  const openRoad = clearRoads(own, insideOf(roads))
+  const barriers = hdd ? hdd.barriers.flatMap((b) => linesOfGeom(b.geom).flatMap((q) => clipLine(q, half)).flatMap((l) => railPieces(decks, l)).flatMap((q) => (q.deck === undefined ? offSiteRail(q.pts, sitePolys).map((pts) => ({ ...q, pts })) : [q])).flatMap((q) => (q.deck === undefined ? openRoad(q.pts).map((pts) => ({ ...q, pts: oneSide(pts) })) : [q])).map((q) => ({ ...q, central: b.central }))) : []
   const bumps = hdd ? clipPolys(hdd.bumps.flatMap((g) => polysOf(g, f)), half) : []
   const garages = n ? clipPolys(n.garages.flatMap((g) => garageRings(g.geom, f).map((outer) => ({ outer, holes: [] }))), half).filter((p) => !sitePolys.some((s) => polyHas([p.outer.reduce((t, q) => t + q[0], 0) / p.outer.length, p.outer.reduce((t, q) => t + q[1], 0) / p.outer.length], s))) : []
   // 담장·철책: 정밀도로지도 방호시설과 같은 것(0.7m 안)은 한 번만, 내 대지에 딸린 것은 헌 것으로 (siteClear.ts)
@@ -2425,7 +2433,7 @@ export async function buildSiteModel(
             (deck === undefined && sitePolys.length
               ? splitAtSite(pts, sitePolys, street).flatMap((q) => (q.old ? [q] : offSiteRail(q.pts, sitePolys).map((l) => ({ pts: l, old: false }))))
               : [{ pts, old: false }]
-            ).map((q) => ({
+            ).flatMap((q) => (deck === undefined ? openRoad(q.pts).map((l) => ({ ...q, pts: l })) : [q])).map((q) => ({
               pts: deck === undefined ? oneSide(q.pts) : q.pts,
               kind: w.kind,
               ...(w.material ? { material: w.material } : {}),

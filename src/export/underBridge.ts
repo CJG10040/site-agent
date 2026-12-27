@@ -397,8 +397,9 @@ export function underGround(
   const bridges = decks.filter((q) => q.kind === 'bridge')
   const cover = (x: number, y: number) => deckAt(bridges, x, y)
   // 같은 길이 나란한 다리 둘의 밑길로 두 번 들어 있으면 긴 쪽으로 한 번만 고름 (짧은 쪽이 끝나는 데서 턱이 지지 않게)
-  const jobs = bridges.flatMap((dk) => (dk.under ?? []).map((u) => ({ dk, u }))).sort((a, b) => b.u.pts.length - a.u.pts.length)
-  const done: { pts: XY[]; w: number }[] = []
+  // 차도 먼저 (나란한 보도는 그 차도 높이를 따름)
+  const jobs = bridges.flatMap((dk) => (dk.under ?? []).map((u) => ({ dk, u }))).sort((a, b) => Number(!!a.u.walk) - Number(!!b.u.walk) || b.u.pts.length - a.u.pts.length)
+  const done: { pts: XY[]; w: number; z?: number[] }[] = []
   for (const { dk, u } of jobs) {
     trimRides(u, dk, bridges)
     if (u.pts.length < 3) {
@@ -432,12 +433,28 @@ export function underGround(
     const cap = ceil.slice(from, to + 1)
     const n = pts.length
     if (n < 3) continue
+    const mineAt = (i: number) => holds(dk.polys, pts[i])
     const inside = pts.filter((p) => holds(dk.polys, p))
     if (done.some((o) => Math.abs(o.w - u.w) < 1 && inside.every((p) => nearPath(o.pts, p[0], p[1]).d < 1))) continue
-    done.push({ pts, w: u.w })
+    const mark: (typeof done)[number] = { pts, w: u.w }
+    done.push(mark)
     const lids = pts.map(([x, y]) => cover(x, y))
     const inn = lids.map((q) => !!q)
-    const was = pts.map(([x, y]) => zAt(x, y))
+    // 밑 차도 옆의 보도는 차도 높이로 — 교대에 붙은 끝에서 재면 둑과 섞인 높이라 다리 밑 양옆이 솟았음 (2026-12-27 유덕교)
+    const beside = (x: number, y: number): number => {
+      let [best, v] = [Infinity, Infinity]
+      if (u.walk)
+        for (const o of done) {
+          if (!o.z) continue
+          const q = nearPath(o.pts, x, y)
+          if (q.d < o.w / 2 + 10 && q.d < best) [best, v] = [q.d, o.z[q.i] + 0.15]
+        }
+      return v
+    }
+    const next = pts.map(([x, y]) => beside(x, y))
+    /** 밑 차도를 따라가는 보도 */
+    const along = pts.filter((_, i) => mineAt(i) && Number.isFinite(next[i])).length > inside.length * 0.6
+    const was = pts.map(([x, y], i) => (along && Number.isFinite(next[i]) ? next[i] : zAt(x, y)))
     const z = [...was]
     const under = [...inn]
     for (let i = 0; i < n; i++) {
@@ -447,7 +464,7 @@ export function underGround(
     }
     // 다리 밑: 드나드는 자리(3m 밖) 땅 높이를 곧게 이음
     for (let i = 0; i < n; i++) {
-      if (!under[i]) continue
+      if (!under[i] || along) continue
       let j = i
       while (j + 1 < n && under[j + 1]) j++
       const a = i > 0 ? was[Math.max(0, i - 3)] : j + 1 < n ? was[Math.min(n - 1, j + 3)] : was[i]
@@ -477,6 +494,7 @@ export function underGround(
       const t = Math.min(1, Math.min(i, n - 1 - i) / 10)
       z[i] = was[i] + (z[i] - was[i]) * t * t * (3 - 2 * t)
     }
+    if (!u.walk) mark.z = z
     // 면 밖 여유: 5m 칸에서는 옆 칸의 비탈이 면 안까지 반 칸 끌려 들어와 길 귀퉁이가 뾰족하게 솟았음 (2026-12-23 제2광천교)
     const rim = Math.max(1, sg.cell * 0.6)
     const flat = u.w / 2 + rim

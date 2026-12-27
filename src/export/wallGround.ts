@@ -32,6 +32,8 @@ export interface WallRun {
   lo: number[]
   /** 점마다 위쪽 땅 방향 (단위) */
   up: XY[]
+  /** 처음·끝이 다른 벽과 한 모서리에서 만나는지 (stitchRuns) */
+  tied?: [boolean, boolean]
 }
 
 /** 벽이 지나는 칸을 다시 나눈 삼각형 (지형과 같은 칸 번호 = 행 × 열 수 + 열) */
@@ -257,6 +259,78 @@ export function wallRuns(walls: WallLine[], zAt: (x: number, y: number) => numbe
   return out
 }
 
+/** 교대 끝과 옹벽 끝을 이을 거리 (m) */
+const TIE = 3.5
+
+/**
+ * 다리 교대와 둑 옹벽을 모서리에서 이음 (runs를 바로 고침).
+ * 지도의 옹벽은 상판 모서리에서 1m쯤 떨어져 끝나, 그 틈의 땅이 위에서 아래까지 비탈로 흘러내렸음 (2026-12-27 유덕교 네 귀퉁이의 세모난 흙)
+ */
+export function stitchRuns(runs: WallRun[], cell: number): void {
+  type End = { w: WallRun; e: 0 | 1 }
+  const tip = ({ w, e }: End) => (e ? w.top.length - 1 : 0)
+  const meet = (a: XY, da: XY, b: XY, db: XY): XY | null => {
+    const det = da[0] * db[1] - da[1] * db[0]
+    if (Math.abs(det) < 0.3) return null
+    const t = ((b[0] - a[0]) * db[1] - (b[1] - a[1]) * db[0]) / det
+    return [a[0] + da[0] * t, a[1] + da[1] * t]
+  }
+  /** 끝에서 밖으로 나가는 방향 (끝 3m로) */
+  const out = (l: XY[], e: 0 | 1): XY => {
+    const q = e ? l : [...l].reverse()
+    const b = q[q.length - 1]
+    let a = q[q.length - 2]
+    for (let k = q.length - 2; k >= 0; k--) {
+      a = q[k]
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= 3) break
+    }
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+    return [(b[0] - a[0]) / L, (b[1] - a[1]) / L]
+  }
+  const ends = runs.flatMap((w): End[] => (w.sort === 'levee' || w.top.length < 2 ? [] : [{ w, e: 0 }, { w, e: 1 }]))
+  for (const a of ends) {
+    if (a.w.kind !== '교대' || a.w.tied?.[a.e]) continue
+    const pa = a.w.top[tip(a)]
+    let [best, b]: [number, End | null] = [TIE, null]
+    for (const q of ends) {
+      if (q.w === a.w || q.w.kind === '교대' || q.w.tied?.[q.e]) continue
+      const p = q.w.top[tip(q)]
+      const d = Math.hypot(p[0] - pa[0], p[1] - pa[1])
+      if (d < best) [best, b] = [d, q]
+    }
+    if (!b) continue
+    const pb = b.w.top[tip(b)]
+    // 교대 윗선의 끝은 둑과 다리 밑 바닥이 섞인 높이라, 안쪽의 제 높이로
+    const hi = b.w.hi[tip(b)]
+    const run = a.w.top.map((q) => Math.hypot(q[0] - pa[0], q[1] - pa[1]))
+    const solid = Math.max(...a.w.hi.filter((_, i) => run[i] < cell * 2.5 + 1))
+    if (Math.abs(solid - hi) > 1.2) continue
+    const [da, db] = [out(a.w.top, a.e), out(b.w.top, b.e)]
+    const far = (q: XY | null) => !q || Math.hypot(q[0] - pa[0], q[1] - pa[1]) > TIE || Math.hypot(q[0] - pb[0], q[1] - pb[1]) > TIE
+    let T = meet(pa, da, pb, db)
+    if (!T || far(T)) T = pb
+    let F = meet(a.w.foot[tip(a)], da, b.w.foot[tip(b)], db)
+    const fb = b.w.foot[tip(b)]
+    if (!F || Math.hypot(F[0] - T[0], F[1] - T[1]) > 2) F = [T[0] + fb[0] - pb[0], T[1] + fb[1] - pb[1]]
+    a.w.hi = a.w.hi.map((v, i) => (run[i] < cell * 1.6 ? Math.max(v, Math.min(solid, hi + 0.1)) : v))
+    const lo = Math.min(a.w.lo[tip(a)], b.w.lo[tip(b)])
+    const [ua, ub] = [a.w.up[tip(a)], b.w.up[tip(b)]]
+    const U = Math.hypot(ua[0] + ub[0], ua[1] + ub[1]) || 1
+    const up: XY = [(ua[0] + ub[0]) / U, (ua[1] + ub[1]) / U]
+    for (const [q, d] of [[a, da], [b, db]] as const) {
+      const { w, e } = q
+      const v = (i: number) => (w.top[i][0] - T[0]) * d[0] + (w.top[i][1] - T[1]) * d[1]
+      // 모서리를 지나친 점은 버림
+      const keep = w.top.map((_, i) => i).filter((i) => v(i) < -0.05)
+      if (!keep.length) continue
+      const put = <V,>(l: V[], x: V): V[] => (e ? [...keep.map((i) => l[i]), x] : [x, ...keep.map((i) => l[i])])
+      const next = { top: put(w.top, T), foot: put(w.foot, F), hi: put(w.hi, hi), lo: put(w.lo, lo), up: put(w.up, up) }
+      Object.assign(w, next)
+      w.tied = [e === 0 || !!w.tied?.[0], e === 1 || !!w.tied?.[1]]
+    }
+  }
+}
+
 /** p에서 n 쪽으로 나간 자리가 선에서 제 거리만큼 떨어져 있는 가장 먼 거리 (w까지) */
 function inward(line: XY[], p: XY, n: XY, w: number): number {
   const ok = (d: number) => {
@@ -430,7 +504,7 @@ export function settleGround(t: ModelTerrain, runs: WallRun[], avoid: (k: number
           }
           // 구간의 끝을 넘어간 자리는 그대로 (벽이 땅으로 잦아듦)
           const L = Math.hypot(b[0] - a[0], b[1] - a[1])
-          if ((i === 0 && p.raw * L < -0.2) || (i + 2 === w.top.length && (p.raw - 1) * L > 0.2)) continue
+          if ((i === 0 && !w.tied?.[0] && p.raw * L < -0.2) || (i + 2 === w.top.length && !w.tied?.[1] && (p.raw - 1) * L > 0.2)) continue
           if (p.d <= q.d) {
             if (p.d < near) put(above, k, p.d, lerp(w.hi[i], w.hi[i + 1], p.t))
           } else if (q.d < near) put(below, k, q.d, lerp(w.lo[i], w.lo[i + 1], q.t))
