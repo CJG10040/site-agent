@@ -652,6 +652,20 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
     }
   }
 
+  // 확인된 옹벽: 이웃 칸을 이은 선이 옹벽을 건너면 끊음
+  const bars = new Map<number, [XY, XY][]>()
+  for (const s of inp.split ?? []) {
+    const n = Math.max(1, Math.ceil(Math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]) / (cell / 2)))
+    const put = new Set<number>()
+    for (let t = 0; t <= n; t++) {
+      const [c, r] = [Math.round(colOf(s[0][0] + ((s[1][0] - s[0][0]) * t) / n)), Math.round(rowOf(s[0][1] + ((s[1][1] - s[0][1]) * t) / n))]
+      for (let y = Math.max(0, r - 1); y <= Math.min(H - 1, r + 1); y++) for (let x = Math.max(0, c - 1); x <= Math.min(W - 1, c + 1); x++) put.add(y * W + x)
+    }
+    for (const i of put) bars.get(i)?.push(s) ?? bars.set(i, [s])
+  }
+  const mid = (i: number): XY => [g.x0 + (c0 + (i % W) + 0.5) * cell - X0, ly(Math.floor(i / W))]
+  const hard = bars.size ? (i: number, j: number) => !!bars.get(i)?.some(([p, q]) => hits(mid(i), mid(j), p, q)) : undefined
+
   // ── 도로
   const mR = new Uint8Array(N)
   raster(inp.roads, mR, 1)
@@ -746,19 +760,6 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
         }
       }
     }
-    // 확인된 옹벽: 이웃 칸을 이은 선이 옹벽을 건너면 끊음
-    const bars = new Map<number, [XY, XY][]>()
-    for (const s of inp.split ?? []) {
-      const n = Math.max(1, Math.ceil(Math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]) / (cell / 2)))
-      const put = new Set<number>()
-      for (let t = 0; t <= n; t++) {
-        const [c, r] = [Math.round(colOf(s[0][0] + ((s[1][0] - s[0][0]) * t) / n)), Math.round(rowOf(s[0][1] + ((s[1][1] - s[0][1]) * t) / n))]
-        for (let y = Math.max(0, r - 1); y <= Math.min(H - 1, r + 1); y++) for (let x = Math.max(0, c - 1); x <= Math.min(W - 1, c + 1); x++) put.add(y * W + x)
-      }
-      for (const i of put) bars.get(i)?.push(s) ?? bars.set(i, [s])
-    }
-    const mid = (i: number): XY => [g.x0 + (c0 + (i % W) + 0.5) * cell - X0, ly(Math.floor(i / W))]
-    const hard = bars.size ? (i: number, j: number) => !!bars.get(i)?.some(([p, q]) => hits(mid(i), mid(j), p, q)) : undefined
     const side = splitLevels({ W, H, cell, z: Z, road: mR, rr, w, v, blend, open, drawn, ends, hard })
     for (let i = 0; i < N; i++) {
       if (bw[i] < 1e-6 || !Number.isFinite(Z[i]) || mW[i]) continue
@@ -821,8 +822,8 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
   //    (옹벽이 사이에 있으면 끊음 — 도로는 옹벽이 끝나는 데서도 차가 다닐 비탈로 이어지게)
   if (walled) {
     const { tE, tS } = walled as { tE: Float32Array; tS: Float32Array }
-    /** 이웃 칸 i → j 사이 벽 높이 */
-    const between = (i: number, j: number) => Math.abs(j === i + 1 ? tE[i] : j === i - 1 ? tE[j] : j > i ? tS[i] : tS[j])
+    /** 이웃 칸 i → j 사이 벽 높이 (길과 길 사이의 옹벽은 단 높이와 상관없이 막음 — 2026-12-27 무진교 서쪽: 7m 아래 옆길이 섞여 본선이 1m 꺼졌음) */
+    const between = (i: number, j: number) => hard?.(i, j) ? Infinity : Math.abs(j === i + 1 ? tE[i] : j === i - 1 ? tE[j] : j > i ? tS[i] : tS[j])
     const path = mRoad.slice()
     for (const { pts, w } of inp.walks ?? [])
       pts.forEach(([ax, ay], k) => {

@@ -181,6 +181,12 @@ export function abutments(decks: Deck[], joints: Map<Deck, Joint[]>, lid: ZFn, n
           Object.assign(s, { ok: true, hi: a.hi + (b.hi - a.hi) * t, lo: Math.min(s.lo, a.lo + (b.lo - a.lo) * t) })
         }
       }
+      // 꺾인 모서리 한 점은 두 변의 바깥이 섞여 혼자 낮게 읽힘 → 양옆만큼 (계단 모양 다리 끝에 삼각 구멍이 났음)
+      const his = seg.map((s) => s.hi)
+      seg.forEach((s, i) => {
+        const [a, b] = [(i + n - 1) % n, (i + 1) % n]
+        if (s.ok && seg[a].ok && seg[b].ok) s.hi = Math.max(s.hi, Math.min(his[a], his[b]))
+      })
       const start = seg.findIndex((s) => !s.ok)
       for (let i = 0; i < n; ) {
         const at = (k: number) => seg[(start + k + n) % n]

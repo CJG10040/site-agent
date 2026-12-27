@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, test } from 'vitest'
 import { buildDiagramData, type DiagramData, type NgiiData } from '../src/diagrams/data'
 import type { Poly, XY } from '../src/export/deckLevels'
 import { pickDeckSpots, seamHeight } from '../src/export/deckSpots'
+import { bankRoads } from '../src/export/bankRoads'
 import { aimLamps } from '../src/export/lampAim'
 import { buildSiteModel, modelDataOf, type SiteModel } from '../src/export/siteModel'
 import { wallSider } from '../src/export/wallSide'
@@ -193,5 +194,67 @@ describe('옹벽에 붙은 선', () => {
     expect(out.every(([x]) => x === 0)).toBe(true)
     const far: XY[] = [[-50, 9], [50, 9]]
     expect(side(far)).toBe(far)
+  })
+})
+
+// 1:1,000 지도의 다리 면은 직사각형을 이어 붙인 계단 모양이고, 방음벽 선은 다리 면보다 1m쯤 밖이고, 옆길에는 높이가 드문드문만 있음
+// (2026-12-27 유촌3교: 옆길이 4m 솟아 흙더미가 되고 방음벽이 강바닥에 섰음)
+describe.each([2, 5])('끝이 계단 모양인 다리와 방음벽 (땅 %dm 칸)', (cell) => {
+  let m: SiteModel
+  beforeAll(async () => {
+    const hug = [87.5, 112.5].flatMap((y) => [[-240, -20], [20, 240]].flatMap(([a, b]) => [20, 25].map((z) => ({ z, pts: Array.from({ length: 23 }, (_, i): XY => [a + ((b - a) * i) / 22, y]) }))))
+    const n = fakeNgii({ contours: hug, spots: [...[-200, -120, -60, 60, 120, 200].map((x) => ({ x, y: 100, z: 28 })), ...[-200, -120, -40, 40, 120, 200].flatMap((x) => [-200, 80, 200].map((y) => ({ x, y, z: 20 })))] })
+    n.roads = [poly(box(-300, 88, 300, 112)), poly(box(-8, -300, 8, 300)), poly(box(-300, 74, 300, 87))]
+    n.centers = [
+      { geom: line([-300, 100], [300, 100]), width: 24, lanes: 6, name: '본선' },
+      { geom: line([0, -300], [0, 300]), width: 16, lanes: 4, name: '네거리길' },
+      { geom: line([-300, 80], [0, 80]), width: 12, lanes: 2, name: '옆길' },
+      { geom: line([0, 80], [300, 80]), width: 12, lanes: 2, name: '옆길' },
+    ]
+    const wall = (y: number, a: number, b: number) => ({ geom: line([a, y], [b, y]), kind: '옹벽', h: 1, top: true })
+    n.walls = [wall(88, -240, -20), wall(88, 20, 240), wall(112, -240, -20), wall(112, 20, 240)] as NgiiData['walls']
+    const deck: Poly = { outer: [[-20, 88], [20, 88], [20, 100], [28, 100], [28, 112], [-28, 112], [-28, 100], [-20, 100]], holes: [] }
+    n.bridges = [{ geom: poly(deck), name: '계단교', kind: '도로교', length: 56, width: 24, height: null, deck: 'bridge', river: '하천없음' }]
+    n.fences = [{ geom: line([-60, 87.2], [60, 87.2]), kind: '소음방지책', material: '콘크리트' }] as NgiiData['fences']
+    m = await model(n, cell)
+  })
+  const z = (x: number, y: number) => m.zAt(x, y) + m.origin.elev!
+
+  test('옆길은 다리 모서리 앞에서도 낮고, 본선은 계단 자리에서도 이어짐', () => {
+    for (const x of [-120, -40, -24, -15, 15, 24, 40, 120]) expect(Math.abs(z(x, 80) - 20), `옆길 ${x}`).toBeLessThan(0.8)
+    for (const x of [-60, -40, -31, -24, 24, 31, 40, 60]) for (const y of [93, 107]) expect(Math.abs(m.roadAt(x, y) + m.origin.elev! - 28), `본선 ${x},${y}`).toBeLessThan(0.7)
+  })
+  test('다리 옆 변에 붙은 방음벽은 다리 위에', () => {
+    const on = m.fences.filter((w) => w.deck !== undefined)
+    expect(on.length).toBeGreaterThan(0)
+    const xs = on.flatMap((w) => w.pts.map((p) => p[0]))
+    expect(Math.min(...xs)).toBeLessThan(-19)
+    expect(Math.max(...xs)).toBeGreaterThan(19)
+  })
+})
+
+describe('끝이 계단 모양인 다리의 옆면', () => {
+  test('둑 위 길의 높이가 계단 옆면으로 새어 다리 밑길·옆길을 올리지 않음', () => {
+    // 5m 칸. 둑길 y 88~112 (28m), 나머지 20m. 다리는 x -20~20, 오른쪽 위만 28까지 나온 계단
+    const N = 120
+    const g = { nx: N, ny: N, x0: -300, y0: 300, cell: 5, z: new Float32Array(N * N) } as Parameters<typeof bankRoads>[0]
+    const at = (x: number, y: number) => Math.floor((300 - y) / 5) * N + Math.floor((x + 300) / 5)
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) g.z[r * N + c] = Math.abs(300 - (r + 0.5) * 5 - 100) < 12 && Math.abs(-300 + (c + 0.5) * 5) > 20 ? 28 : 20
+    const deck: Poly = { outer: [[-20, 88], [20, 88], [20, 100], [28, 100], [28, 112], [-20, 112]], holes: [] }
+    const wall = (y: number, a: number, b: number) => ({ pts: [[a, y], [b, y]] as XY[], kind: '옹벽', top: true })
+    const under = Array.from({ length: 121 }, (_, i): XY => [0, i + 40])
+    const r = bankRoads(g, {
+      X0: 0, Y0: 0, half: 250,
+      roads: [box(-300, 88, 300, 112), box(-8, -300, 8, 300), box(-300, 74, 300, 87)],
+      walls: [wall(88, -240, -20), wall(88, 20, 240), wall(112, -240, -20), wall(112, 28, 240)],
+      contours: [],
+      spots: [...[-200, -60, 60, 200].map((x) => ({ x, y: 100, z: 28 })), ...[-200, 200].map((x) => ({ x, y: 80, z: 20 }))],
+      decks: [{ polys: [deck], under: [{ pts: under, w: 16 }], joins: [{ x: -20, y: 100, r: 12 }, { x: 24, y: 100, r: 12 }] }],
+      lanes: [{ pts: [[-300, 100], [300, 100]], w: 24 }, { pts: [[0, -300], [0, 300]], w: 16 }, { pts: [[-300, 80], [300, 80]], w: 12 }],
+      water: [],
+    })
+    expect(r.walls.size).toBeGreaterThan(0)
+    for (const x of [-60, -20, 0, 22, 60]) expect(Math.abs(g.z[at(x, 80)] - 20), `옆길 ${x}`).toBeLessThan(0.3)
+    for (const x of [-60, -30, 24, 34, 60]) expect(Math.abs(g.z[at(x, 93)] - 28), `둑길 ${x}`).toBeLessThan(0.3)
   })
 })

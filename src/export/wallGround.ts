@@ -261,6 +261,8 @@ export function wallRuns(walls: WallLine[], zAt: (x: number, y: number) => numbe
 
 /** 교대 끝과 옹벽 끝을 이을 거리 (m) */
 const TIE = 3.5
+/** 이만큼 안이면 모서리를 돌아 만나는 벽도 곧게 이음 (m) */
+const NEAR_TIE = 5
 /** 옹벽을 곧게 늘이거나 줄여 교대와 만날 때, 옹벽 끝을 옮기는 거리 (m) — 1:5,000은 모서리에서 4~5m 모자라거나 지나침 */
 const SLIDE = 7
 /** 교대를 곧게 늘이면 만나는 옹벽까지 (m): 다리 옆 몇 m 밖에 선 날개벽 */
@@ -305,7 +307,7 @@ export function stitchRuns(runs: WallRun[], cell: number, bars: (a: XY, b: XY) =
       const d = Math.hypot(p[0] - pa[0], p[1] - pa[1])
       const x = d > TIE && d < SLIDE ? meet(pa, go, p, out(q.w.top, q.e)) : null
       const slid = !!x && Math.hypot(x[0] - pa[0], x[1] - pa[1]) < TIE && Math.hypot(x[0] - p[0], x[1] - p[1]) < SLIDE
-      if (d > TIE && !slid && ((p[0] - pa[0]) * go[0] + (p[1] - pa[1]) * go[1]) / d < 0.75) continue
+      if (d > TIE && !slid && ((p[0] - pa[0]) * go[0] + (p[1] - pa[1]) * go[1]) / d < (d < NEAR_TIE ? 0 : 0.75)) continue
       // (늘인 벽이 길을 막으면 안 됨 — 옆 다리로 드나드는 길, 효덕교)
       if (d > TIE && d < best && bars(pa, p)) continue
       if (d < best) [best, b] = [d, q]

@@ -1553,7 +1553,16 @@ export function buildDecks(src: DeckSrc[], zAt: (x: number, y: number) => number
               const [fx, fy] = [x + nx * 4, y + ny * 4]
               const z = zAt(x, y)
               const zf = Math.abs(nx * u[0] + ny * u[1]) > 0.7 && !inside(fx, fy) && opts.onRoad(fx, fy) ? zAt(fx, fy) : z
-              ring.push({ x, y, z: zf - z > 0.6 ? zf : z })
+              // 둑길이 닿는 끝에서는 둑길을 따라 더 나간 자리들까지 봄 (끝이 계단 모양이면 옆면 앞의 칸도 밑 땅과 섞임 — 상판이 1.6m 처졌음)
+              const out = Math.sign((x - c[0]) * u[0] + (y - c[1]) * u[1])
+              const zb = opts.bankEnd?.(x, y)
+                ? Math.max(...[4, 7, 10].map((e) => {
+                    const [gx, gy] = [x + u[0] * out * e, y + u[1] * out * e]
+                    return !inside(gx, gy) && opts.onRoad!(gx, gy) ? zAt(gx, gy) - 0.03 * e : -Infinity
+                  }))
+                : -Infinity
+              const zn = Math.max(zf - z > 0.6 ? zf : z, zb - z > 0.6 ? zb : -Infinity)
+              ring.push({ x, y, z: zn })
             }
           }
         }
@@ -2115,6 +2124,10 @@ const SAME_RAIL = 0.5
 /** 상판 밖에 그려진 난간으로 볼 거리 (m) — 짧은 토막은 SHORT 안만 */
 const NEAR_RAIL = 3
 const SHORT = 1.2
+/** 방음벽을 상판 것으로 볼 거리 (m) */
+const TALL_RAIL = 1.5
+/** 방음벽이 상판을 벗어난 뒤에도 상판 높이로 볼 길이 (m) */
+const TAIL = 6
 function crossing(a: XY, b: XY, c: XY, d: XY): boolean {
   const o = (p: XY, q: XY, r: XY) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
   return o(a, b, c) > 0 !== o(a, b, d) > 0 && o(c, d, a) > 0 !== o(c, d, b) > 0
@@ -2174,7 +2187,8 @@ export function railPieces(decks: Deck[], pts: XY[], tall = false): { pts: XY[];
         twin.push(d.rail > 0 && far < SAME_RAIL && side > 0.9)
       }
       const cos = sum / (all || 1)
-      if (cos > 0.75 && all > 2 && inn > all / 2 && !alongUnder([d], seq.slice(i, j + 1).map((q) => q.p)))
+      // (다리를 반 넘게 따라가는 방음벽은 밑에 나란한 산책로가 있어도 상판 위 — 2026-12-27 유촌3교: 동쪽 방음벽이 강바닥에 섰음)
+      if (cos > 0.75 && all > 2 && inn > all / 2 && ((tall && all > d.L) || !alongUnder([d], seq.slice(i, j + 1).map((q) => q.p))))
         for (let k = i; k < j; k++) if (!on[k] || on[k]!.cos < cos) on[k] = { deck: di, cos, twin: twin[k - i] }
       // 상판 모서리에 한두 걸음 걸친 토막은 비움 (땅에 두면 벽을 타고 내려감)
       if (!tall && all <= 3 && inn > 0 && all < sumLen - 0.5) for (let k = i; k < j; k++) if (!on[k]) on[k] = { deck: di, cos: 0, twin: true }
@@ -2202,6 +2216,44 @@ export function railPieces(decks: Deck[], pts: XY[], tall = false): { pts: XY[];
       const over = () => (d.under ?? []).some((u) => u.pts.some((q, k) => k > 0 && seq.slice(i, j).some((p, m) => crossing(p.p, seq[i + m + 1].p, u.pts[k - 1], q))))
       if ((all <= 5 && seg.slice(i, j).every(by(SHORT))) || all > 2 * d.L * 0.8 || over()) for (let k = i; k < j; k++) if (!on[k]) on[k] = { deck: di, cos: 1, twin: d.rail > 0 }
       i = j
+    }
+  }
+  // 방음벽이 상판 옆 변에 붙어(1.5m 안) 나란히 가면 그 상판의 방음벽 (나란한 두 다리 사이면 가까운 쪽)
+  if (tall) {
+    const side = near.map((di) => {
+      const gap = seg.map(({ mid, dir }) => {
+        let far = Infinity
+        for (const [a, b] of decks[di].railSegs) {
+          const [sx, sy] = [b[0] - a[0], b[1] - a[1]]
+          const M = Math.hypot(sx, sy) || 1
+          const t = ((mid[0] - a[0]) * sx + (mid[1] - a[1]) * sy) / (M * M)
+          if (t * M < -1 || (t - 1) * M > 1 || Math.abs(dir[0] * sx + dir[1] * sy) / M < 0.94) continue
+          far = Math.min(far, Math.hypot(mid[0] - a[0] - sx * t, mid[1] - a[1] - sy * t))
+        }
+        return far < TALL_RAIL ? far : Infinity
+      })
+      for (let i = 0; i < gap.length; i++) {
+        if (gap[i] === Infinity) continue
+        let j = i
+        let all = 0
+        for (; j < gap.length && gap[j] < Infinity; j++) all += seg[j].len
+        if (all < 10) gap.fill(Infinity, i, j)
+        i = j
+      }
+      const got = gap.filter((g) => g < Infinity)
+      return { di, gap, mean: got.reduce((s, g) => s + g, 0) / (got.length || 1) }
+    })
+    for (const { di, gap } of side.sort((a, b) => a.mean - b.mean)) gap.forEach((g, k) => g < Infinity && !on[k] && (on[k] = { deck: di, cos: 1, twin: false }))
+    // 다리 끝에서 땅으로 넘어가는 몇 m도 상판 높이로 (교대 모서리에서 벽을 타고 처짐)
+    for (const way of [1, -1]) {
+      let [from, left]: [(typeof on)[number], number] = [null, 0]
+      for (let k = way > 0 ? 0 : seg.length - 1; k >= 0 && k < seg.length; k += way) {
+        if (on[k]) [from, left] = [on[k], TAIL]
+        else if (from && left > 0) {
+          left -= seg[k].len
+          on[k] = from
+        }
+      }
     }
   }
   const out: { pts: XY[]; deck?: number }[] = []

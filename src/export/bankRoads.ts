@@ -50,6 +50,8 @@ const FADE = 80
 const RISE = 2
 /** 옹벽 양쪽이 모두 도로인 길이가 이만큼은 되어야 (m) */
 const BOTH = 15
+/** 다리 끝의 계단으로 볼 옆면의 가장 긴 길이 (m) */
+const STAIR = 15
 /** 길을 가로지르는 쪽은 이만큼 더 세게 이음 (길은 가로로 평평함) */
 const FLAT = 10
 
@@ -156,7 +158,8 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
   const mine = new Map<BankIn['decks'][number], [XY, XY][]>()
   for (const d of inp.decks) {
     const over = overDir(d.joins ?? [])
-    for (const p of d.polys)
+    for (const p of d.polys) {
+      const end = p.outer.map(() => false)
       p.outer.forEach((a, i) => {
         const b = p.outer[(i + 1) % p.outer.length]
         const L = len(a, b)
@@ -175,7 +178,24 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
         if (best !== Infinity && cos <= 0.7 && !enters) return
         abut.push([a, b])
         if (enters) mine.get(d)?.push([a, b]) ?? mine.set(d, [[a, b]])
+        end[i] = enters
       })
+      // 끝이 계단 모양인 다리: 두 끝 변 사이의 짧은 옆면도 교대 (2026-12-27 유촌3교: 그 8m로 본선 높이가 다리 밑을 지나 옆길까지 새어 4m 솟았음)
+      if (!over || !end.includes(true)) continue
+      const n = p.outer.length
+      const along = p.outer.map((q) => q[0] * over[0] + q[1] * over[1])
+      const most = Math.min(STAIR, (Math.max(...along) - Math.min(...along)) * 0.3)
+      for (let i = 0; i < n; i++) {
+        if (!end[i] || end[(i + 1) % n]) continue
+        const run: [XY, XY][] = []
+        let sum = 0
+        for (let k = (i + 1) % n; !end[k] && sum <= most; k = (k + 1) % n) {
+          run.push([p.outer[k], p.outer[(k + 1) % n]])
+          sum += len(...run[run.length - 1])
+        }
+        if (sum <= most) abut.push(...run)
+      }
+    }
   }
   for (const w of firm) {
     for (let i = 0; i + 1 < w.pts.length; i++) cuts.push([w.pts[i], w.pts[i + 1]])
