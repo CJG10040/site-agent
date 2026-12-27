@@ -111,6 +111,8 @@ export function lidGround(sg: TerrainGrid, raw: Float32Array, dug: Float32Array,
 const MIN = 0.3
 /** 교대 벽면이 상판 가장자리에서 안쪽으로 차지하는 폭 (m) */
 const FACE = 0.12
+/** 양옆 교대로 메울 틈 (m) */
+const GAP = 10
 
 /**
  * 상판 가장자리의 교대: 밖의 땅이 상판 밑 바닥보다 높은 둘레마다 수직 벽 한 구간.
@@ -160,10 +162,25 @@ export function abutments(decks: Deck[], joints: Map<Deck, Joint[]>, lid: ZFn, n
         // (옆 상판과 맞닿은 변과 이미 벽이 있는 자리는 뺌)
         // 밑길 어귀: 바로 밖이 밑길이고 한 칸 밖 땅도 낮으면 둑이 아님 — 교대를 세우면 어귀의 길이 상판 높이로 솟았음 (2026-12-27 광천교·남원IC교)
         const mouth = byUnder(dk, o[0], o[1], 0) && hi - now(far[0], far[1]) > 1.2
-        const ok = !mouth && (joined || road) && Number.isFinite(lo) && hi - lo > MIN && !taken(p[0], p[1]) && !bridges.some((b) => b !== dk && deckAt([b], o[0], o[1]))
-        return { top: at(0.02), foot: at(0.02 + FACE), hi, lo, up: n, ok }
+        const free0 = !mouth && Number.isFinite(lo) && !taken(p[0], p[1]) && !bridges.some((b) => b !== dk && deckAt([b], o[0], o[1]))
+        const ok = free0 && (joined || road) && hi - lo > MIN
+        return { top: at(0.02), foot: at(0.02 + FACE), hi, lo, up: n, ok, free: free0 }
       })
       const n = seg.length
+      // 곧은 끝 변에서 몇 m 끊긴 자리(중앙분리대·도로 면의 틈)는 양옆 교대로 메움 — 그 틈으로 흙이 흘러내렸음 (2026-12-27 유덕교 동쪽)
+      for (let i = 0; i < n; i++) {
+        if (seg[i].ok || !seg[(i + n - 1) % n].ok) continue
+        const a = seg[(i + n - 1) % n]
+        let k = 0
+        while (k < GAP && !seg[(i + k) % n].ok && seg[(i + k) % n].free) k++
+        const b = seg[(i + k) % n]
+        if (!b.ok || k >= n - 1 || a.up[0] * b.up[0] + a.up[1] * b.up[1] < 0.97) continue
+        for (let j = 0; j < k; j++) {
+          const s = seg[(i + j) % n]
+          const t = (j + 1) / (k + 1)
+          Object.assign(s, { ok: true, hi: a.hi + (b.hi - a.hi) * t, lo: Math.min(s.lo, a.lo + (b.lo - a.lo) * t) })
+        }
+      }
       const start = seg.findIndex((s) => !s.ok)
       for (let i = 0; i < n; ) {
         const at = (k: number) => seg[(start + k + n) % n]

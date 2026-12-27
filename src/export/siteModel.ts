@@ -2438,7 +2438,8 @@ export async function buildSiteModel(
     .filter((p) => inSquare([p.x, p.y]))
     .map((p) => ({ ...shift(p), arms: p.arms.map((a) => ({ ...a, to: beside(a.to) ?? a.to })), kinds: [...p.kinds] }))
   /** 위아래 도로를 나누는 옹벽에 붙은 선은 한쪽으로 (벽을 타고 오르내리지 않게) */
-  const oneSide = wallSider(splits, zAt)
+  // (교대까지 늘인 옹벽도 — 늘인 만큼은 지도 선에 없음)
+  const oneSide = wallSider([...splits, ...runs.filter((w) => w.tied && w.kind !== '교대').flatMap((w) => w.top.slice(1).map((b, i): [XY, XY] => [w.top[i], b]))], zAt)
   /** 찻길을 가로막는 토막을 비움 (fenceGaps.ts) */
   // (다리 자리에서는 밑길만 — 밑길 옆 가드레일이 머리 위 길을 가로지른다고 비우지 않게)
   const openRoad = clearRoads(
