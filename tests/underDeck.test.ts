@@ -4,7 +4,7 @@ import { buildDiagramData, type DiagramData, type NgiiData } from '../src/diagra
 import type { Poly, XY } from '../src/export/deckLevels'
 import { contourWalls } from '../src/export/contourWalls'
 import { offDeckTops } from '../src/export/deckSpots'
-import { clearRoads, clearWide } from '../src/export/fenceGaps'
+import { clearRoads, clearWide, outsideWide } from '../src/export/fenceGaps'
 import { laneProfiles } from '../src/export/roadSlopes'
 import { buildSiteModel, modelDataOf, type SiteModel } from '../src/export/siteModel'
 import { clearHaze } from '../src/export/underBridge'
@@ -133,6 +133,14 @@ describe('넓은 길을 비스듬히 가로지르는 울타리', () => {
     expect(out.flat().every(([, y]) => Math.abs(y) > 10)).toBe(true)
     const narrow: XY[] = [[0, 30], [0, 50]]
     expect(open(narrow)).toEqual([narrow])
+  })
+  test('길 폭 안에 비스듬히 들어온 강둑 선은 중심선에 닿지 않아도 뺌', () => {
+    const cut = outsideWide([{ pts: [[-100, 0], [100, 0]], w: 26 }])
+    const out = cut([[-60, -40], [0, -4]])
+    expect(out.length).toBe(1)
+    expect(Math.max(...out[0].map((p) => p[1]))).toBeLessThan(-12)
+    const along: XY[] = [[-60, -8], [60, -8]]
+    expect(cut(along)).toEqual([along])
   })
   test('길과 나란한 울타리는 그대로', () => {
     const along: XY[] = [[-80, 3], [80, -3]]

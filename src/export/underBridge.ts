@@ -556,6 +556,15 @@ export function underGround(
       z[i] = was[i] + (z[i] - was[i]) * t * t * (3 - 2 * t)
     }
     if (!u.walk) mark.z = z
+    // 다리와 다리 사이에서도: 어느 다리의 끝 변 너머로 위 길이 12m 넘게 이어지는 토막은 밑길이 그 밑에 묻힌 자리 → 위 길을 파지 않음
+    const sunk = pts.map(([x, y], i) => !u.walk && !lids[i] && onRoad(x, y) && bridges.some((q) => Math.abs(was[i] - q.zTop(x, y)) < 1.8 && beyondEnd(q, x, y) && q.joins!.some((j) => Math.hypot(j.x - x, j.y - y) < 45)))
+    for (let i = 0; i < n; i++) {
+      if (!sunk[i]) continue
+      let j = i
+      while (j + 1 < n && sunk[j + 1]) j++
+      if (j - i < 12) sunk.fill(false, i, j + 1)
+      i = j
+    }
     // 면 밖 여유: 5m 칸에서는 옆 칸의 비탈이 면 안까지 반 칸 끌려 들어와 길 귀퉁이가 뾰족하게 솟았음 (2026-12-23 제2광천교)
     const rim = Math.max(1, sg.cell * 0.6)
     const flat = u.w / 2 + rim
@@ -603,6 +612,7 @@ export function underGround(
         const e = off(x, y, d)
         const lid = cover(x, y)
         const open = !lid
+        if (open && sunk[i] && onRoad(x, y)) continue
         if (open && Math.abs(old - z[i]) > 1 && apart(pts[i], [x, y])) continue
         if (e > 0 && open && old > dk.zTop(x, y) - 1.2 && upper(x, y)) continue
         // 단으로 세운 하천 둘레: 옹벽·제방 너머의 다른 단(다른 길)은 그대로

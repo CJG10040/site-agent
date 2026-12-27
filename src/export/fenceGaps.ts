@@ -66,6 +66,55 @@ export function clearWide(lanes: { pts: XY[]; w: number }[]): (pts: XY[]) => XY[
   }
 }
 
+/** 넓은 길의 폭 안에 비스듬히 들어온 토막을 뺌 (중심선까지 닿지 않아도) — 길 밑에 묻힌 강둑 선 */
+export function outsideWide(lanes: { pts: XY[]; w: number }[]): (pts: XY[]) => XY[][] {
+  const S = 40
+  const cells = new Map<string, { a: XY; b: XY; r: number }[]>()
+  for (const { pts, w } of lanes) {
+    if (w < WIDE) continue
+    const r = w / 2 + 1
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]]
+      for (let u = Math.floor((Math.min(a[0], b[0]) - r) / S); u <= Math.floor((Math.max(a[0], b[0]) + r) / S); u++)
+        for (let v = Math.floor((Math.min(a[1], b[1]) - r) / S); v <= Math.floor((Math.max(a[1], b[1]) + r) / S); v++) {
+          const k = `${u},${v}`
+          cells.get(k)?.push({ a, b, r }) ?? cells.set(k, [{ a, b, r }])
+        }
+    }
+  }
+  const under = ([x, y]: XY, d: XY) =>
+    (cells.get(`${Math.floor(x / S)},${Math.floor(y / S)}`) ?? []).some(({ a, b, r }) => {
+      const [sx, sy] = [b[0] - a[0], b[1] - a[1]]
+      const L = Math.hypot(sx, sy)
+      if (L < 0.05 || Math.abs(d[0] * sy - d[1] * sx) / L < 0.35) return false
+      const t = Math.max(0, Math.min(1, ((x - a[0]) * sx + (y - a[1]) * sy) / (L * L)))
+      return Math.hypot(a[0] + sx * t - x, a[1] + sy * t - y) < r
+    })
+  return (pts) => {
+    const seq: XY[] = [pts[0]]
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]]
+      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2))
+      for (let k = 1; k <= n; k++) seq.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n])
+    }
+    const hit = seq.slice(1).map((b, i) => {
+      const a = seq[i]
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+      return under([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], [(b[0] - a[0]) / L, (b[1] - a[1]) / L])
+    })
+    if (!hit.includes(true)) return [pts]
+    const out: XY[][] = []
+    for (let i = 0; i < hit.length; i++) {
+      if (hit[i]) continue
+      let j = i
+      while (j + 1 < hit.length && !hit[j + 1]) j++
+      out.push(seq.slice(i, j + 2))
+      i = j
+    }
+    return out
+  }
+}
+
 /**
  * @param lanes 차도 중심선
  * @param paved 차도 면인지

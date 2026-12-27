@@ -27,7 +27,7 @@ import { cutBanks } from './deckBanks'
 import { contourWalls } from './contourWalls'
 import { offDeckTops } from './deckSpots'
 import { wallSider } from './wallSide'
-import { clearRoads, clearWide } from './fenceGaps'
+import { clearRoads, clearWide, outsideWide } from './fenceGaps'
 import { aimLamps, type LampSpot } from './lampAim'
 import { levelApproaches, rampWalls } from './approach'
 import { belowAtFn, buildDecks, deckAt, inPoly as polyHas, lineZ, markZ, nextTo, railPieces, roadAtFn, type Deck, type DeckSrc, type UnderRoad } from './bridges'
@@ -1458,7 +1458,12 @@ export async function buildSiteModel(
   // (밑길을 가로지르는 옹벽 선은 다리 옆면의 윗벽 — 길 폭만큼은 트임. 2026-12-27 남원IC교: 밑길 어귀가 5m 벽으로 막혔음)
   const lowRuns = bridgeSrc.flatMap((s) => (s.under ?? []).filter((u) => !u.walk))
   const gate = clearRoads(lowRuns, (x, y) => lowRuns.some((u) => nearPath(u.pts, x, y).d < u.w / 2 + 0.6))
-  const wallsOf = n ? n.walls.flatMap((w) => linesOfGeom(w.geom).flatMap((l) => (lowRuns.length ? gate(l) : [l])).map((pts) => ({ pts, kind: w.kind, h: w.h, top: w.top }))) : []
+  // 넓은 길(20m 넘는 본선)을 가로지르는 제방 선은 길 밑에 묻힌 강둑 — 그대로 두면 본선 위에 풀 띠와 턱이 생김 (다리 밑을 지나는 토막은 진짜 강둑이라 둠)
+  const spanIn = insideOf(deckSrc.filter((b) => b.deck !== 'underpass').flatMap((b) => b.polys))
+  const overLevee = n?.walls.some((w) => /제방/.test(w.kind)) && fromMap ? outsideWide(own.filter((l) => l.w >= 20).flatMap((l) => keepLine(l.pts, 2, (x, y) => !spanIn(x, y)).map((pts) => ({ pts, w: l.w })))) : null
+  /** 제방 선에서 길 밑에 묻힌 토막을 뺌 (벽·비탈을 세울 때만 — 하천 둘레의 단을 풀 때는 이어진 선이 필요함) */
+  const dry = (kind: string, l: XY[]): XY[][] => (overLevee && /제방/.test(kind) ? overLevee(l) : [l])
+  const wallsOf = n ? n.walls.flatMap((w) => linesOfGeom(w.geom).flatMap((l) => (lowRuns.length ? gate(l) : [l])).flatMap((l) => dry(w.kind, l)).map((pts) => ({ pts, kind: w.kind, h: w.h, top: w.top }))) : []
   const banked =
     terrainIn && terrainIn !== grid && n && fromMap
       ? bankRoads(terrainIn, {
