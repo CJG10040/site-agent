@@ -238,6 +238,8 @@ export function riverGround(inp: RiverInput): RiverGround | null {
   }
   const inBox = (b: number[], x: number, y: number) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]
   const onDeck = (x: number, y: number) => inp.decks.some((p) => inPoly([x, y], p))
+  /** 다리 자리 가장자리 2m 안 */
+  const atRim = (x: number, y: number) => inp.spans.some((p) => toLine([...p.outer, p.outer[0]], x, y).d < 2)
   const spots = inp.spots.filter((s) => !onDeck(s.x, s.y))
   const sort = (w: { kind: string }) => w.kind.slice(0, 2)
   const lowPts = lows.flatMap((w) => along(w.pts, 2).map(({ p }) => ({ p, k: sort(w) })))
@@ -423,15 +425,20 @@ export function riverGround(inp: RiverInput): RiverGround | null {
     const i = cellAt(h.x, h.y)
     if (i >= 0 && D[i] && !inp.water[i] && !onDeck(h.x, h.y)) pin(i, h.z, 0.5)
   }
-  const held: { i: number; z: number }[] = []
+  const held: { i: number; z: number; rim?: boolean }[] = []
   for (const ct of inp.contours) {
     if (!nearRiver(ct.pts, REACH + 20)) continue
     const done = new Set<number>()
     for (const { p } of along(ct.pts, cell / 2)) {
       const i = cellAt(p[0], p[1])
-      if (i < 0 || !D[i] || done.has(i) || inp.water[i] || onDeck(p[0], p[1])) continue
+      if (i < 0 || !D[i] || done.has(i) || inp.water[i]) continue
+      // 다리 가장자리에 붙은 등고선은 교대(다리 끝 벽)의 단: 위아래 선이 한 칸에 겹치므로 그 높이로 묶지 않고, '위쪽 땅은 적어도 이 높이'로만 씀
+      // (2026-12-26 유촌3교: 겹친 20m·25m 선을 평균해 둑 위 도로가 22.5m로 내려앉았음)
+      const rim = atRim(p[0], p[1])
+      if (!rim && onDeck(p[0], p[1])) continue
       done.add(i)
-      if (edgeOfWall(i)) held.push({ i, z: ct.z })
+      if (rim) held.push({ i, z: ct.z, rim })
+      else if (edgeOfWall(i)) held.push({ i, z: ct.z })
       else pin(i, ct.z, 0.5)
     }
   }
@@ -451,22 +458,30 @@ export function riverGround(inp: RiverInput): RiverGround | null {
   for (let pass = 0; pass < 2; pass++) {
     let bad = 0
     const reach = Math.max(2, Math.round(6 / cell))
-    for (const { i, z } of held) {
+    for (const { i: at, z, rim } of held) {
+      let i = at
       const r0 = Math.floor(i / W)
       const c0 = i % W
+      if (blind[i]) {
+        // 가장자리 칸이 다리 안이면 옆의 땅 칸에서 시작
+        const k = [i - 1, i + 1, i - W, i + W, i - 2, i + 2, i - 2 * W, i + 2 * W].find((j) => j >= 0 && j < N && D[j] && !blind[j])
+        if (k === undefined) continue
+        i = k
+      }
       let lo = i
       let hi = i
       for (let r = Math.max(0, r0 - reach); r <= Math.min(H - 1, r0 + reach); r++)
         for (let c = Math.max(0, c0 - reach); c <= Math.min(W - 1, c0 + reach); c++) {
           const j = r * W + c
-          if (!D[j] || inp.water[j]) continue
+          // (물과 다리 밑은 높이를 모르는 자리)
+          if (!D[j] || blind[j]) continue
           if (Z[j] < Z[lo]) lo = j
           if (Z[j] > Z[hi]) hi = j
         }
       if (Z[hi] < z) {
         pin(hi, z + 0.2, 0.3)
         bad++
-      } else if (Z[lo] > z) {
+      } else if (!rim && Z[lo] > z) {
         pin(lo, z - 0.2, 0.3)
         bad++
       }

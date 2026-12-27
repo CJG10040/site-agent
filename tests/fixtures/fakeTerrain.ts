@@ -68,6 +68,7 @@ export function fakeNgii(m: FakeMap): NgiiData {
     lamps: [],
     water: [],
     bridges: [],
+    tunnels: [],
     garages: [],
     rails: [],
     railCenters: [],

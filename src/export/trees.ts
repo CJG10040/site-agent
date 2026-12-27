@@ -169,7 +169,7 @@ class PolyIndex {
     return false
   }
 }
-function segDist(x: number, y: number, a: XY, b: XY): number {
+export function segDist(x: number, y: number, a: XY, b: XY): number {
   const dx = b[0] - a[0]
   const dy = b[1] - a[1]
   const L2 = dx * dx + dy * dy

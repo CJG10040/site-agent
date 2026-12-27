@@ -863,7 +863,13 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
       }
       const user = { 종류: w.kind, '높이(m)': w.h === null ? '모름' : String(w.h) }
       const label = `${w.kind}${w.h ? ` 높이 ${w.h}m` : ''}`
-      addMeshObj(wm, 'wall', `${label} 벽면`, user, undefined, w.sort === 'stone' ? 'stone' : undefined, w.uv)
+      addMeshObj(wm, 'wall', w.hole ? label : `${label} 벽면`, user, undefined, w.sort === 'stone' ? 'stone' : undefined, w.uv)
+      if (w.hole) {
+        const inner = newMesh()
+        addTris(inner, w.hole)
+        addMeshObj(inner, 'wall', `${label} 안쪽`, user)
+        continue
+      }
       const cap = newMesh()
       addTris(cap, w.cap)
       addMeshObj(cap, 'wall', `${label} 윗머리`, user)
@@ -1155,7 +1161,7 @@ export async function siteModelTo3dm(m: SiteModel, meta: ExportMeta, onStep?: Ex
     // 가로등: 기둥 + 도로 쪽 팔 + 등 머리 (모두 메시 하나)
     if (m.lamps.length) {
       const mb = newMesh()
-      for (const l of m.lamps) addBoxes(mb, lampBoxes(l.x, l.y, l.toRoad, m.dims), m.roadAt(l.x, l.y) + R + H)
+      for (const l of m.lamps) addBoxes(mb, lampBoxes(l.x, l.y, l.toRoad, m.dims, l.both), m.roadAt(l.x, l.y) + R + H)
       addMeshObj(mb, 'lamp', `가로등 ${m.lamps.length}개`)
     }
 

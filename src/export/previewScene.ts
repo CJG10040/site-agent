@@ -223,6 +223,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
   fit(bankOf('levee'), COLORS.levee, BANK_LIFT.levee, '제방 비탈')
   fit(m.trails, COLORS.trail, BANK_LIFT.trail, '천변 산책로')
   addMesh(m.wallFaces.filter((w) => w.sort !== 'stone').flatMap((w) => w.tris), COLORS.wallFace, { side: DOUBLE }, '옹벽 벽면')
+  addMesh(m.wallFaces.flatMap((w) => w.hole ?? []), COLORS.garage, { side: DOUBLE }, '터널 안')
   const stones = m.wallFaces.filter((w) => w.sort === 'stone')
   addMesh(stones.flatMap((w) => w.tris), COLORS.stone, { side: DOUBLE }, '석축 돌면', undefined, stones.flatMap((w) => w.uv ?? w.tris.filter((_, i) => i % 3 !== 1)))
   addMesh(m.wallFaces.flatMap((w) => w.cap), COLORS.coping, { side: DOUBLE }, '옹벽·석축 윗머리')
@@ -520,7 +521,7 @@ export function previewSpec(m: SiteModel): PreviewSpec {
     const pole: number[] = []
     const head: number[] = []
     for (const l of m.lamps) {
-      const bs = lampBoxes(l.x, l.y, l.toRoad, m.dims)
+      const bs = lampBoxes(l.x, l.y, l.toRoad, m.dims, l.both)
       const g = z(l.x, l.y) + R + H
       boxTris(
         bs.filter((b) => b.part !== 'head'),

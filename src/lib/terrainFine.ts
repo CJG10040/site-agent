@@ -62,10 +62,12 @@
 //  평평한 삼각형일수록만 씀(꼭짓점 높이 차가 간격의 1.5배면 0) → 능선 1.46 → 1.34m, 골짜기 0.92 → 0.71m, 곧은 곳·위 10% 그대로. 도심(광천동) 노면 실측 그대로
 // 인공 구조물 거르기(2026-12-03 사용자 결정 — lib/structures): 지하주차장 출입구 6m·지하차도 10m 둘레의 표고점·옹벽 단절선과
 //  다리·고가 상판 위 표고점(상판 높이)은 쓰지 않는다 — 땅은 주변과 자연스럽게 이어짐.
+// 상판 옆 변을 따라 그린 등고선 거르기(2026-12-26): deckContours.ts
 
 import Delaunator from 'delaunator'
 import type { NgiiData } from '../diagrams/data'
 import { wgs84ToUtmk } from './proj'
+import { deckContourCutter, drawsContours } from './deckContours'
 import { structureZones } from './structures'
 import { sampleAt, type TerrainGrid } from './terrain'
 
@@ -931,7 +933,7 @@ function skeletonPoints(lines: { pts: P[]; z: number }[], near: (x: number, y: n
 }
 
 /** 등고선(10m마다 채움)·표고점(구조물 둘레 뺌)을 삼각망 점으로 */
-function gatherPoints(contours: { geom: NgiiData['contours'][number]['geom']; z: number }[], spotsIn: { lon: number; lat: number; z: number }[], near: (x: number, y: number) => boolean, skipSpot: (x: number, y: number) => boolean) {
+function gatherPoints(contours: { geom: NgiiData['contours'][number]['geom']; z: number }[], spotsIn: { lon: number; lat: number; z: number }[], near: (x: number, y: number) => boolean, skipSpot: (x: number, y: number) => boolean, cut: (pts: P[]) => P[][] = (l) => [l]) {
   const xs: number[] = []
   const zs: number[] = []
   const seen = new Set<string>()
@@ -945,8 +947,7 @@ function gatherPoints(contours: { geom: NgiiData['contours'][number]['geom']; z:
   }
   const lines: { pts: P[]; z: number }[] = []
   for (const c of contours)
-    for (const line of linesOf(c.geom)) {
-      const pts = line.map(([lo, la]) => wgs84ToUtmk(lo, la)) as P[]
+    for (const pts of linesOf(c.geom).flatMap((line) => cut(line.map(([lo, la]) => wgs84ToUtmk(lo, la)) as P[]))) {
       if (Number.isFinite(c.z) && pts.some(([x, y]) => near(x, y))) lines.push({ pts, z: c.z })
       for (let i = 0; i < pts.length; i++) {
         const [x, y] = pts[i]
@@ -1013,10 +1014,11 @@ function fillRings(rings: P[][], g: Spec, mask: Uint8Array, v = 1) {
 }
 
 /** 면 도형(경위도)의 링들을 평면 m로 */
-function ringsXY(geom: NgiiData['roads'][number]): P[][] {
+function polysXY(geom: NgiiData['roads'][number]): P[][][] {
   const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates
-  return polys.flatMap((poly) => poly.map((r) => r.map(([lo, la]) => wgs84ToUtmk(lo, la) as P)))
+  return polys.map((poly) => poly.map((r) => r.map(([lo, la]) => wgs84ToUtmk(lo, la) as P)))
 }
+const ringsXY = (geom: NgiiData['roads'][number]): P[][] => polysXY(geom).flat()
 
 /** 상자 흐림 (가로·세로, 합) */
 function boxSum(src: Float32Array, W: number, H: number, rad: number): Float32Array {
@@ -1579,7 +1581,9 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
 
   // ── 점: 등고선 꼭짓점(긴 변은 10m마다 채움) + 표고점·기준점, 0.5m 안 겹친 점은 하나만
   const zones = structureZones(n, (p) => wgs84ToUtmk(p[0], p[1]))
-  const { xs, zs, nContour, lines: lines5179, spots } = gatherPoints(n.contours, n.spots, near, (x, y) => zones.nearRamp(x, y) || zones.onDeck(x, y))
+  // 상판 옆 변을 따라 그린 등고선은 땅이 아니라 뺌 (deckContours.ts)
+  const offDeck = deckContourCutter((n.bridges ?? []).flatMap((b) => polysXY(b.geom).filter((r) => drawsContours(b.deck, r))))
+  const { xs, zs, nContour, lines: lines5179, spots } = gatherPoints(n.contours, n.spots, near, (x, y) => zones.nearRamp(x, y) || zones.onDeck(x, y), offDeck)
   if (zs.length < 10) return null
 
   // ── 골짜기·능선 잇기 (파일 머리 설명): 등고선 꺾임을 이은 선 위 점을 더함 (평평한 삼각형 보정 앞)
@@ -1754,7 +1758,7 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
       const [lo, la] = lonAt(x, y)
       return sheets5.some(({ bounds: b }) => lo >= b[0] && lo <= b[2] && la >= b[1] && la <= b[3])
     }
-    const A = gatherPoints(alt.contours, alt.spots, near, (x, y) => zones.nearRamp(x, y) || zones.onDeck(x, y))
+    const A = gatherPoints(alt.contours, alt.spots, near, (x, y) => zones.nearRamp(x, y) || zones.onDeck(x, y), offDeck)
     if (A.zs.length >= 10) {
       const skA = skeletonPoints(A.lines, near, skAvoid)
       A.xs.push(...skA.xs)
@@ -1827,7 +1831,8 @@ export function fineTerrain(n: NgiiData, center: [number, number], half: number)
     ? roadWeights(
         spec,
         n.roads.map(ringsXY),
-        (n.bridges ?? []).filter((b) => b.deck !== 'underpass').map((b) => ringsXY(b.geom)),
+        // (터널 속 도로도 산의 땅을 고치지 않음)
+        [...(n.bridges ?? []).filter((b) => b.deck !== 'underpass'), ...(n.tunnels ?? [])].map((b) => ringsXY(b.geom)),
         n.walls.filter((w) => w.top && (w.h ?? 0) >= 0.2).flatMap((w) => linesOf(w.geom).map((l) => l.map(([lo, la]) => wgs84ToUtmk(lo, la) as P))),
       )
     : null
@@ -1868,7 +1873,7 @@ const cache = new Map<string, TerrainGrid | null>()
 
 /** 같은 수치지도·범위인지 가리는 열쇠 */
 export function fineKey(n: NgiiData, center: [number, number], half: number): string {
-  return `${n.sheets.map((s) => s.code).join(',')}|${n.pickSig}|${n.contours.length}|${n.spots.length}|${n.alt5000 ? n.alt5000.contours.length + '+' + n.alt5000.spots.length : '-'}|${n.walls.length}|${n.hdGround?.length ?? 0}|${n.garages?.length ?? 0},${n.bridges?.length ?? 0}|${center[0].toFixed(6)},${center[1].toFixed(6)}|${half}`
+  return `${n.sheets.map((s) => s.code).join(',')}|${n.pickSig}|${n.contours.length}|${n.spots.length}|${n.alt5000 ? n.alt5000.contours.length + '+' + n.alt5000.spots.length : '-'}|${n.walls.length}|${n.hdGround?.length ?? 0}|${n.garages?.length ?? 0},${n.bridges?.length ?? 0},${n.tunnels?.length ?? 0}|${center[0].toFixed(6)},${center[1].toFixed(6)}|${half}`
 }
 
 /** 이미 만든 격자 (없으면 undefined) — 일꾼이 만든 것도 여기 */

@@ -23,6 +23,8 @@ export interface LightOpts {
   min: number
   /** 테두리 점을 빼도 되는 어긋남 (m) — 없으면 2cm */
   flat?: number
+  /** 실제 높이가 면보다 이만큼(m) 넘게 위로 나오는 데는 0.7m 간격으로 다시 보고 더 잘게 나눔 — 벽 옆에서 잘게 꺾인 땅이 도로 위로 뚫고 나왔음 */
+  poke?: number
 }
 
 /** 면 품질 '도로'에 맞춰 더 촘촘히 (modelQuality.ts). 보통이면 그대로 */
@@ -31,10 +33,13 @@ const finer = (o: LightOpts, m: Pick<SiteModel, 'quality'>): LightOpts => {
   return k === 1 ? o : { ...o, tol: o.tol * k, flat: FLAT * k }
 }
 
+/** 도로 면은 땅보다 7~8cm 위 → 이보다 많이 나오면 비침 */
+const POKE = 0.04
+
 /** 땅에 얹는 면을 나누는 잣대. 2cm: 도로 위 표시(도로 면보다 3~4cm 위)가 도로에 묻히지 않게 */
 export const groundOpts = (m: Pick<SiteModel, 'samp' | 'quality'>, tol = 0.02): LightOpts => {
   const cell = m.samp.ground?.g.cell ?? 10
-  return finer({ tol, step: cell / 2, min: cell * 0.4 }, m)
+  return finer({ tol, step: cell / 2, min: cell * 0.4, poke: POKE }, m)
 }
 /** 상판과 그 위에 얹는 면 */
 export const DECK_OPTS: LightOpts = { tol: 0.02, step: 2, min: 1 }
@@ -153,6 +158,11 @@ class Net {
     this.dirty.push(t)
   }
 
+  /** 모든 삼각형을 다시 봄 */
+  all(): void {
+    for (let t = 0; t * 3 < this.T.length; t++) this.mark(t)
+  }
+
   take(): number | undefined {
     const t = this.dirty.pop()
     if (t !== undefined) this.marked[t] = false
@@ -264,94 +274,100 @@ export function lightMesh(poly: Poly, z: (x: number, y: number) => number, o: Li
   if (Math.abs(got - want) > 0.05 + 0.01 * want) net = new Net(poly)
   const { pts, T } = net
   const zs = pts.map(([x, y]) => z(x, y))
-  const { tol, step, min } = o
-  // 점끼리 min의 절반보다 가까워지지 않게 (단차가 있는 땅에서 끝없이 넣지 않게)
-  const gap = min / 2
-  const held = new Map<number, XY[]>()
-  const slot = (x: number, y: number) => Math.floor(x / gap) * 1e7 + Math.floor(y / gap)
-  const hold = (q: XY) => {
-    const k = slot(q[0], q[1])
-    const a = held.get(k)
-    if (a) a.push(q)
-    else held.set(k, [q])
-  }
-  /** 변 e에서 실제 높이와 가장 어긋나는 자리 (tol보다 클 때만) */
-  const worstOn = (e: number, tol: number, skip?: (x: number, y: number) => boolean) => {
-    const [p, q] = [T[e], T[nxt(e)]]
-    const [sx, sy, sz] = [pts[q][0] - pts[p][0], pts[q][1] - pts[p][1], zs[q] - zs[p]]
-    const L = Math.hypot(sx, sy)
-    if (L < min) return null
-    const n = Math.max(2, Math.ceil(L / step))
-    let best: { x: number; y: number; v: number; e: number; d: number } | null = null
-    for (let i = 1; i < n; i++) {
-      const [x, y] = [pts[p][0] + (sx * i) / n, pts[p][1] + (sy * i) / n]
-      const v = z(x, y)
-      const d = Math.abs(v - zs[p] - (sz * i) / n)
-      if (d > (best?.d ?? tol) && !skip?.(x, y)) best = { x, y, v, e, d }
+  const refine = (tol: number, step: number, min: number, off: (d: number) => number) => {
+    // 점끼리 min의 절반보다 가까워지지 않게 (단차가 있는 땅에서 끝없이 넣지 않게)
+    const gap = min / 2
+    const held = new Map<number, XY[]>()
+    const slot = (x: number, y: number) => Math.floor(x / gap) * 1e7 + Math.floor(y / gap)
+    const hold = (q: XY) => {
+      const k = slot(q[0], q[1])
+      const a = held.get(k)
+      if (a) a.push(q)
+      else held.set(k, [q])
     }
-    return best
-  }
-  // 테두리부터 (안쪽 점이 먼저 테두리 곁에 붙으면 테두리를 나눌 자리가 없어짐). 뒤집기로 변 번호가 바뀌므로 더 나눌 것이 없을 때까지 돌아봄
-  const done = new Set<string>()
-  for (let more = true; more; ) {
-    more = false
-    for (let e = 0; e < T.length; e++) {
-      if (net.twin[e] >= 0) continue
-      const key = `${T[e]},${T[nxt(e)]}`
-      if (done.has(key)) continue
-      const q = worstOn(e, tol)
-      if (!q) {
-        done.add(key)
-        continue
+    /** 변 e에서 실제 높이와 가장 어긋나는 자리 (tol보다 클 때만) */
+    const worstOn = (e: number, tol: number, skip?: (x: number, y: number) => boolean) => {
+      const [p, q] = [T[e], T[nxt(e)]]
+      const [sx, sy, sz] = [pts[q][0] - pts[p][0], pts[q][1] - pts[p][1], zs[q] - zs[p]]
+      const L = Math.hypot(sx, sy)
+      if (L < min) return null
+      const n = Math.max(2, Math.ceil(L / step))
+      let best: { x: number; y: number; v: number; e: number; d: number } | null = null
+      for (let i = 1; i < n; i++) {
+        const [x, y] = [pts[p][0] + (sx * i) / n, pts[p][1] + (sy * i) / n]
+        const v = z(x, y)
+        const d = off(v - zs[p] - (sz * i) / n)
+        if (d > (best?.d ?? tol) && !skip?.(x, y)) best = { x, y, v, e, d }
       }
-      zs.push(q.v)
-      net.onto(e, [q.x, q.y])
-      more = true
+      return best
     }
-  }
-  pts.forEach(hold)
-  const near = (x: number, y: number) => {
-    for (let i = -1; i < 2; i++)
-      for (let j = -1; j < 2; j++) for (const q of held.get(slot(x + i * gap, y + j * gap)) ?? []) if ((q[0] - x) ** 2 + (q[1] - y) ** 2 < gap * gap) return true
-    return false
-  }
-  for (let t = net.take(); t !== undefined; t = net.take()) {
-    const [a, b, c] = [T[t * 3], T[t * 3 + 1], T[t * 3 + 2]]
-    const [A, B, C] = [pts[a], pts[b], pts[c]]
-    let worst = tol
-    let best: { x: number; y: number; v: number; e: number } | null = null
-    // 변 위 (테두리는 위에서 끝냄)
-    for (let k = 0; k < 3; k++) {
-      const q = net.twin[t * 3 + k] < 0 ? null : worstOn(t * 3 + k, worst, near)
-      if (q) [worst, best] = [q.d, q]
-    }
-    // 안쪽
-    const D = net.s2(a, b, c)
-    const longest = Math.max(Math.hypot(B[0] - A[0], B[1] - A[1]), Math.hypot(C[0] - B[0], C[1] - B[1]), Math.hypot(A[0] - C[0], A[1] - C[1]))
-    if (D / longest > min) {
-      const s = step * 1.5
-      const [x0, x1] = [Math.min(A[0], B[0], C[0]), Math.max(A[0], B[0], C[0])]
-      const [y0, y1] = [Math.min(A[1], B[1], C[1]), Math.max(A[1], B[1], C[1])]
-      for (let y = (Math.floor(y0 / s) + 0.5) * s; y < y1; y += s)
-        for (let x = (Math.floor(x0 / s) + 0.5) * s; x < x1; x += s) {
-          const u = ((x - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (y - A[1])) / D
-          const w = ((B[0] - A[0]) * (y - A[1]) - (x - A[0]) * (B[1] - A[1])) / D
-          // 변에 너무 붙은 점은 변에서 봄
-          if ((Math.min(u, w, 1 - u - w) * D) / longest < 0.2 * min) continue
-          const v = z(x, y)
-          const d = Math.abs(v - (zs[a] * (1 - u - w) + zs[b] * u + zs[c] * w))
-          if (d > worst && !near(x, y)) {
-            worst = d
-            best = { x, y, v, e: -1 }
-          }
+    // 테두리부터 (안쪽 점이 먼저 테두리 곁에 붙으면 테두리를 나눌 자리가 없어짐). 뒤집기로 변 번호가 바뀌므로 더 나눌 것이 없을 때까지 돌아봄
+    const done = new Set<string>()
+    for (let more = true; more; ) {
+      more = false
+      for (let e = 0; e < T.length; e++) {
+        if (net.twin[e] >= 0) continue
+        const key = `${T[e]},${T[nxt(e)]}`
+        if (done.has(key)) continue
+        const q = worstOn(e, tol)
+        if (!q) {
+          done.add(key)
+          continue
         }
+        zs.push(q.v)
+        net.onto(e, [q.x, q.y])
+        more = true
+      }
     }
-    if (!best) continue
-    zs.push(best.v)
-    const q: XY = [best.x, best.y]
-    hold(q)
-    if (best.e < 0) net.into(t, q)
-    else net.onto(best.e, q)
+    pts.forEach(hold)
+    const near = (x: number, y: number) => {
+      for (let i = -1; i < 2; i++)
+        for (let j = -1; j < 2; j++) for (const q of held.get(slot(x + i * gap, y + j * gap)) ?? []) if ((q[0] - x) ** 2 + (q[1] - y) ** 2 < gap * gap) return true
+      return false
+    }
+    for (let t = net.take(); t !== undefined; t = net.take()) {
+      const [a, b, c] = [T[t * 3], T[t * 3 + 1], T[t * 3 + 2]]
+      const [A, B, C] = [pts[a], pts[b], pts[c]]
+      let worst = tol
+      let best: { x: number; y: number; v: number; e: number } | null = null
+      // 변 위 (테두리는 위에서 끝냄)
+      for (let k = 0; k < 3; k++) {
+        const q = net.twin[t * 3 + k] < 0 ? null : worstOn(t * 3 + k, worst, near)
+        if (q) [worst, best] = [q.d, q]
+      }
+      // 안쪽
+      const D = net.s2(a, b, c)
+      const longest = Math.max(Math.hypot(B[0] - A[0], B[1] - A[1]), Math.hypot(C[0] - B[0], C[1] - B[1]), Math.hypot(A[0] - C[0], A[1] - C[1]))
+      if (D / longest > min) {
+        const s = step * 1.5
+        const [x0, x1] = [Math.min(A[0], B[0], C[0]), Math.max(A[0], B[0], C[0])]
+        const [y0, y1] = [Math.min(A[1], B[1], C[1]), Math.max(A[1], B[1], C[1])]
+        for (let y = (Math.floor(y0 / s) + 0.5) * s; y < y1; y += s)
+          for (let x = (Math.floor(x0 / s) + 0.5) * s; x < x1; x += s) {
+            const u = ((x - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (y - A[1])) / D
+            const w = ((B[0] - A[0]) * (y - A[1]) - (x - A[0]) * (B[1] - A[1])) / D
+            // 변에 너무 붙은 점은 변에서 봄
+            if ((Math.min(u, w, 1 - u - w) * D) / longest < 0.2 * min) continue
+            const v = z(x, y)
+            const d = off(v - (zs[a] * (1 - u - w) + zs[b] * u + zs[c] * w))
+            if (d > worst && !near(x, y)) {
+              worst = d
+              best = { x, y, v, e: -1 }
+            }
+          }
+      }
+      if (!best) continue
+      zs.push(best.v)
+      const q: XY = [best.x, best.y]
+      hold(q)
+      if (best.e < 0) net.into(t, q)
+      else net.onto(best.e, q)
+    }
+  }
+  refine(o.tol, o.step, o.min, Math.abs)
+  if (o.poke) {
+    net.all()
+    refine(o.poke, Math.min(0.7, o.step), Math.min(0.5, o.min), (d) => d)
   }
   return { pts, zs, tris: T }
 }

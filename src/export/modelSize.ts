@@ -341,6 +341,7 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
   for (const w of m.wallFaces) {
     soup(w.tris.length, true)
     soup(w.cap.length, true)
+    if (w.hole) soup(w.hole.length, true)
   }
   for (const cf of m.cutfill) line(densifyN(cf.pts, 4, false))
   for (const p of m.minor) line(densifyN(p.outer, 4, true))
@@ -443,7 +444,7 @@ export function sizeCountsOf(m: SiteModel, drape: DrapeCounts = m.drapeCounts ??
     c.objs++
     c.userObjs++
   }
-  if (m.lamps.length) put(boxes(acc(), m.lamps.reduce((s, l) => s + lampBoxes(l.x, l.y, l.toRoad, m.dims).length, 0)))
+  if (m.lamps.length) put(boxes(acc(), m.lamps.reduce((s, l) => s + lampBoxes(l.x, l.y, l.toRoad, m.dims, l.both).length, 0)))
   if (m.poles.length) put(boxes(acc(), m.poles.reduce((s, p) => s + poleBoxes(p, m.dims).length, 0)))
   if (m.signals.length) put(boxes(acc(), m.signals.reduce((s, sg) => s + signalBoxes(sg, m.dims).length, 0)))
   if (m.signs.length) {

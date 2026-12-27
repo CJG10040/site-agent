@@ -436,7 +436,16 @@ export function supplementBridges(project: Project, st: PickState, chosen: Feat[
     else if (r <= 0.8) {
       try {
         const diff = difference(featureCollection([turfFeature(g as Polygon | MultiPolygon), ...over.map(({ f: o }) => turfFeature(o.geometry as Polygon | MultiPolygon))]))
-        if (diff && turfArea(diff) > 20) out.push({ ...f, geometry: diff.geometry as Geometry })
+        // 두 축척이 같은 다리를 조금 다르게 그려 남은 띠(평균 폭 3m 아래)는 다리가 아님 — 테두리만 남은 조각이 다리 하나로 서
+        // 있었음 (2026-12-26 여수 제2산단IC1교·신기교)
+        const rest = !diff ? [] : diff.geometry.type === 'Polygon' ? [diff.geometry.coordinates] : diff.geometry.coordinates
+        const solid = rest.filter((rings) => {
+          const p = { type: 'Polygon', coordinates: rings } as Polygon
+          const round = rings.reduce((s, ring) => s + ring.reduce((l, v, i) => (i ? l + Math.hypot((v[0] - ring[i - 1][0]) / kx, (v[1] - ring[i - 1][1]) / ky) : l), 0), 0)
+          const area = turfArea(turfFeature(p))
+          return area > 20 && (2 * area) / Math.max(1, round) > 3
+        })
+        if (solid.length) out.push({ ...f, geometry: (solid.length === 1 ? { type: 'Polygon', coordinates: solid[0] } : { type: 'MultiPolygon', coordinates: solid }) as Geometry })
       } catch {
         // 도형 계산이 실패하면 통째로
         out.push(f)

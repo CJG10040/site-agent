@@ -4,6 +4,7 @@ import StepPage, { type SideView } from '../components/StepPage'
 import { linksByFact } from '../model/observations'
 import { isResearchCard } from '../model/research'
 import { makeCard, nextNumber, nowIso } from '../model/project'
+import { shortSourceName } from '../model/sourceName'
 import type { Card, CardStatus, Project, SourceRecord } from '../model/types'
 
 interface Props {
@@ -193,9 +194,12 @@ function FactCard({
                 type="button"
                 className={`source-chip${openSource === id ? ' on' : ''}`}
                 aria-expanded={openSource === id}
+                title={s?.dataset_name}
                 onClick={() => setOpenSource(openSource === id ? null : id)}
               >
-                {id} {s ? s.dataset_name : '(출처 없음)'}
+                <span>
+                  {id} {s ? shortSourceName(s.dataset_name) : '(출처 없음)'}
+                </span>
               </button>
             )
           })}

@@ -76,3 +76,30 @@ describe('가벼운 면', () => {
     expect(bend.length).toBeLessThan(40)
   })
 })
+
+describe('땅이 면 위로 뚫고 나오지 않게', () => {
+  // 5m 칸에서도 벽 옆에는 1m 남짓한 봉우리가 있음 (2026-12-27: 도로 위에 흙 조각이 비쳤음)
+  const bump = (x: number, y: number) => 0.4 * Math.max(0, 1 - Math.hypot(x - 7.3, y - 4.1) / 1.4)
+  const road = { outer: [[0, 0], [30, 0], [30, 9], [0, 9]] as [number, number][], holes: [] }
+  const worst = (poke?: number) => {
+    const m = lightMesh(road, bump, { tol: 0.02, step: 2.5, min: 2, ...(poke ? { poke } : {}) })
+    let most = 0
+    for (let x = 6; x < 9; x += 0.2)
+      for (let y = 2.8; y < 5.6; y += 0.2)
+        for (let t = 0; t < m.tris.length; t += 3) {
+          const [a, b, c] = [m.tris[t], m.tris[t + 1], m.tris[t + 2]]
+          const [A, B, C] = [m.pts[a], m.pts[b], m.pts[c]]
+          const D = (B[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (B[1] - A[1])
+          const u = ((x - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (y - A[1])) / D
+          const w = ((B[0] - A[0]) * (y - A[1]) - (x - A[0]) * (B[1] - A[1])) / D
+          if (u < 0 || w < 0 || u + w > 1) continue
+          most = Math.max(most, bump(x, y) - (m.zs[a] * (1 - u - w) + m.zs[b] * u + m.zs[c] * w))
+          break
+        }
+    return most
+  }
+  test('작은 봉우리도 8cm(도로가 땅보다 뜬 높이) 안으로', () => {
+    expect(worst()).toBeGreaterThan(0.15)
+    expect(worst(0.04)).toBeLessThan(0.08)
+  })
+})

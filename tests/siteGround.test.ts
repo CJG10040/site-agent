@@ -179,7 +179,8 @@ describe('모형 전체', () => {
     expect(Math.abs(Math.min(...edge))).toBeLessThan(0.02)
     // 벽이 땅을 꺾기 전에 어림한 높이와는 달라야 이 시험이 뜻이 있음
     const plain = await buildSiteModel(modelDataOf({ ...d, ngii: { ...n, walls: [] } } as DiagramData), 250, { grid, siteFlat: true })
-    expect(Math.abs(plain.origin.elev! - b.origin.elev!)).toBeGreaterThan(1)
+    // (2026-12-27부터 벽 양쪽 도로를 따로 고르게 해, 도로를 가로지르는 데서도 벽이 제 높이로 섬 → 바닥이 20.55에서 19.95로, 벽 없을 때 19.10과의 차이가 0.85)
+    expect(Math.abs(plain.origin.elev! - b.origin.elev!)).toBeGreaterThan(0.5)
     // (등고선 밖 모서리는 땅 자료가 없어 늘 0 — 그 자리는 뺌)
     let seen = 0
     for (let x = -240; x <= 240; x += 9)

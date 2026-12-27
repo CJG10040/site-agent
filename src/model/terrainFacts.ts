@@ -39,6 +39,24 @@ export function measuredRange(s: SurveyState | null | undefined, boundary: Areal
   return { n: own.length, range: high.v - low.v, low: low.dir, high: high.dir, step: Math.max(...own.map((p) => p.step)) }
 }
 
+/** 공개 지형으로 계산했을 때의 카드 글과 출처의 한계 */
+export const PUBLIC_TERRAIN_NOTE = '반경 안 높낮이와 경사도는 30m 간격의 공개 지형으로 계산했다. 건물·숲 높이가 섞여 도심에서는 몇 m 다를 수 있다. 도판과 3D 모형은 올린 수치지도의 높이를 쓴다.'
+export const PUBLIC_TERRAIN_LIMIT = '내 PC의 10m 지형 자료가 없어 30m 간격의 공개 지형으로 계산함. 도심에서는 건물 높이가 섞여 10m 넘게 틀릴 수 있음.'
+/** 광주 안 대지에도 '격자 밖'이라고 적던 예전 글 (2026-12-27 — 실제 까닭은 PC 자료가 이어지지 않은 것) */
+const OLD_NOTE = '이 대지는 국토지리정보원 지형 격자(광주·전남·전북) 밖이라 오차가 큰 대체 자료를 썼다. 도심의 높낮이는 지형도나 현장에서 다시 확인해야 한다.'
+const OLD_LIMIT = '광주·전남·전북 밖이라 전 세계 지형 타일로 대신함. 도심에서는 건물 높이가 섞여 10m 넘게 틀릴 수 있음.'
+
+/** 이미 저장된 카드·출처의 틀린 글을 바로잡음. 고칠 것이 없으면 받은 프로젝트 그대로 */
+export function fixOldTerrainNote(project: Project): Project {
+  const card = (c: Card) => c.auto_key === 'terrain-fallback' && !c.edited && c.text === OLD_NOTE
+  if (!project.cards.some(card) && !project.sources.some((s) => s.limitations === OLD_LIMIT)) return project
+  return {
+    ...project,
+    cards: project.cards.map((c) => (card(c) ? { ...c, text: PUBLIC_TERRAIN_NOTE } : c)),
+    sources: project.sources.map((s) => (s.limitations === OLD_LIMIT ? { ...s, limitations: PUBLIC_TERRAIN_LIMIT } : s)),
+  }
+}
+
 /** 'terrain-site' 카드의 글 */
 export function terrainSiteText(site: TerrainSummary['site'], survey: SurveyState | null | undefined, boundary: Areal | null): string {
   const slope = `평균 경사는 약 ${fmt(site.meanSlope, 1)}°(${slopeWord(site.meanSlope)})이다${

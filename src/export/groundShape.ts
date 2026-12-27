@@ -9,8 +9,11 @@
 //    발자국 둘레(외곽선 위 1m마다) 땅의 가운뎃값으로 발자국 안을 평평한 판으로, 밖 3m는 원래 땅으로 서서히 이음.
 //    발자국 둘레·안 땅 높이 차가 1.5m(반 층) 넘으면 반지하·단진 건물로 보고 그대로. 도로·물 칸은 안 건드림. 칸이 4m보다 크면(수치지도 없음) 안 함.
 
+import { behindPortals, clearFront, coverPortals, portalFloor, type Cells, type Portal } from './tunnels'
+import { laneProfiles, levelRoads, roadside } from './roadSlopes'
 import { contours } from 'd3-contour'
 import type { TerrainGrid } from '../lib/terrain'
+import { hits } from './bankRoads'
 import { inPoly } from './deckLevels'
 import { bermCells, chamfer, riverCells, riverGround, topCells, WIDE, type RiverGround, type RiverInput } from './riverGround'
 import { waterLevelFn, type WaterData } from './samplers'
@@ -46,6 +49,20 @@ export interface ShapeInput {
   pads?: Poly[][]
   /** 보도 중심선·폭 (하천 둘레의 길을 고를 때) */
   walks?: { pts: [number, number][]; w: number }[]
+  /** 차도 중심선·폭 — 이 선이 가로지르는 높이 차는 옹벽이 아니라 비탈로 폄 */
+  lanes?: { pts: [number, number][]; w: number }[]
+  /** 위아래 도로를 끊는 교대 선 (bankRoads.ts) */
+  ends?: [number, number][][]
+  /** 위아래 도로를 나누는 것으로 확인된 옹벽의 선분 (bankRoads.ts) — 이 선 너머와는 절대 섞지 않음 */
+  split?: [XY, XY][]
+  /** 옹벽 위아래로 높이를 이미 푼 도로 칸 (bankRoads.ts, 격자 번호) — 하천 둘레를 단으로 세울 때 바꾸지 않음 */
+  solved?: Set<number>
+  /** 고가 상판 자리 — 길을 따라 고를 때 상판 밑 땅 높이를 읽지 않게 */
+  over?: Poly[]
+  /** 고가 접속 경사로 옆벽의 선 (approach.rampWalls) — 그 둘레의 높이 차는 옹벽으로 보지 않음 */
+  ramps?: [number, number][][]
+  /** 터널 면과 입구 (tunnels.ts) — 그 위 땅은 산 그대로 */
+  tunnels?: { polys: Poly[]; portals: Portal[] }
   /** 하천 둘레를 단(둔치·제방·제방 도로)으로 세울 자료 — 2026-12-23 (riverGround.ts), 없으면 예전대로 */
   river?: Pick<RiverInput, 'walls' | 'fills' | 'spots' | 'contours' | 'decks' | 'spans'>
   /** 물 가운데 연못·저수지: 둘레에 고수부지·제방 단을 세우지 않음 (2026-12-23) */
@@ -72,6 +89,115 @@ const BLEND = 4
 const PAD_MAX_DROP = 1.5
 const PAD_BLEND = 3
 const PAD_MAX_CELL = 4
+
+/** 그려진 벽에서 이 안의 높이 차만 그 벽으로 봄(m) */
+const WALL_NEAR = 6
+/** 접속 경사로 옆벽 둘레로 볼 거리(m) */
+const RAMP_SIDE = 16
+
+/** 옹벽으로 볼 높이 차: 옆 칸과 이만큼 넘게 다르면 이어진 길이 아님 (1m와 칸의 절반 중 큰 값 — 도로에는 없는 50% 비탈) */
+const cliff = (cell: number) => Math.max(1, cell * 0.5)
+
+/**
+ * 옹벽 둘레의 도로 평균: 같은 무게(네모 평균 두 번 = 세모)로, 벽을 넘지 않고 길로 이어지는 칸만 더함.
+ * 벽이 가까이 없는 칸은 돌려주지 않음(넓은 평균 그대로). 도로 밖 칸은 벽을 넘지 않고 닿는 가장 가까운 도로 칸의 값, 없으면 null(땅 그대로)
+ */
+export function splitLevels(q: { W: number; H: number; cell: number; z: Float32Array; road: Uint8Array; rr: number; w: Float32Array; v: Float32Array; blend: number; /** 중심선이 지나는 칸 둘레 */ open?: Uint8Array; /** 지도에 옹벽·석축이 그려진 둘레 (없으면 모든 높이 차를 벽으로 봄) */ drawn?: Uint8Array; /** 다리 교대 둘레 — 중심선이 지나도 높이 차는 끊음 (위는 상판으로 이어지고 아래는 밑길) */ ends?: Uint8Array; /** 두 이웃 칸 사이에 확인된 옹벽이 있는지 */ hard?: (i: number, j: number) => boolean }): Map<number, number | null> {
+  const { W, H, cell, z, road, rr, w, v } = q
+  const N = W * H
+  const lim = cliff(cell)
+  const cut = (i: number, j: number) => !!q.hard?.(i, j) || (!(Math.abs(z[i] - z[j]) <= lim) && (!!(q.ends?.[i] || q.ends?.[j]) || (!(q.open?.[i] && q.open[j]) && !(q.drawn && !q.drawn[i] && !q.drawn[j]))))
+  /** 도로에 맞닿은 벽 (벽 너머가 곧 도로가 아니어도 — 벽과 낮은 길 사이에 좁은 띠가 있는 곳) */
+  const at: number[] = []
+  const wall = (i: number, j: number) => (road[i] || road[j]) && Number.isFinite(z[i]) && Number.isFinite(z[j]) && cut(i, j)
+  for (let r = 0; r < H; r++)
+    for (let c = 0; c < W; c++) {
+      const i = r * W + c
+      if ((c + 1 < W && wall(i, i + 1)) || (r + 1 < H && wall(i, i + W))) at.push(i)
+    }
+  const out = new Map<number, number | null>()
+  if (!at.length) return out
+  // 벽이 평균 범위 안에 드는 칸
+  const R = 2 * rr
+  const reach = new Uint8Array(N)
+  for (const i of at) {
+    const [c0, r0] = [i % W, Math.floor(i / W)]
+    for (let r = Math.max(0, r0 - R); r <= Math.min(H - 1, r0 + R + 1); r++) reach.fill(1, r * W + Math.max(0, c0 - R), r * W + Math.min(W, c0 + R + 2))
+  }
+  const seen = new Int32Array(N).fill(-1)
+  const queue = new Int32Array((2 * R + 1) ** 2)
+  /** 거기까지 걸어간 칸 수 */
+  const walk = new Int32Array((2 * R + 1) ** 2)
+  for (let i = 0; i < N; i++) {
+    if (!reach[i] || !road[i] || !Number.isFinite(z[i])) continue
+    const [c0, r0] = [i % W, Math.floor(i / W)]
+    let [n, sw, sv] = [1, 0, 0]
+    queue[0] = i
+    walk[0] = 0
+    seen[i] = i
+    for (let t = 0; t < n; t++) {
+      const j = queue[t]
+      const [c, r] = [j % W, Math.floor(j / W)]
+      // 벽을 돌아서 닿는 칸은 돌아간 만큼 덜 침 (벽이 끝나는 곳에서 평균이 한 칸 만에 바뀌어 턱이 지지 않게)
+      const [dc, dr] = [Math.abs(c - c0), Math.abs(r - r0)]
+      const k = (R + 1 - dc) * (R + 1 - dr) * Math.max(0, 1 - (walk[t] - dc - dr) / R)
+      sw += w[j] * k
+      sv += v[j] * k
+      for (const m of [c > 0 ? j - 1 : -1, c + 1 < W ? j + 1 : -1, r > 0 ? j - W : -1, r + 1 < H ? j + W : -1]) {
+        if (m < 0 || seen[m] === i || !road[m] || Math.abs((m % W) - c0) > R || Math.abs(Math.floor(m / W) - r0) > R || cut(j, m)) continue
+        seen[m] = i
+        walk[n] = walk[t] + 1
+        queue[n++] = m
+      }
+    }
+    if (sw > 0) out.set(i, sv / sw)
+  }
+  // 도로 밖 (벽 둘레)
+  const step = Math.ceil(q.blend / cell)
+  let rim = [...out.keys()]
+  const from = new Map<number, number>(rim.map((i) => [i, out.get(i) as number]))
+  for (let t = 0; t < step; t++) {
+    const next: number[] = []
+    for (const j of rim) {
+      const [c, r] = [j % W, Math.floor(j / W)]
+      for (const m of [c > 0 ? j - 1 : -1, c + 1 < W ? j + 1 : -1, r > 0 ? j - W : -1, r + 1 < H ? j + W : -1]) {
+        if (m < 0 || road[m] || from.has(m) || !reach[m] || cut(j, m)) continue
+        from.set(m, from.get(j)!)
+        next.push(m)
+      }
+    }
+    rim = next
+  }
+  for (let i = 0; i < N; i++) if (reach[i] && !road[i]) out.set(i, from.get(i) ?? null)
+  return out
+}
+
+/**
+ * 차도 중심선이 가로지르는 높이 차 둘레 (도로 폭만큼). 등고선으로 만든 지형은 길을 가로질러 3~5m가 뚝 떨어지는 데가 있는데,
+ * 찻길 위에 벽이 설 수는 없음 → 옹벽으로 보지 않음 (2026-12-26 여수 봉강동·광양 검단교: 도로가 절벽으로 끊겼음)
+ */
+export function laneBreaks(q: { W: number; H: number; cell: number; z: Float32Array; lanes: { pts: [number, number][]; w: number }[]; col: (x: number) => number; row: (y: number) => number; /** 다리 교대 둘레 — 상판으로 이어지는 자리라 턱이 아님 */ ends?: Uint8Array }): Uint8Array {
+  const { W, H, cell, z } = q
+  const out = new Uint8Array(W * H)
+  const lim = cliff(cell)
+  for (const { pts, w } of q.lanes)
+    for (let k = 0; k + 1 < pts.length; k++) {
+      const [[ax, ay], [bx, by]] = [pts[k], pts[k + 1]]
+      const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (cell / 2)))
+      let last = -1
+      for (let t = 0; t <= n; t++) {
+        const c = Math.round(q.col(ax + ((bx - ax) * t) / n))
+        const r = Math.round(q.row(ay + ((by - ay) * t) / n))
+        const i = c >= 0 && r >= 0 && c < W && r < H ? r * W + c : -1
+        if (i >= 0 && last >= 0 && i !== last && Math.abs(z[i] - z[last]) > lim && !q.ends?.[i] && !q.ends?.[last]) {
+          const R = Math.ceil((w / 2 + 2 * cell) / cell)
+          for (let y = Math.max(0, r - R); y <= Math.min(H - 1, r + R); y++) for (let x = Math.max(0, c - R); x <= Math.min(W - 1, c + R); x++) if ((x - c) ** 2 + (y - r) ** 2 <= R * R) out[y * W + x] = 1
+        }
+        last = i
+      }
+    }
+  return out
+}
 
 /** 가로·세로 상자 흐림 (밖은 0) — 무게를 같이 흐려 나누면 정규화된 평균 */
 function boxBlur(src: Float32Array, W: number, H: number, rad: number): Float32Array {
@@ -528,6 +654,26 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
     }
   }
 
+  // 확인된 옹벽: 이웃 칸을 이은 선이 옹벽을 건너면 끊음
+  const bars = new Map<number, [XY, XY][]>()
+  for (const s of inp.split ?? []) {
+    const n = Math.max(1, Math.ceil(Math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]) / (cell / 2)))
+    const put = new Set<number>()
+    for (let t = 0; t <= n; t++) {
+      const [c, r] = [Math.round(colOf(s[0][0] + ((s[1][0] - s[0][0]) * t) / n)), Math.round(rowOf(s[0][1] + ((s[1][1] - s[0][1]) * t) / n))]
+      for (let y = Math.max(0, r - 1); y <= Math.min(H - 1, r + 1); y++) for (let x = Math.max(0, c - 1); x <= Math.min(W - 1, c + 1); x++) put.add(y * W + x)
+    }
+    for (const i of put) bars.get(i)?.push(s) ?? bars.set(i, [s])
+  }
+  const mid = (i: number): XY => [g.x0 + (c0 + (i % W) + 0.5) * cell - X0, ly(Math.floor(i / W))]
+  const hard = bars.size ? (i: number, j: number) => !!bars.get(i)?.some(([p, q]) => hits(mid(i), mid(j), p, q)) : undefined
+
+  // 하천 단은 등고선에 맞춰, 둑 위 본선의 가장자리를 1m 넘게 끌어내렸음 (2026-12-27 무진교 서쪽) → 푼 높이로 되돌림
+  if (inp.solved?.size)
+    for (let i = 0; i < N; i++) {
+      const k = (r0 + Math.floor(i / W)) * g.nx + c0 + (i % W)
+      if (!mW[i] && inp.solved.has(k) && Number.isFinite(g.z[k])) Z[i] = g.z[k]
+    }
   // ── 도로
   const mR = new Uint8Array(N)
   raster(inp.roads, mR, 1)
@@ -537,6 +683,10 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
     if (mW[i]) mR[i] = 0
     if (mR[i] && Number.isFinite(Z0[i])) roadCells++
   }
+  const field: Cells = { W, H, cell, z: Z, x: (c) => (c + 0.5 + c0) * cell + g.x0 - X0, y: (r) => g.y0 - Y0 - (r + 0.5 + r0) * cell, col: colOf, row: rowOf }
+  if (inp.tunnels) clearFront(field, inp.tunnels.portals, (i) => !!mR[i])
+  /** 길을 따라 고르느라 바뀐 높이 — 둔치 잔디는 고르기 전 땅으로 가림 (둑길 높이가 바뀌면 잔디가 딸려 줄거나 번짐, 2026-12-27 외남천교) */
+  let paved: Float32Array | null = null
   let hdCells = 0
   if (roadCells) {
     // 정밀도로지도 노면 높이: 지형과의 기준 차이를 빼고 칸마다 평균
@@ -589,9 +739,41 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
         if (r + 1 < H && c > 0) dist[i] = Math.min(dist[i], dist[i + W - 1] + 1.414)
       }
     const blend = Math.max(cell, BLEND)
+    // 옹벽을 사이에 둔 위아래 길은 저마다 평균 (2026-12-26 무진대로 유덕교 앞: 둑 위 길이 옆의 낮은 길과 섞여 1m 내려앉고, 낮은 길은 벽 쪽이 솟았음)
+    // 지도에 벽이 그려진 둘레만: 등고선이 촘촘해 뚝 떨어지는 땅까지 벽으로 보면 교차로에 톱니가 섬 (2026-12-27 여수 봉강교)
+    const drawn = new Uint8Array(N)
+    const near = Math.ceil(WALL_NEAR / cell)
+    const ends = new Uint8Array(N)
+    for (const { pts, kind } of [...(inp.river?.walls ?? []), ...(inp.ends ?? []).map((pts) => ({ pts, kind: '교대' }))]) {
+      if (/제방/.test(kind)) continue
+      const to = kind === '교대' ? ends : drawn
+      for (let k = 1; k < pts.length; k++) {
+        const [[ax, ay], [bx, by]] = [pts[k - 1], pts[k]]
+        const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / cell))
+        for (let t = 0; t <= n; t++) {
+          const [c, r] = [Math.round(colOf(ax + ((bx - ax) * t) / n)), Math.round(rowOf(ay + ((by - ay) * t) / n))]
+          for (let y = Math.max(0, r - near); y <= Math.min(H - 1, r + near); y++) for (let x = Math.max(0, c - near); x <= Math.min(W - 1, c + near); x++) to[y * W + x] = 1
+        }
+      }
+    }
+    let open = inp.lanes && laneBreaks({ W, H, cell, z: Z, lanes: inp.lanes, col: colOf, row: rowOf, ends })
+    if (inp.ramps?.length) {
+      open ??= new Uint8Array(N)
+      const R = Math.ceil(RAMP_SIDE / cell)
+      for (const [a, b] of inp.ramps) {
+        const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / cell))
+        for (let t = 0; t <= n; t++) {
+          const [c, r] = [Math.round(colOf(a[0] + ((b[0] - a[0]) * t) / n)), Math.round(rowOf(a[1] + ((b[1] - a[1]) * t) / n))]
+          for (let y = Math.max(0, r - R); y <= Math.min(H - 1, r + R); y++) for (let x = Math.max(0, c - R); x <= Math.min(W - 1, c + R); x++) if ((x - c) ** 2 + (y - r) ** 2 <= R * R) open[y * W + x] = 1
+        }
+      }
+    }
+    const side = splitLevels({ W, H, cell, z: Z, road: mR, rr, w, v, blend, open, drawn, ends, hard })
     for (let i = 0; i < N; i++) {
       if (bw[i] < 1e-6 || !Number.isFinite(Z[i]) || mW[i]) continue
-      const S = Z[i] * keep[i] + (bv[i] / bw[i]) * (1 - keep[i])
+      const own = side.get(i)
+      if (own === null) continue
+      const S = Z[i] * keep[i] + (own ?? bv[i] / bw[i]) * (1 - keep[i])
       if (mR[i]) {
         Z[i] = S
         continue
@@ -602,14 +784,59 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
       const k = t * t * (3 - 2 * t)
       Z[i] = S + (Z[i] - S) * k
     }
+    // 길을 따라 고르기: 등고선으로 만든 땅은 찻길 위에도 턱이 짐 (상판에 닿는 끝은 상판을 만든 뒤 한 번 더 — siteModel)
+    if (inp.lanes) {
+      paved = Z.map((v) => -v)
+      // 고가 위 중심선에서는 상판 밑 땅이 읽힘 → 기울기를 맞추느라 고가 끝 교차로까지 3~4m 끌려 내려갔음 (2026-12-27 여수 봉강교).
+      // 상판 끝과 길은 상판을 만든 뒤 이음 (siteModel의 meetDecks)
+      const mO = new Uint8Array(N)
+      raster(inp.over ?? [], mO, 1)
+      const prof = laneProfiles(inp.lanes, (x, y) => {
+        const c = Math.round(colOf(x))
+        const r = Math.round(rowOf(y))
+        const i = c >= 0 && r >= 0 && c < W && r < H ? r * W + c : -1
+        return i < 0 || !mR[i] || mO[i] ? null : { z: Z[i], fixed: keep[i] > 0.3 }
+      })
+      levelRoads(field, (i) => !!mR[i] && keep[i] <= 0.3, prof)
+    }
+    // 길 옆 비탈: 옹벽·건물·물·단으로 세운 하천 둘레 앞에서는 멈춤
+    const stop = new Uint8Array(N)
+    for (let i = 0; i < N; i++) if (mW[i] || keep[i] > 0.3) stop[i] = 1
+    for (const p of inp.pads ?? []) raster(p, stop, 1)
+    raster(inp.noRoad, stop, 1)
+    if (inp.tunnels) {
+      raster(inp.tunnels.polys, stop, 1)
+      behindPortals(field, inp.tunnels.portals, stop)
+    }
+    for (const { pts, kind } of inp.river?.walls ?? []) {
+      if (/제방/.test(kind)) continue
+      pts.forEach(([ax, ay], k) => {
+        if (!k) return
+        const [bx, by] = pts[k - 1]
+        const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (cell / 3)))
+        for (let t = 0; t <= n; t++) {
+          const c = Math.round(colOf(ax + ((bx - ax) * t) / n))
+          const r = Math.round(rowOf(ay + ((by - ay) * t) / n))
+          if (c >= 0 && r >= 0 && c < W && r < H) stop[r * W + c] = 1
+        }
+      })
+    }
+    roadside({ W, H, cell, z: Z }, mR, stop, { rings: inp.roads.flatMap((p) => [p.outer, ...p.holes]), col: colOf, row: rowOf })
+    if (paved) for (let i = 0; i < N; i++) paved[i] += Z[i]
+    if (inp.tunnels) coverPortals(field, inp.tunnels.portals, inp.tunnels.portals.map((p) => portalFloor(p, (x, y) => Z[Math.round(rowOf(y)) * W + Math.round(colOf(x))])))
   }
 
   // ── 단으로 세운 하천 둘레의 길 (2026-12-23): 나란한 제방 도로와 천변 도로가 섞이지 않게, 길 면으로 이어진 칸끼리만 평균
   //    (옹벽이 사이에 있으면 끊음 — 도로는 옹벽이 끝나는 데서도 차가 다닐 비탈로 이어지게)
   if (walled) {
     const { tE, tS } = walled as { tE: Float32Array; tS: Float32Array }
-    /** 이웃 칸 i → j 사이 벽 높이 */
-    const between = (i: number, j: number) => Math.abs(j === i + 1 ? tE[i] : j === i - 1 ? tE[j] : j > i ? tS[i] : tS[j])
+    const was = Z.slice()
+    const span = new Uint8Array(N)
+    raster(inp.river?.spans ?? [], span, 1)
+    /** 다리 옆 변: 안쪽(상판 밑)이 바깥 길보다 한참 낮으면 이어진 길이 아님 (무진교 서쪽: 옆 다리 밑 땅이 섞여 가장자리 차로가 1m 꺼졌음) */
+    const deckSide = (i: number, j: number) => span[i] !== span[j] && Math.abs(was[i] - was[j]) > 1.2
+    /** 이웃 칸 i → j 사이 벽 높이 (길과 길 사이의 옹벽은 단 높이와 상관없이 막음 — 2026-12-27 무진교 서쪽: 7m 아래 옆길이 섞여 본선이 1m 꺼졌음) */
+    const between = (i: number, j: number) => hard?.(i, j) || deckSide(i, j) ? Infinity : Math.abs(j === i + 1 ? tE[i] : j === i - 1 ? tE[j] : j > i ? tS[i] : tS[j])
     const path = mRoad.slice()
     for (const { pts, w } of inp.walks ?? [])
       pts.forEach(([ax, ay], k) => {
@@ -625,11 +852,8 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
       })
     const cells: number[] = []
     for (let i = 0; i < N; i++) if (path[i] && keep[i] > 0 && !mW[i] && Number.isFinite(Z[i]) && i % W > 0 && i % W < W - 1 && i >= W && i < N - W) cells.push(i)
-    const was = Z.slice()
     const next = new Float32Array(cells.length)
     // 다리에 닿는 자리(8m)는 그대로 — 다리 끝 높이가 거기서 정해짐
-    const span = new Uint8Array(N)
-    raster(inp.river?.spans ?? [], span, 1)
     const toSpan = chamfer(span, W, H)
     const held = Uint8Array.from(cells, (i) => (toSpan[i] * cell < 8 ? 1 : 0))
     for (let t = 0; t < Math.round((12 / cell) ** 2 * 4); t++) {
@@ -849,7 +1073,7 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
     const house = new Uint8Array(N)
     for (const p of inp.pads ?? []) raster(p, house, 1)
     const lines = topCells({ W, H, cell, ox: g.x0 - X0 + (c0 + 0.5) * cell, oy: ly(0), Z, tops })
-    const grass = bermCells({ W, H, cell, Z, keep, river, top: crown(WIDE), ridge: crown(70), tops: lines, stop: span, road: wall, house })
+    const grass = bermCells({ W, H, cell, Z: paved ? Z.map((v, i) => v - paved![i]) : Z, keep, river, top: crown(WIDE), ridge: crown(70), tops: lines, stop: span, road: wall, house })
     // 둔치·물과 맞닿은 데는 두 칸 겹쳐 틈이 없게 (둔치·물이 위에 놓임), 가장자리는 부드럽게
     const near = chamfer(grass, W, H)
     const v = new Array<number>(N)
