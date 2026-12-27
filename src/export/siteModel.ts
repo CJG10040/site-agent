@@ -34,7 +34,7 @@ import { belowAtFn, buildDecks, deckAt, inPoly as polyHas, lineZ, markZ, nextTo,
 import { crossingPairs, layersOf } from './deckLevels'
 import { joinCutPieces } from './deckPieces'
 import { bandPoly, bendGround, cellsOnRings, copingTris, faceUv, onBand, patchZ, settleGround, splitRunAt, stitchRuns, terrainZ, wallRuns, type GroundPatch, type WallSort } from './wallGround'
-import { roadNet, underPaths } from './roadNet'
+import { alongLine, roadNet, underPaths } from './roadNet'
 import { splitZone } from './floodplain'
 import { minus } from './groundCover'
 import { meetDecks } from './roadSlopes'
@@ -1522,6 +1522,17 @@ export async function buildSiteModel(
   /** 위아래 도로를 나누는 옹벽의 선분 */
   const splits = banked ? [...banked.walls.keys()].flatMap((i) => wallsOf[i].pts.slice(1).map((b, k): [XY, XY] => [wallsOf[i].pts[k], b])) : []
   if (terrainIn && terrainIn !== grid) levelApproaches(terrainIn, bridgeSrc, X0, Y0, insideOf(roads.filter((p) => !underSet.has(p))))
+  // 옹벽 위아래로 높이를 푼 칸 가운데 넓은 본선(20m 넘는 길)만 — 좁은 둑길까지 지키면 둘레 길과 만나는 데서 턱이 짐
+  const trunk = new Set<number>()
+  if (banked?.solved.size && grid)
+    for (const l of own) {
+      if (l.w < 20) continue
+      for (const { p } of alongLine(l.pts, grid.cell / 2)) {
+        const R = Math.ceil(l.w / 2 / grid.cell)
+        const [c, r] = [Math.floor((p[0] + X0 - grid.x0) / grid.cell), Math.floor((grid.y0 - p[1] - Y0) / grid.cell)]
+        for (let y = r - R; y <= r + R; y++) for (let x = c - R; x <= c + R; x++) if ((x - c) ** 2 + (y - r) ** 2 <= R * R && banked.solved.has(y * grid.nx + x)) trunk.add(y * grid.nx + x)
+      }
+    }
   const shaped = terrainIn
     ? shapeGround(terrainIn, {
         X0,
@@ -1544,6 +1555,7 @@ export async function buildSiteModel(
         over: deckSrc.filter((b) => b.deck === 'overpass').flatMap((b) => b.polys),
         ends: banked?.ends,
         split: splits,
+        solved: trunk,
         ramps: n ? rampWalls(deckSrc.filter((b) => b.deck === 'overpass').flatMap((b) => b.polys), n.walls.flatMap((w) => linesOfGeom(w.geom).map((pts) => ({ pts, h: w.h, top: w.top })))) : undefined,
         tunnels: tunnels.length ? { polys: tunnels.flatMap((t) => t.polys), portals } : undefined,
         // 하천 둘레를 단으로 (2026-12-23 사용자 요청: 무작정 부드럽게 잇지 말고 제방 처리)
@@ -1869,10 +1881,19 @@ export async function buildSiteModel(
     for (const [dk, j] of joinUp(decks.filter((q) => q.measured))) joints.set(dk, j)
   }
   const dugG = sg?.z.slice() ?? null
+  const beforeDig = sg && trunk.size ? sg.z.slice() : null
   if (sg) underGround(sg, decks, X0, Y0, z0, rawZ, waterAt, onRoad, (u) => underFaces.get(u) ?? [], shaped?.stepped, apart, (n?.spots ?? []).map((s) => {
     const [x, y] = f([s.lon, s.lat])
     return { x, y, z: s.z - z0 }
   }))
+  // 둑 위 본선으로 푼 칸은 밑길을 파도 그대로 (지도의 다리 면이 실제보다 짧으면 두 다리 사이 본선이 4m 파였음 — 2026-12-27 무진교 서쪽)
+  if (sg && beforeDig)
+    for (const k of trunk) {
+      if (sg.z[k] > beforeDig[k] - 0.2) continue
+      const [x, y] = [sg.x0 + ((k % sg.nx) + 0.5) * sg.cell - X0, sg.y0 - (Math.floor(k / sg.nx) + 0.5) * sg.cell - Y0]
+      if (deckAt(spans0, x, y)) continue
+      if (spans0.some((dk) => nearDeck(dk, x, y, 12) && Math.abs(dk.zTop(x, y) + z0 - beforeDig[k]) < 1.2)) sg.z[k] = beforeDig[k]
+    }
   for (const dk of decks) if (dk.kind === 'bridge') clearPiers(dk, zAt)
   // 고가 접속 경사로 (2026-12-03): 옹벽 사이 흙 경사로를 가지 끝 높이에서 경사로 내려오게 땅을 높임
   if (sg) approachRamps(sg, decks, X0, Y0)

@@ -84,10 +84,10 @@ export function hits(a: XY, b: XY, c: XY, d: XY): boolean {
 /**
  * 옹벽 위아래 도로의 높이를 다시 풂 (g를 바로 고침)
  * @returns walls = 도로를 위아래로 나누는 옹벽의 번호 → 양쪽 도로의 높이 차(m) — 지도에 적힌 높이 대신 이만큼까지 세움.
- *   ends = 그 옹벽에 이어진 다리의 교대 선 (도로를 고를 때 다리 밑 길과 섞지 않게)
+ *   solved = 높이를 확실히 푼 도로 칸 (격자 번호). ends = 그 옹벽에 이어진 다리의 교대 선 (도로를 고를 때 다리 밑 길과 섞지 않게)
  */
-export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: Map<number, number>; ends: XY[][] } {
-  const none = { cells: 0, walls: new Map<number, number>(), ends: [] as XY[][] }
+export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: Map<number, number>; ends: XY[][]; solved: Set<number> } {
+  const none = { cells: 0, walls: new Map<number, number>(), ends: [] as XY[][], solved: new Set<number>() }
   const { X0, Y0, half } = inp
   const cell = g.cell
   const lim = half + 20
@@ -536,9 +536,11 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
   if (!kept.size) return none
   const away = chamfer(keptLine, W, H)
   let cells = 0
+  const solved = new Set<number>()
   for (const i of ids) {
     const d = away[i] * cell
     if (d >= FADE) continue
+    if (d <= FULL && road[i] && !deck[i]) solved.add((r0 + Math.floor(i / W)) * g.nx + c0 + (i % W))
     const k = d <= FULL ? 1 : (FADE - d) / (FADE - FULL)
     const v = was[i] + (z[i] - was[i]) * k
     if (Math.abs(v - was[i]) < 0.02) continue
@@ -546,5 +548,5 @@ export function bankRoads(g: TerrainGrid, inp: BankIn): { cells: number; walls: 
     cells++
   }
   const ends = abut.filter(([a, b]) => [a, b].some((p) => { const i = at(p[0], p[1]); return i >= 0 && away[i] * cell < 8 })).map(([a, b]) => [a, b])
-  return { cells, walls: kept, ends }
+  return { cells, walls: kept, ends, solved }
 }

@@ -4,6 +4,7 @@ import { buildDiagramData, type DiagramData, type NgiiData } from '../src/diagra
 import type { Poly, XY } from '../src/export/deckLevels'
 import { pickDeckSpots, seamHeight } from '../src/export/deckSpots'
 import { bankRoads } from '../src/export/bankRoads'
+import { shapeGround } from '../src/export/groundShape'
 import { aimLamps } from '../src/export/lampAim'
 import { buildSiteModel, modelDataOf, type SiteModel } from '../src/export/siteModel'
 import { wallSider } from '../src/export/wallSide'
@@ -256,5 +257,43 @@ describe('끝이 계단 모양인 다리의 옆면', () => {
     expect(r.walls.size).toBeGreaterThan(0)
     for (const x of [-60, -20, 0, 22, 60]) expect(Math.abs(g.z[at(x, 80)] - 20), `옆길 ${x}`).toBeLessThan(0.3)
     for (const x of [-60, -30, 24, 34, 60]) expect(Math.abs(g.z[at(x, 93)] - 28), `둑길 ${x}`).toBeLessThan(0.3)
+  })
+})
+
+describe('하천 둘레의 둑길', () => {
+  // 5m 칸. 본선 y 88~112 (28m), 그 아래 옆길 20m, 강 y 0~40. 하천 단계는 본선까지 물가 높이로 끌어내림
+  // (2026-12-27 무진교 서쪽: 본선 가장자리가 1m 꺼졌다 솟아 차선이 휘었음)
+  const N = 120
+  const grid = () => {
+    const g = { nx: N, ny: N, x0: -300, y0: 300, cell: 5, z: new Float32Array(N * N) } as Parameters<typeof bankRoads>[0]
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) g.z[r * N + c] = Math.abs(200 - (r + 0.5) * 5) < 12 ? 28 : 20
+    return g
+  }
+  const at = (x: number, y: number) => Math.floor((300 - y) / 5) * N + Math.floor((x + 300) / 5)
+  const shape = (solved: boolean) => {
+    const g = grid()
+    const keep = new Set<number>()
+    g.z.forEach((v, k) => v > 25 && keep.add(k))
+    const wall: XY[] = [[-300, 88], [300, 88]]
+    return shapeGround(g, {
+      X0: 0, Y0: 0, half: 200,
+      roads: [box(-300, 88, 300, 112), box(-300, 74, 300, 87)], noRoad: [],
+      water: [box(-300, 0, 300, 40)], banks: [box(-300, -10, 300, 60)], hd: [],
+      lanes: [{ pts: [[-300, 100], [300, 100]], w: 24 }, { pts: [[-300, 80], [300, 80]], w: 12 }],
+      split: [[wall[0], wall[1]]],
+      ...(solved ? { solved: keep } : {}),
+      river: {
+        walls: [{ pts: wall, top: true, h: 1, kind: '옹벽' }, { pts: [[300, 70], [-300, 70]], top: true, h: 1, kind: '제방' }],
+        fills: [], spots: [-150, -50, 50, 150].flatMap((x) => [{ x, y: 80, z: 20 }, { x, y: 60, z: 20 }]),
+        contours: [{ pts: [[0, 88], [0, 112]], z: 25 }], decks: [], spans: [],
+      },
+    }).grid.z
+  }
+  test('높이를 이미 푼 본선은 하천 단계가 끌어내리지 않음', () => {
+    const [was, now] = [shape(false), shape(true)]
+    for (const x of [-120, -60, 0, 60, 120]) for (const y of [93, 100, 107]) expect(Math.abs(now[at(x, y)] - 28), `${x},${y}`).toBeLessThan(0.3)
+    for (const x of [-120, 120]) expect(Math.abs(now[at(x, 80)] - 20), `옆길 ${x}`).toBeLessThan(0.7)
+    // 지키지 않으면 꺼짐 (이 시험이 그 버그를 정말 겨누는지)
+    expect(Math.min(...[-120, -60, 0, 60, 120].map((x) => was[at(x, 93)]))).toBeLessThan(27)
   })
 })

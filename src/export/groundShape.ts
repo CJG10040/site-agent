@@ -55,6 +55,8 @@ export interface ShapeInput {
   ends?: [number, number][][]
   /** 위아래 도로를 나누는 것으로 확인된 옹벽의 선분 (bankRoads.ts) — 이 선 너머와는 절대 섞지 않음 */
   split?: [XY, XY][]
+  /** 옹벽 위아래로 높이를 이미 푼 도로 칸 (bankRoads.ts, 격자 번호) — 하천 둘레를 단으로 세울 때 바꾸지 않음 */
+  solved?: Set<number>
   /** 고가 상판 자리 — 길을 따라 고를 때 상판 밑 땅 높이를 읽지 않게 */
   over?: Poly[]
   /** 고가 접속 경사로 옆벽의 선 (approach.rampWalls) — 그 둘레의 높이 차는 옹벽으로 보지 않음 */
@@ -666,6 +668,12 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
   const mid = (i: number): XY => [g.x0 + (c0 + (i % W) + 0.5) * cell - X0, ly(Math.floor(i / W))]
   const hard = bars.size ? (i: number, j: number) => !!bars.get(i)?.some(([p, q]) => hits(mid(i), mid(j), p, q)) : undefined
 
+  // 하천 단은 등고선에 맞춰, 둑 위 본선의 가장자리를 1m 넘게 끌어내렸음 (2026-12-27 무진교 서쪽) → 푼 높이로 되돌림
+  if (inp.solved?.size)
+    for (let i = 0; i < N; i++) {
+      const k = (r0 + Math.floor(i / W)) * g.nx + c0 + (i % W)
+      if (!mW[i] && inp.solved.has(k) && Number.isFinite(g.z[k])) Z[i] = g.z[k]
+    }
   // ── 도로
   const mR = new Uint8Array(N)
   raster(inp.roads, mR, 1)
@@ -822,8 +830,13 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
   //    (옹벽이 사이에 있으면 끊음 — 도로는 옹벽이 끝나는 데서도 차가 다닐 비탈로 이어지게)
   if (walled) {
     const { tE, tS } = walled as { tE: Float32Array; tS: Float32Array }
+    const was = Z.slice()
+    const span = new Uint8Array(N)
+    raster(inp.river?.spans ?? [], span, 1)
+    /** 다리 옆 변: 안쪽(상판 밑)이 바깥 길보다 한참 낮으면 이어진 길이 아님 (무진교 서쪽: 옆 다리 밑 땅이 섞여 가장자리 차로가 1m 꺼졌음) */
+    const deckSide = (i: number, j: number) => span[i] !== span[j] && Math.abs(was[i] - was[j]) > 1.2
     /** 이웃 칸 i → j 사이 벽 높이 (길과 길 사이의 옹벽은 단 높이와 상관없이 막음 — 2026-12-27 무진교 서쪽: 7m 아래 옆길이 섞여 본선이 1m 꺼졌음) */
-    const between = (i: number, j: number) => hard?.(i, j) ? Infinity : Math.abs(j === i + 1 ? tE[i] : j === i - 1 ? tE[j] : j > i ? tS[i] : tS[j])
+    const between = (i: number, j: number) => hard?.(i, j) || deckSide(i, j) ? Infinity : Math.abs(j === i + 1 ? tE[i] : j === i - 1 ? tE[j] : j > i ? tS[i] : tS[j])
     const path = mRoad.slice()
     for (const { pts, w } of inp.walks ?? [])
       pts.forEach(([ax, ay], k) => {
@@ -839,11 +852,8 @@ export function shapeGround(g: TerrainGrid, inp: ShapeInput): ShapeResult {
       })
     const cells: number[] = []
     for (let i = 0; i < N; i++) if (path[i] && keep[i] > 0 && !mW[i] && Number.isFinite(Z[i]) && i % W > 0 && i % W < W - 1 && i >= W && i < N - W) cells.push(i)
-    const was = Z.slice()
     const next = new Float32Array(cells.length)
     // 다리에 닿는 자리(8m)는 그대로 — 다리 끝 높이가 거기서 정해짐
-    const span = new Uint8Array(N)
-    raster(inp.river?.spans ?? [], span, 1)
     const toSpan = chamfer(span, W, H)
     const held = Uint8Array.from(cells, (i) => (toSpan[i] * cell < 8 ? 1 : 0))
     for (let t = 0; t < Math.round((12 / cell) ** 2 * 4); t++) {
