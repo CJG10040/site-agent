@@ -967,11 +967,16 @@ export async function buildSiteModel(
   // 옹벽 선은 빠졌지만 등고선이 다리 끝과 둑 양옆에 겹쳐 지나가는 곳: 옹벽을 만들어 넣음 (contourWalls.ts)
   const drawn = n0
     ? contourWalls(
-        clipPolys(n0.bridges.filter((b) => b.deck !== 'underpass').flatMap((b) => polysOf(b.geom, f)), half),
+        clipPolys(n0.bridges.filter((b) => b.deck === 'bridge').flatMap((b) => polysOf(b.geom, f)), half),
         n0.contours.flatMap((c) => (c.geom.type === 'LineString' ? [c.geom.coordinates] : c.geom.coordinates).map((l) => ({ pts: l.map((q) => f(q)), z: c.z }))),
         n0.walls.flatMap((w) => (w.geom.type === 'LineString' ? [w.geom.coordinates] : w.geom.coordinates).map((l) => ({ pts: l.map((q) => f(q)), kind: w.kind, top: w.top }))),
+        [...n0.spots, ...(n0.spotsDropped ?? [])].map((s) => {
+          const [x, y] = f([s.lon, s.lat])
+          return { x, y, z: s.z }
+        }),
       )
     : { walls: [], tops: [] }
+  const bankTops = drawn.tops.map(({ bank: [x, y], z }) => ({ x, y, z }))
   const n = n0 && drawn.walls.length ? { ...n0, walls: [...n0.walls, ...drawn.walls.map((w) => ({ geom: { type: 'LineString' as const, coordinates: w.pts.map(([x, y]) => utmkToWgs84(x + X0, y + Y0)) }, kind: w.kind, h: null, top: true }))] } : n0
   const lonlatOf = ([x, y]: XY): [number, number] => {
     // 원점 주변 1차식 (범위 몇 km 안에서 충분)
@@ -1192,7 +1197,7 @@ export async function buildSiteModel(
             const [x, y] = f([s.lon, s.lat])
             return { x, y, z: s.z }
           }),
-          ...drawn.tops,
+          ...bankTops,
         ],
         groundZ(grid ? { g: grid, X0, Y0, z0: 0 } : null),
       )
@@ -1377,7 +1382,7 @@ export async function buildSiteModel(
     ? n!.centers.flatMap((c) => (c.geom.type === 'LineString' ? [c.geom.coordinates as Position[]] : (c.geom.coordinates as Position[][])).map((l) => ({ pts: l.map(f), w: c.width && c.width > 2 ? c.width : c.lanes ? c.lanes * 3.25 + 1 : 6 })))
     : centers.map((c) => ({ pts: c.pts, w: c.width && c.width > 2 ? c.width : 6 }))
   /** 표고점 (둘레 땅과 어긋난다고 뺀 점도 — 다리 위에서는 상판 높이) */
-  const spotXY = [...(n?.spots ?? []), ...(n?.spotsDropped ?? [])].map((s): [number, number, number] => [...f([s.lon, s.lat]), s.z])
+  const spotXY = [...[...(n?.spots ?? []), ...(n?.spotsDropped ?? [])].map((s): [number, number, number] => [...f([s.lon, s.lat]), s.z]), ...drawn.tops.map(({ deck: [x, y], z }): [number, number, number] => [x, y, z])]
   if (bridgeSrc.length) {
     const net = roadNet(own.map((c) => c.pts))
     const widths = new Map(own.map((c) => [c.pts, c.w]))
@@ -1461,10 +1466,13 @@ export async function buildSiteModel(
           roads,
           walls: wallsOf,
           contours: n.contours.flatMap((c) => linesOfGeom(c.geom).flatMap(offDeck).map((pts) => ({ pts, z: c.z }))),
-          spots: n.spots.map((s) => {
-            const [x, y] = f([s.lon, s.lat])
-            return { x, y, z: s.z }
-          }),
+          spots: [
+            ...n.spots.map((s) => {
+              const [x, y] = f([s.lon, s.lat])
+              return { x, y, z: s.z }
+            }),
+            ...bankTops,
+          ],
           decks: deckSrc.filter((b) => b.deck !== 'underpass').map((b) => ({ polys: b.polys, under: b.under, joins: b.joins })),
           hd: hdPts,
           lanes: own,

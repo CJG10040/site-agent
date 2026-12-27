@@ -72,12 +72,14 @@ function follow({ r, at, len }: Ring, s: number, dir: 1 | -1, far: number): XY[]
 }
 
 /**
- * @param decks 다리·고가 면, contours 등고선 (해발), had 지도에 있는 옹벽
- * @returns walls = 만든 옹벽 선, tops = 둑 위가 적어도 이 높이라는 점 (가장 높은 겹친 등고선)
+ * @param decks 다리 면 (고가차도는 땅에서 솟는 모양을 따로 어림하므로 뺌 — 삽진고가차도에서 상판 끝이 꺾였음), contours 등고선 (해발), had 지도에 있는 옹벽
+ * @param spots 표고점 (해발)
+ * @returns walls = 만든 옹벽 선, tops = 둑 위 높이 — 가까운 표고점이 없는 곳만, 겹친 등고선 가운데 가장 높은 것보다 1m 위로 어림 (다음 등고선은 안 나타남).
+ *   bank = 교대 뒤 둑 위의 자리, deck = 교대 앞 상판 위의 자리
  */
-export function contourWalls(decks: Poly[], contours: { pts: XY[]; z: number }[], had: BankWall[]): { walls: BankWall[]; tops: { x: number; y: number; z: number }[] } {
+export function contourWalls(decks: Poly[], contours: { pts: XY[]; z: number }[], had: BankWall[], spots: { x: number; y: number; z: number }[] = []): { walls: BankWall[]; tops: { bank: XY; deck: XY; z: number }[] } {
   const walls: BankWall[] = []
-  const tops: { x: number; y: number; z: number }[] = []
+  const tops: { bank: XY; deck: XY; z: number }[] = []
   for (const p of decks) {
     const R = ringOf(p.outer)
     if (R.len < 80) continue
@@ -149,11 +151,16 @@ export function contourWalls(decks: Poly[], contours: { pts: XY[]; z: number }[]
       const drawn = lines.every((l) => l.length > 1 && had.some((w) => w.top && !/제방/.test(w.kind) && w.pts.some((q, k) => k > 0 && segNear(l[0], l[1], w.pts[k - 1], q))))
       if (drawn || lines.some((l) => l.length < 2)) return
       for (const pts of lines) walls.push({ pts, kind: '옹벽', top: true })
-      const [q, e] = [lines[0], lines[1]].map((l) => {
-        const L = dist(l[0], l[1]) || 1
-        return [l[0][0] + ((l[1][0] - l[0][0]) / L) * 4, l[0][1] + ((l[1][1] - l[0][1]) / L) * 4] as XY
-      })
-      tops.push({ x: (q[0] + e[0]) / 2, y: (q[1] + e[1]) / 2, z: Math.max(...levels) })
+      const level = Math.max(...levels)
+      /** 교대에서 d m 간 자리 (+ = 둑 쪽) */
+      const mid = (d: number): XY => {
+        const [q, e] = lines.map((l) => {
+          const L = dist(l[0], l[1]) || 1
+          return [l[0][0] + ((l[1][0] - l[0][0]) / L) * d, l[0][1] + ((l[1][1] - l[0][1]) / L) * d]
+        })
+        return [(q[0] + e[0]) / 2, (q[1] + e[1]) / 2]
+      }
+      if (!spots.some((s) => s.z > level - 0.5 && Math.hypot(s.x - c.m[0], s.y - c.m[1]) < 40 && inPoly([s.x, s.y], p))) tops.push({ bank: mid(6), deck: mid(-3), z: level + 1 })
     })
   }
   return { walls, tops }
