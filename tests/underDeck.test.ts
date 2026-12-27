@@ -2,7 +2,7 @@
 import { beforeAll, describe, expect, test } from 'vitest'
 import { buildDiagramData, type DiagramData, type NgiiData } from '../src/diagrams/data'
 import type { Poly, XY } from '../src/export/deckLevels'
-import { contourWalls } from '../src/export/contourWalls'
+import { cliffs, contourWalls, growEnds, missingWalls } from '../src/export/contourWalls'
 import { offDeckTops } from '../src/export/deckSpots'
 import { clearRoads, clearWide, outsideWide } from '../src/export/fenceGaps'
 import { laneProfiles } from '../src/export/roadSlopes'
@@ -168,5 +168,42 @@ describe('교대와 옹벽의 모서리', () => {
     const [b, s] = make()
     stitchRuns([b, { ...s, top: [[-5, -1], [-1.2, -1]] }], 5)
     expect(b.tied).toBeUndefined()
+  })
+})
+
+describe('겹친 등고선에서 옹벽·교대 찾기', () => {
+  const step = (l: XY[]): XY[] => l.slice(1).flatMap((b, i) => Array.from({ length: 10 }, (_, k): XY => [l[i][0] + ((b[0] - l[i][0]) * (k + 1)) / 10, l[i][1] + ((b[1] - l[i][1]) * (k + 1)) / 10]))
+  test('높이가 다른 등고선이 겹쳐 가는 데만, 꺾이는 데서 나눠', () => {
+    const c = cliffs([
+      { z: 25, pts: [[0, 0], [60, 0], [60, 30]] },
+      { z: 20, pts: [[0, -0.6], [60.6, -0.6], [60.6, 30]] },
+      { z: 30, pts: [[0, 20], [40, 20]] },
+    ])
+    expect(c.length).toBe(2)
+    expect(c.every((q) => q.lo === 20 && q.hi === 25)).toBe(true)
+    // 비탈처럼 떨어져 있으면 아님
+    expect(cliffs([{ z: 25, pts: [[0, 0], [60, 0]] }, { z: 20, pts: [[0, 5], [60, 5]] }])).toEqual([])
+  })
+  test('길과 길 사이에서 끊긴 옹벽을 이어 줌. 이미 옹벽이 있거나 한쪽이 길이 아니면 만들지 않음', () => {
+    const line = [{ pts: step([[0, 0], [100, 0]]), lo: 20, hi: 25 }]
+    const had = [{ pts: [[-80, 0], [-5, 0]] as XY[], kind: '옹벽', top: true }]
+    const [w, ...more] = missingWalls(line, had, (_, y) => Math.abs(y) < 12, () => false)
+    expect(more).toEqual([])
+    expect(w.pts[0]).toEqual([-5, 0])
+    expect(w.pts[w.pts.length - 1][0]).toBeCloseTo(100, 5)
+    expect(missingWalls(line, had, (_, y) => y > 0 && y < 12, () => false)).toEqual([])
+    expect(missingWalls(line, [{ pts: [[-5, 0.5], [105, 0.5]], kind: '석축', top: true }], () => true, () => false)).toEqual([])
+  })
+  test('계단 모양으로 끝난 다리 면을 비스듬한 교대까지 메움', () => {
+    // 다리 끝: 왼쪽은 y=0, 오른쪽은 y=12에서 끝남. 교대는 (0,4)에서 (30,16)으로 비스듬히
+    const deck: Poly = { outer: [[0, -60], [30, -60], [30, 12], [15, 12], [15, 0], [0, 0]], holes: [] }
+    const cap = [{ pts: step([[0, 4], [30, 16]]), lo: 25, hi: 30 }]
+    const add = growEnds(deck, cap, (x, y) => x > -1 && x < 31 && y < 60)
+    expect(add.length).toBe(1)
+    const xs = add[0].outer.map((p) => p[1])
+    expect(Math.max(...xs)).toBeGreaterThan(14)
+    // 길이 아닌 데를 지나거나 다리에서 멀면 그대로
+    expect(growEnds(deck, cap, () => false)).toEqual([])
+    expect(growEnds(deck, [{ ...cap[0], pts: cap[0].pts.map(([x, y]): XY => [x, y + 60]) }], () => true)).toEqual([])
   })
 })

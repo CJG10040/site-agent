@@ -31,16 +31,18 @@ const ringOf = (r: XY[]): Ring => {
   r.forEach((p, i) => at.push(at[i] + dist(p, r[(i + 1) % r.length])))
   return { r, at, len: at[r.length] }
 }
-/** 가장 가까운 둘레 자리: 거리, 둘레를 따라간 거리, 그 변의 방향 */
-function near({ r, at }: Ring, p: XY): { d: number; s: number; u: XY } {
+/** 가장 가까운 둘레(open이면 선) 자리: 거리, 둘레를 따라간 거리, 그 변의 방향 */
+function near({ r, at }: Ring, p: XY, open = false): { d: number; s: number; u: XY } {
   let best = { d: Infinity, s: 0, u: [1, 0] as XY }
   r.forEach((a, i) => {
+    // (open = 닫히지 않은 선)
+    if (open && i === r.length - 1) return
     const b = r[(i + 1) % r.length]
     const L = dist(a, b)
     if (L < 0.01) return
     const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / (L * L)))
     const d = Math.hypot(a[0] + (b[0] - a[0]) * t - p[0], a[1] + (b[1] - a[1]) * t - p[1])
-    if (d < best.d) best = { d, s: at[i] + L * t, u: [(b[0] - a[0]) / L, (b[1] - a[1]) / L] }
+    if (d < best.d) best = { d, s: (at[i] ?? 0) + L * t, u: [(b[0] - a[0]) / L, (b[1] - a[1]) / L] }
   })
   return best
 }
@@ -172,4 +174,206 @@ function segNear(a: XY, b: XY, c: XY, d: XY): boolean {
   if (L < 0.1 || M < 0.1 || Math.abs((b[0] - a[0]) * (d[0] - c[0]) + (b[1] - a[1]) * (d[1] - c[1])) / (L * M) < 0.9) return false
   const t = Math.max(0, Math.min(1, ((a[0] + 3 * ((b[0] - a[0]) / L) - c[0]) * (d[0] - c[0]) + (a[1] + 3 * ((b[1] - a[1]) / L) - c[1]) * (d[1] - c[1])) / (M * M)))
   return Math.hypot(c[0] + (d[0] - c[0]) * t - a[0] - 3 * ((b[0] - a[0]) / L), c[1] + (d[1] - c[1]) * t - a[1] - 3 * ((b[1] - a[1]) / L)) < 2.5
+}
+
+/** 두 등고선이 이만큼 안에 겹치면 (m) */
+const STACK = 1.8
+/** 높이가 이만큼은 달라야 수직 벽 (m) */
+const DROP = 4
+/** 겹쳐 가는 길이 (m)·봐주는 틈 (m) */
+const RUN = 8
+const SKIP = 4
+
+/** 서로 다른 높이의 등고선이 겹쳐 나란히 가는 자리 = 땅이 수직으로 떨어지는 선 */
+export interface Cliff {
+  pts: XY[]
+  lo: number
+  hi: number
+}
+
+/**
+ * 겹친 등고선에서 수직으로 떨어지는 선을 찾음 (2026-12-27 사용자 "도로가 고도차이가 있어 옹벽이 있는데 이게 자료에 없는건가?" — 유덕교 동쪽 옆길:
+ * 옹벽 선은 142m에서 끊기지만 20·25m 등고선은 진입로가 끝날 때까지 겹쳐 감)
+ */
+export function cliffs(contours: { pts: XY[]; z: number }[]): Cliff[] {
+  const S = 10
+  const cells = new Map<string, { a: XY; b: XY; z: number }[]>()
+  for (const c of contours)
+    for (let i = 1; i < c.pts.length; i++) {
+      const [a, b] = [c.pts[i - 1], c.pts[i]]
+      for (let u = Math.floor((Math.min(a[0], b[0]) - STACK) / S); u <= Math.floor((Math.max(a[0], b[0]) + STACK) / S); u++)
+        for (let v = Math.floor((Math.min(a[1], b[1]) - STACK) / S); v <= Math.floor((Math.max(a[1], b[1]) + STACK) / S); v++) {
+          const k = `${u},${v}`
+          cells.get(k)?.push({ a, b, z: c.z }) ?? cells.set(k, [{ a, b, z: c.z }])
+        }
+    }
+  const out: Cliff[] = []
+  for (const c of contours) {
+    const seq: { p: XY; lo: number }[] = []
+    let gap = 0
+    const flush = () => {
+      while (seq.length && !Number.isFinite(seq[seq.length - 1].lo)) seq.pop()
+      const len = seq.slice(1).reduce((s, q, i) => s + dist(seq[i].p, q.p), 0)
+      if (len >= RUN) out.push({ pts: seq.map((q) => q.p), lo: Math.min(...seq.map((q) => q.lo)), hi: c.z })
+      seq.length = 0
+      gap = 0
+    }
+    for (let i = 1; i < c.pts.length; i++) {
+      const [a, b] = [c.pts[i - 1], c.pts[i]]
+      const L = dist(a, b)
+      if (L < 0.01) continue
+      const u: XY = [(b[0] - a[0]) / L, (b[1] - a[1]) / L]
+      const n = Math.max(1, Math.ceil(L / 1.5))
+      for (let k = i === 1 ? 0 : 1; k <= n; k++) {
+        const p: XY = [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]
+        let lo = Infinity
+        for (const s of cells.get(`${Math.floor(p[0] / S)},${Math.floor(p[1] / S)}`) ?? []) {
+          if (c.z - s.z < DROP) continue
+          const M = dist(s.a, s.b)
+          if (M < 0.01 || Math.abs(u[0] * (s.b[0] - s.a[0]) + u[1] * (s.b[1] - s.a[1])) / M < 0.9) continue
+          const t = Math.max(0, Math.min(1, ((p[0] - s.a[0]) * (s.b[0] - s.a[0]) + (p[1] - s.a[1]) * (s.b[1] - s.a[1])) / (M * M)))
+          if (Math.hypot(s.a[0] + (s.b[0] - s.a[0]) * t - p[0], s.a[1] + (s.b[1] - s.a[1]) * t - p[1]) < STACK) lo = Math.min(lo, s.z)
+        }
+        if (Number.isFinite(lo)) gap = 0
+        else if (!seq.length) continue
+        else gap += L / n
+        if (gap > SKIP) flush()
+        else seq.push({ p, lo })
+      }
+    }
+    flush()
+  }
+  // 세 줄이 겹치면(20·25·30m) 같은 자리에 둘씩 나옴 → 긴 것 하나로
+  const len = (l: XY[]) => l.slice(1).reduce((s, q, i) => s + dist(l[i], q), 0)
+  const kept: Cliff[] = []
+  for (const c of out.sort((p, q) => len(q.pts) - len(p.pts))) {
+    const free = c.pts.map((p) => {
+      const twin = kept.find((k) => near({ r: k.pts, at: [], len: 0 }, p, true).d < 2.5)
+      if (twin) [twin.lo, twin.hi] = [Math.min(twin.lo, c.lo), Math.max(twin.hi, c.hi)]
+      return !twin
+    })
+    for (let i = 0; i < free.length; i++) {
+      if (!free[i]) continue
+      let j = i
+      while (j + 1 < free.length && free[j + 1]) j++
+      const pts = c.pts.slice(i, j + 1)
+      if (len(pts) >= RUN) kept.push({ ...c, pts })
+      i = j
+    }
+  }
+  // 옹벽을 따라가다 교대로 꺾이는 데서 나눔
+  return kept.flatMap((c) => {
+    const { pts } = c
+    const turn = pts.map((p, i) => {
+      const [a, b] = [pts.slice(0, i).reverse().find((q) => dist(q, p) >= 3), pts.slice(i + 1).find((q) => dist(q, p) >= 3)]
+      if (!a || !b) return 1
+      return ((p[0] - a[0]) * (b[0] - p[0]) + (p[1] - a[1]) * (b[1] - p[1])) / (dist(a, p) * dist(p, b))
+    })
+    const parts: XY[][] = [[]]
+    pts.forEach((p, i) => {
+      parts[parts.length - 1].push(p)
+      const near = turn.slice(Math.max(0, i - 3), i + 4)
+      if (turn[i] < 0.75 && turn[i] === Math.min(...near)) parts.push([p])
+    })
+    return parts.filter((l) => l.length > 1 && len(l) >= RUN / 2).map((l) => ({ ...c, pts: l }))
+  })
+}
+
+/**
+ * 양쪽이 모두 길인 수직 선 가운데 지도에 옹벽이 없는 토막 = 빠진 옹벽
+ * @param paved 도로 면인지, onDeck 다리·고가 면이나 그 둘레인지 (거기는 contourWalls가 봄)
+ */
+export function missingWalls(cl: Cliff[], had: BankWall[], paved: (x: number, y: number) => boolean, onDeck: (x: number, y: number) => boolean, /** 넓은 길을 가로지르는 토막(교대)을 뺌 */ clear: (pts: XY[]) => XY[][] = (l) => [l]): BankWall[] {
+  const firm = had.filter((w) => w.top && !/제방/.test(w.kind) && w.pts.length > 1)
+  /** 끊긴 옹벽의 끝에서 이어 감 */
+  const tie = (l: XY[]): XY[] => {
+    const r = [...l]
+    for (const e of [0, 1]) {
+      const [p, q] = e ? [r[r.length - 1], r[Math.max(0, r.length - 5)]] : [r[0], r[Math.min(r.length - 1, 4)]]
+      let [best, to]: [number, XY | null] = [JOIN, null]
+      for (const w of firm)
+        for (const t of [w.pts[0], w.pts[w.pts.length - 1]]) {
+          const d = dist(t, p)
+          if (d < 0.1 || d > best || ((t[0] - p[0]) * (p[0] - q[0]) + (t[1] - p[1]) * (p[1] - q[1])) / (d * (dist(p, q) || 1)) < 0.85) continue
+          ;[best, to] = [d, t]
+        }
+      if (to) e ? r.push(to) : r.unshift(to)
+    }
+    return r
+  }
+  return cl.flatMap(({ pts }) => {
+    const ok = pts.map((p, i) => {
+      const [a, b] = [pts[Math.max(0, i - 1)], pts[Math.min(pts.length - 1, i + 1)]]
+      const L = dist(a, b) || 1
+      const v: XY = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L]
+      if (onDeck(p[0], p[1])) return false
+      if (![1, -1].every((s) => [2.5, 4, 6].some((d) => paved(p[0] + v[0] * s * d, p[1] + v[1] * s * d)))) return false
+      return !firm.some((w) => near({ r: w.pts, at: [], len: 0 }, p, true).d < 2.5)
+    })
+    const out: BankWall[] = []
+    for (let i = 0; i < ok.length; i++) {
+      if (!ok[i]) continue
+      let j = i
+      // (한두 점 빠진 것은 이음)
+      while (j + 1 < ok.length && (ok[j + 1] || ok[j + 2])) j++
+      while (!ok[j]) j--
+      const l = pts.slice(i, j + 1)
+      if (l.length > 1 && dist(l[0], l[l.length - 1]) >= RUN) for (const q of clear(l)) if (q.length > 1 && dist(q[0], q[q.length - 1]) >= RUN) out.push({ pts: tie(q), kind: '옹벽', top: true })
+      i = Math.max(i, j)
+    }
+    return out
+  })
+}
+
+/** 끊긴 옹벽 끝까지 이어 줄 거리 (m) */
+const JOIN = 18
+/** 다리 면 끝에서 진짜 교대까지 메우는 가장 긴 거리 (m) */
+const GROW = 30
+
+/**
+ * 길을 가로지르는 수직 선 = 교대. 지도의 다리 면이 거기까지 닿지 않으면(계단 모양으로 거칠게 그린 끝) 그 사이도 상판
+ * (2026-12-27 사용자 "도로가 다리끝부분이 이상하게 연결되는 부분" — 유촌3교 북쪽 끝: 다리 면은 계단, 교대는 비스듬한 선)
+ * @param paved 도로 면인지. 돌려주는 것은 그 다리에 더할 면
+ * @param others 다른 다리 면 (이미 상판인 자리는 메우지 않음), ground 지형 높이 (해발) — 교대 너머가 길처럼 평평한지 봄 (산비탈의 촘촘한 등고선은 교대가 아님)
+ */
+export function growEnds(deck: Poly, cl: Cliff[], paved: (x: number, y: number) => boolean, others: (x: number, y: number) => boolean = () => false, ground?: (x: number, y: number) => number): Poly[] {
+  const inside = (p: XY) => inPoly(p, deck)
+  const R = ringOf(deck.outer)
+  const out: Poly[] = []
+  for (const { pts, hi } of cl) {
+    const mid = pts[pts.length >> 1]
+    if (near(R, mid).d > GROW) continue
+    const [a, b] = [pts[0], pts[pts.length - 1]]
+    const L = dist(a, b)
+    const len = pts.slice(1).reduce((s, q, i) => s + dist(pts[i], q), 0)
+    // 곧은 선이고, 가운데가 길 위
+    if (L < 6 || L > 70 || len > L * 1.15) continue
+    const line = pts.filter((p) => !inside(p) && !others(p[0], p[1]))
+    if (line.length < 4) continue
+    const v: XY = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L]
+    const onRoad = line.filter((p) => paved(p[0], p[1])).length / line.length
+    if (onRoad < 0.6) continue
+    for (const s of [1, -1]) {
+      /** 선에서 다리까지 곧게 간 거리 */
+      const reach = line.map((p) => {
+        for (let d = 0; d <= GROW; d += 0.5) {
+          const q: XY = [p[0] + v[0] * s * d, p[1] + v[1] * s * d]
+          if (inside(q)) return d
+          if (d > 1.5 && !paved(q[0], q[1])) return Infinity
+        }
+        return Infinity
+      })
+      const hit = reach.map((d) => Number.isFinite(d))
+      if (hit.filter(Boolean).length < line.length * 0.6 || !reach.some((d) => d > 1.5)) continue
+      const m = line[line.length >> 1]
+      if (ground && [6, 12, 18].some((d) => ground(m[0] - v[0] * s * d, m[1] - v[1] * s * d) > hi + 4)) continue
+      const [i, j] = [hit.indexOf(true), hit.lastIndexOf(true)]
+      const far = line.slice(i, j + 1).flatMap((p, k): XY[] => (hit[i + k] ? [[p[0] + v[0] * s * (reach[i + k] + 0.3), p[1] + v[1] * s * (reach[i + k] + 0.3)]] : []))
+      const ring = [...line.slice(i, j + 1), ...far.reverse()]
+      const area = ring.reduce((t, q, k) => t + q[0] * ring[(k + 1) % ring.length][1] - ring[(k + 1) % ring.length][0] * q[1], 0) / 2
+      if (Math.abs(area) > 6) out.push({ outer: area < 0 ? ring.reverse() : ring, holes: [] })
+      break
+    }
+  }
+  return out
 }

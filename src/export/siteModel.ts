@@ -24,7 +24,7 @@ import type { RoofTitle } from '../sources/buildingRegister'
 import { gableFloorRule, pitchedFits, roofKindOf, ruleRoof, type ModelRoof } from './roofs'
 import { bankRoads, hits } from './bankRoads'
 import { cutBanks } from './deckBanks'
-import { contourWalls } from './contourWalls'
+import { cliffs, contourWalls, growEnds, missingWalls } from './contourWalls'
 import { offDeckTops } from './deckSpots'
 import { wallSider } from './wallSide'
 import { clearRoads, clearWide, outsideWide } from './fenceGaps'
@@ -967,17 +967,34 @@ export async function buildSiteModel(
         }
       : d.ngii
   // 옹벽 선은 빠졌지만 등고선이 다리 끝과 둑 양옆에 겹쳐 지나가는 곳: 옹벽을 만들어 넣음 (contourWalls.ts)
+  const linesXY = (g: { type: string; coordinates: unknown }): XY[][] => (g.type === 'LineString' ? [g.coordinates as Position[]] : (g.coordinates as Position[][])).map((l) => l.map(f))
+  const near0 = (l: XY[]) => l.some(([x, y]) => Math.abs(x) < half + 60 && Math.abs(y) < half + 60)
+  const levels = n0 ? n0.contours.flatMap((c) => linesXY(c.geom).filter(near0).map((pts) => ({ pts, z: c.z }))) : []
+  const drawnWalls = n0 ? n0.walls.flatMap((w) => linesXY(w.geom).map((pts) => ({ pts, kind: w.kind, top: w.top }))) : []
   const drawn = n0
     ? contourWalls(
         clipPolys(n0.bridges.filter((b) => b.deck === 'bridge').flatMap((b) => polysOf(b.geom, f)), half),
-        n0.contours.flatMap((c) => (c.geom.type === 'LineString' ? [c.geom.coordinates] : c.geom.coordinates).map((l) => ({ pts: l.map((q) => f(q)), z: c.z }))),
-        n0.walls.flatMap((w) => (w.geom.type === 'LineString' ? [w.geom.coordinates] : w.geom.coordinates).map((l) => ({ pts: l.map((q) => f(q)), kind: w.kind, top: w.top }))),
+        levels,
+        drawnWalls,
         [...n0.spots, ...(n0.spotsDropped ?? [])].map((s) => {
           const [x, y] = f([s.lon, s.lat])
           return { x, y, z: s.z }
         }),
       )
     : { walls: [], tops: [] }
+  /** 등고선 여러 줄이 겹쳐 땅이 수직으로 떨어지는 선 */
+  const drops = cliffs(levels)
+  // 길과 길 사이에서 끊긴 옹벽을 이어 줌
+  if (n0 && drops.length) {
+    const spans = clipPolys(n0.bridges.filter((b) => b.deck !== 'underpass').flatMap((b) => polysOf(b.geom, f)), half + 60)
+    const onSpan = insideOf(spans)
+    // (지하차도 둘레의 겹친 등고선은 파인 경사로의 벽 — underpass.ts가 따로 만듦)
+    const pit = clipPolys(n0.bridges.filter((b) => b.deck === 'underpass').flatMap((b) => polysOf(b.geom, f)), half + 60)
+    const inPit = insideOf(pit)
+    const around = (at: (x: number, y: number) => boolean, x: number, y: number, r: number) => at(x, y) || [0, 1, 2, 3, 4, 5, 6, 7].some((k) => at(x + r * Math.cos((k * Math.PI) / 4), y + r * Math.sin((k * Math.PI) / 4)))
+    const byDeck = (x: number, y: number) => around(onSpan, x, y, 2) || (pit.length > 0 && [5, 10, 16, 24].some((r) => around(inPit, x, y, r)))
+    drawn.walls.push(...missingWalls(drops, [...drawnWalls, ...drawn.walls], insideOf(n0.roads.flatMap((g) => polysOf(g, f))), byDeck, outsideWide(n0.centers.flatMap((c) => linesXY(c.geom).map((pts) => ({ pts, w: c.width ?? 6 }))))))
+  }
   const bankTops = drawn.tops.map(({ bank: [x, y], z }) => ({ x, y, z }))
   const n = n0 && drawn.walls.length ? { ...n0, walls: [...n0.walls, ...drawn.walls.map((w) => ({ geom: { type: 'LineString' as const, coordinates: w.pts.map(([x, y]) => utmkToWgs84(x + X0, y + Y0)) }, kind: w.kind, h: null, top: true }))] } : n0
   const lonlatOf = ([x, y]: XY): [number, number] => {
@@ -1204,7 +1221,22 @@ export async function buildSiteModel(
         groundZ(grid ? { g: grid, X0, Y0, z0: 0 } : null),
       )
     : { src: [], banks: [] }
-  const deckSrc: DeckSrc[] = trimmed.src
+  // 다리 면이 진짜 교대(길을 가로지르는 수직 선)까지 닿지 않으면 그 사이를 상판으로 메움
+  const pavedNow = drops.length ? insideOf(roads) : () => false
+  const rawZ0 = groundZ(grid ? { g: grid, X0, Y0, z0: 0 } : null)
+  const deckSrc: DeckSrc[] = trimmed.src.map((s) => {
+    // (철교 끝의 도로는 밑길)
+    if (s.deck !== 'bridge' || /철/.test(s.kind) || !drops.length) return s
+    const more = s.polys.flatMap((p) => growEnds(p, drops, pavedNow, insideOf(trimmed.src.filter((q) => q !== s && q.deck !== 'underpass').flatMap((q) => q.polys)), rawZ0))
+    if (!more.length) return s
+    try {
+      const u = union(featureCollection([...s.polys, ...more].map(turfOf)))
+      const polys = polysFrom(u?.geometry).map((p) => ({ outer: p.outer, holes: p.holes.filter((r) => Math.abs(ringArea(r)) > 4) }))
+      return polys.length ? { ...s, polys } : s
+    } catch {
+      return s
+    }
+  })
   /** 고가끼리 엇갈리는지 볼 중심선 (표준노드링크 고가) */
   const deckLines: XY[][] = []
   const coveredByDeck = (p: XY) => deckSrc.some((s) => s.polys.some((q) => polyHas(p, q)))
