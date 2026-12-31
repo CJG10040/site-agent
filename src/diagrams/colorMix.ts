@@ -8,7 +8,7 @@
 import type { DiagramSettings, PaletteId, PanelStyle, ThemeSpec } from '../model/types'
 import { mix } from './colorMath'
 import { oneColor } from './oneColor'
-import { PALETTES, paletteOf, themeOf, withRamp, type Palette } from './palette'
+import { PALETTES, paletteOf, type Palette } from './palette'
 import { contrast, deNormal, hexToOklch, oklchToHex } from './themePalette'
 
 export type Tone = ThemeSpec['tone']
@@ -195,11 +195,15 @@ export function suggestPoints(m: Mix): string[] {
   return out
 }
 
-/** 보드 전체의 예전 단계색을 지울 때, 그 단계색을 물려받던 도판(예전 방식으로 따로 고른 것)의 그림이 바뀌지 않게 단계색을 그 도판에 적어 둠 */
+/** 보드 전체의 예전 단계색을 지울 때, 그 단계색을 물려받던 도판(예전 방식으로 따로 고른 것)의 그림이 바뀌지 않게 도판에 남김 */
 export function keepRamp(ps: PanelStyle, ramp: DiagramSettings['ramp']): PanelStyle {
-  if (!ramp || ramp === 'auto' || !(ps.palette || ps.theme) || (ps.theme && ps.theme.one !== undefined)) return ps
-  const own = ps.theme ? themeOf(ps.theme) : paletteOf(ps.palette)
-  const seq = withRamp(own, ramp).seq
-  if (seq === own.seq) return ps
-  return { ...ps, colors: { ...ps.colors, seq: seq.map((c, i) => ps.colors?.seq?.[i] || c) } }
+  if (!ramp || ramp === 'auto' || ps.ramp || !(ps.palette || ps.theme) || (ps.theme && ps.theme.one !== undefined)) return ps
+  return { ...ps, ramp }
+}
+
+/** 보드 전체에 같은 단계색이 돌아오면 도판에 남긴 것은 지움 (처음 설정과 똑같아지게) */
+export function dropRamp(ps: PanelStyle, ramp: DiagramSettings['ramp']): PanelStyle {
+  if (!ps.ramp || ps.ramp !== ramp) return ps
+  const { ramp: _same, ...rest } = ps
+  return rest
 }

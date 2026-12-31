@@ -4,7 +4,7 @@
 
 import { ArrowLeftRight, Copy, RotateCcw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { combosFor, isOldChoice, keepRamp, mixOf, mixPalette, mixToTheme, presetOf, sameMix, suggestPoints, TONES, type Mix } from '../diagrams/colorMix'
+import { combosFor, dropRamp, isOldChoice, keepRamp, mixOf, mixPalette, mixToTheme, presetOf, sameMix, suggestPoints, TONES, type Mix } from '../diagrams/colorMix'
 import { EDIT_FIELDS, EDIT_LISTS, paletteCodes, paletteFor, type Palette } from '../diagrams/palette'
 import { ORDERED_PANELS } from '../diagrams/panels'
 import { panelLabel } from '../diagrams/render'
@@ -75,7 +75,7 @@ export default function StylePanel({ settings, setSettings }: Props) {
 
   // 지금 고치는 대상이 고른 것 (도판이 따로 고르지 않았으면 보드 전체의 것)
   const board = { palette: settings.palette, theme: settings.theme, ramp: settings.ramp }
-  const choice = ownColors ? { palette: ps?.palette, theme: ps?.theme, ramp: settings.ramp } : board
+  const choice = ownColors ? { palette: ps?.palette, theme: ps?.theme, ramp: ps?.ramp ?? settings.ramp } : board
   // '고치기 전' 색: 고친 색 칸의 표시와 되돌리기에 씀
   const basePal = ownColors ? paletteFor({ ...settings, panelStyles: { [target]: { ...ps, colors: undefined } } }, target) : paletteFor(target === 'all' ? { ...settings, colors: undefined } : settings)
   const edit: PaletteEdit = (target === 'all' ? settings.colors : ps?.colors) ?? {}
@@ -229,8 +229,8 @@ export default function StylePanel({ settings, setSettings }: Props) {
         {kept && (
           <button type="button" aria-pressed={old && !live} className={`mix-card${old && !live ? ' on' : ''}`} onClick={() => {
             cancelLive()
-            if (target === 'all') setSettings({ theme: undefined, colors: undefined, ramp: undefined, ...(kept.patch as Partial<DiagramSettings>) })
-            else savePanel(kept.patch as PanelStyle)
+            if (target === 'all') setSettings({ theme: undefined, colors: undefined, ramp: undefined, ...(kept.patch as Partial<DiagramSettings>), ...(settings.panelStyles ? { panelStyles: Object.fromEntries(Object.entries(styles).map(([k, v]) => [k, dropRamp(v, (kept.patch as Partial<DiagramSettings>).ramp)])) } : {}) })
+            else savePanel(dropRamp(kept.patch as PanelStyle, settings.ramp))
           }}>
             <PaletteMap pal={kept.pal} />
             <span>쓰던 색</span>

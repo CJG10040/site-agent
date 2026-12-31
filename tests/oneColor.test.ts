@@ -11,7 +11,7 @@ import { DEFAULT_SETTINGS, renderPanel } from '../src/diagrams/render'
 import { makeFrame } from '../src/diagrams/frame'
 import { synthItemsSvg } from '../src/diagrams/synthSymbols'
 import { contrast, deCvd, deNormal, hexToOklch, themePalette } from '../src/diagrams/themePalette'
-import { combosFor, isOldChoice, keepRamp, mixOf, mixPalette, mixToTheme, presetOf, seedMixes, suggestPoints, TONES, type Mix } from '../src/diagrams/colorMix'
+import { combosFor, dropRamp, isOldChoice, keepRamp, mixOf, mixPalette, mixToTheme, presetOf, seedMixes, suggestPoints, TONES, type Mix } from '../src/diagrams/colorMix'
 import type { DiagramSettings } from '../src/model/types'
 import { fakeSiteProject } from './fixtures/fakeSite'
 
@@ -129,10 +129,13 @@ test('예전에 고른 색은 그대로: 단계색은 단계 도판만, 예전 �
 
 test('전체의 예전 단계색을 지워도 따로 고른 도판은 그림이 그대로', () => {
   const old = { color: '#2f4b7c', point: '#e8713a', harmony: 'complement', tone: 'light', variant: 0 } as const
-  for (const ps of [{ palette: 'std' as const }, { theme: old }, { palette: 'vivid' as const, colors: { seq: ['', '#123456', '', '', ''] } }]) {
-    const was = paletteFor({ ...DEFAULT_SETTINGS, ramp: 'plum', panelStyles: { use: ps } }, 'use')
-    const now = paletteFor({ ...DEFAULT_SETTINGS, ramp: 'auto', panelStyles: { use: keepRamp(ps, 'plum') } }, 'use')
-    expect([now.seq, now.cat, now.accent, now.paper]).toEqual([was.seq, was.cat, was.accent, was.paper])
+  for (const ps of [{ palette: 'std' as const }, { palette: 'cvd' as const }, { palette: 'default' as const }, { theme: old }, { palette: 'vivid' as const, colors: { seq: ['', '#123456', '', '', ''] } }]) {
+    const was = { ...DEFAULT_SETTINGS, ramp: 'plum' as const, panelStyles: { speed: ps } }
+    const kept = keepRamp(ps, 'plum')
+    const now = { ...DEFAULT_SETTINGS, palette: 'oneCobalt' as const, panelStyles: { speed: kept } }
+    expect(paletteFor(now, 'speed')).toEqual(paletteFor(was, 'speed'))
+    expect(speedColors(paletteFor(now, 'speed'))).toEqual(speedColors(paletteFor(was, 'speed')))
+    expect(dropRamp(kept, 'plum')).toEqual(ps)
   }
 })
 

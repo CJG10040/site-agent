@@ -452,6 +452,8 @@ export interface PanelStyle {
   /** 테마색으로 만든 조합 (palette보다 먼저) */
   theme?: ThemeSpec
   colors?: PaletteEdit
+  /** 예전 단계색을 물려받던 도판: 보드 전체에서 그 단계색을 지운 뒤에도 그림이 그대로이게 남긴 것 */
+  ramp?: RampId
 }
 
 export interface DiagramSettings {

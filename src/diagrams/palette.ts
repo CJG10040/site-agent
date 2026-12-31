@@ -577,7 +577,7 @@ export function boardBase(settings: ColorSettings): Palette {
 export function paletteFor(settings: ColorSettings, panelId?: string): Palette {
   const ps = panelId ? settings.panelStyles?.[panelId] : undefined
   // 예전 단계색은 예전 방식으로 고른 것에만 얹음 — 새 조합은 주색이 곧 단계색
-  const ramped = (theme: ThemeSpec | undefined, pal: Palette) => (theme && theme.one !== undefined ? pal : withRamp(pal, settings.ramp))
+  const ramped = (theme: ThemeSpec | undefined, pal: Palette) => (theme && theme.one !== undefined ? pal : withRamp(pal, ps?.ramp ?? settings.ramp))
   if (ps?.theme) return applyPaletteEdit(ramped(ps.theme, themeOf(ps.theme)), ps.colors)
   if (ps?.palette) return applyPaletteEdit(ramped(undefined, paletteOf(ps.palette)), ps.colors)
   return applyPaletteEdit(applyPaletteEdit(ramped(settings.theme, boardBase(settings)), settings.colors), ps?.colors)
