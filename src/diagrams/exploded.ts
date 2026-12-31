@@ -3,10 +3,11 @@
 // 층마다 도판 하나(그 도판의 평면 그림, 글자는 뺌) 또는 '대지' 판(대지만 강조).
 
 import type { DiagramSettings } from '../model/types'
-import { esc, type LegendItem, type PanelOutput } from './compose'
-import { frameShapeSvg, MAP_CX, MAP_CY, MAP_R, SHEET_W } from './frame'
+import { esc, textWidth, type LegendItem, type PanelOutput } from './compose'
+import { frameShapeSvg, MAP_CX, MAP_CY, SHEET_W } from './frame'
 import { mix } from './palette'
 import type { PanelDef } from './panels'
+import { frameRing } from './view3d'
 
 export const EXPLODED_ID = 'exploded'
 export const SITE_LAYER = 'site'
@@ -65,13 +66,28 @@ export const EXPLODED_PANEL: PanelDef = {
     const az = explodedAz(c.st)
     const tilt = 30
     const n = plates.length
-    const sinT = Math.sin((tilt * Math.PI) / 180)
-    // 판 크기: 높이로는 전체가 도판 위쪽(약 30~980px)에, 폭으로는 오른쪽 층 이름 자리(약 230px)를 남기게
-    const k = Math.min(930 / (1 + 0.62 * (n - 1)) / (2 * MAP_R * sinT), (SHEET_W - 270) / (2 * MAP_R))
-    const H = 2 * MAP_R * sinT * k
+    // 비스듬히 본 판의 실제 반폭·반높이 (크기 1일 때) — 모서리 쪽에서 보면 네모 판이 √2배까지 넓어짐
+    // (2026-12-31: 틀 반지름만 보고 잡아 왼쪽이 종이 밖으로 잘리고 층 이름이 그림과 겹쳤음)
+    const unit = plate(az, tilt, 1, 0, 0)
+    const rim = frameRing(c.f).map(([x, y]) => unit.P(x, y))
+    const halfW = Math.max(...rim.map((p) => p[0]))
+    // 이름 선이 닿는 자리: 오른쪽 끝 점, 정면에서 보면 오른쪽 변의 가운데
+    const rightYs = rim.filter((p) => p[0] > halfW - 1e-6).map((p) => p[1])
+    const rightY = (Math.min(...rightYs) + Math.max(...rightYs)) / 2
+    const halfH = Math.max(...rim.map((p) => p[1]))
+    // 층 이름 자리: 끌어낸 선 + 번호 + 가장 긴 이름
+    const LEAD = 26
+    // 긴 이름(패널 모드의 작은 판)이 자리를 다 차지하지 않게 이름은 420까지
+    const longest = Math.max(...plates.map((p) => textWidth(`00  ${label(p.id)}`, 18 * c.ty.k('label'))))
+    const nameFs = 18 * Math.min(1, 420 / longest)
+    const nameW = LEAD + Math.min(420, longest) + 8
+    // 판 크기: 높이로는 전체가 도판 위쪽(약 30~980px)에, 폭으로는 층 이름 자리를 남기게
+    const k = Math.min(930 / (1 + 0.5 * (n - 1)) / (2 * halfH), (SHEET_W - 60 - nameW) / (2 * halfW))
+    const H = 2 * halfH * k
     // 남는 높이는 판 사이를 벌리는 데 (판 높이의 90%까지)
     const gap = n > 1 ? Math.min(H * 0.9, (930 - H) / (n - 1)) : 0
-    const cx = 30 + MAP_R * k
+    // 판 + 이름을 도판 가운데에
+    const cx = (SHEET_W - (2 * halfW * k + nameW)) / 2 + halfW * k
     const bottomCy = 975 - H / 2
     const shape =
       frameShapeSvg(c.f)
@@ -98,9 +114,10 @@ export const EXPLODED_PANEL: PanelDef = {
         `<g transform="${pl.matrix}">${filled(c.pal.paper, p.id === SITE_LAYER ? ' fill-opacity="0.3"' : '')}<g clip-path="url(#exploded-clip)">${body}</g>${filled('none', ` stroke="${c.pal.ink}" stroke-opacity="0.45" stroke-width="1" vector-effect="non-scaling-stroke"`)}</g>` +
         // 층 이름: 판 오른쪽 끝에서 끌어낸 선
         (() => {
-          const ex = cx + k * MAP_R
-          const lx = ex + 26
-          return `<path d="M${(ex + 4).toFixed(1)} ${cy.toFixed(1)}H${(lx - 6).toFixed(1)}" stroke="${c.pal.subtle}" stroke-width="1"/><text x="${lx.toFixed(1)}" y="${(cy + 6 * c.ty.k('label')).toFixed(1)}" font-size="${c.ty.v('label', 18)}" font-weight="600" fill="${c.pal.ink}"><tspan fill="${c.pal.subtle}" font-weight="400">${String(i + 1).padStart(2, '0')}  </tspan>${esc(label(p.id))}</text>`
+          const ex = cx + k * halfW
+          const lx = ex + LEAD
+          const ly = cy + k * rightY
+          return `<path d="M${(ex + 4).toFixed(1)} ${ly.toFixed(1)}H${(lx - 6).toFixed(1)}" stroke="${c.pal.subtle}" stroke-width="1"/><text x="${lx.toFixed(1)}" y="${(ly + (nameFs / 3) * c.ty.k('label')).toFixed(1)}" font-size="${c.ty.v('label', nameFs)}" font-weight="600" fill="${c.pal.ink}"><tspan fill="${c.pal.subtle}" font-weight="400">${String(i + 1).padStart(2, '0')}  </tspan>${esc(label(p.id))}</text>`
         })() +
         `</g>`
       tops.push(corners.map(([x, y]) => pl.P(x, y)))
@@ -127,7 +144,7 @@ export const EXPLODED_PANEL: PanelDef = {
     return {
       layers: [{ id: '분해_층', svg, noClip: true }],
       legend,
-      legendTitle: `층 (위 → 아래): ${[...plates].reverse().map((p) => label(p.id)).join(' · ')}`,
+      legendTitle: `${n}개 층 (위 → 아래)`,
       summary: [
         `${n}개 층을 아래부터 쌓음: ${plates.map((p) => label(p.id)).join(' → ')}`,
         ...plates.filter((p) => p.out?.summary[0]).map((p) => `${label(p.id)} — ${p.out!.summary[0]}`),

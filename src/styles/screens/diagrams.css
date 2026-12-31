@@ -418,6 +418,22 @@
   flex-wrap: wrap;
 }
 
+/* 기본 도판 고르기 */
+.core-pick {
+  margin-bottom: 16px;
+}
+
+.core-pick summary {
+  cursor: pointer;
+}
+
+.core-pick-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 6px 16px;
+  margin: 12px 0;
+}
+
 .gen-status {
   font-size: var(--fs-md);
 }

@@ -8,9 +8,9 @@ import { pointToAreaDistanceM } from '../lib/geo'
 import { arealRings, pointInRings, pointToRingsDist, toXY } from '../lib/xy'
 import { mclsLabel, storeGroup, STORE_GROUP_NOTE, storeTime, STORE_TIME_LABEL, type StoreTime } from '../model/storeClass'
 import { basisItem, groupBasis, storeBasis } from './basis'
-import { esc, type BasisGroup, type LegendItem, type PanelOutput } from './compose'
+import { esc, textWidth, type BasisGroup, type LegendItem, type PanelOutput } from './compose'
 import type { DiagramData, Pt } from './data'
-import { centroidOf, MAP_CX, MAP_CY, MAP_R } from './frame'
+import { centroidOf, MAP_CX, MAP_CY, MAP_R, SHEET_W } from './frame'
 import { groupOf, iconSvg, poiGroups } from './icons'
 import { netView, projOf, walkshed, walkToPoint, WALK_SPEED } from './move'
 import { isStock, mix } from './palette'
@@ -212,23 +212,31 @@ const storesComparePanel: PanelDef = {
     const maxShare = Math.max(...rows.map((k) => Math.max((allC.get(k) ?? 0) / allN, nearN ? (nearC.get(k) ?? 0) / nearN : 0)), 0.01)
     const nearColor = c.pal.kind === 'mono' ? c.pal.ink : c.pal.accent
     const allColor = mix(c.pal.paper, c.pal.ink, 0.35)
-    const X0 = 300
-    const X1 = 800
     const top = 110
-    const rowH = Math.min(62, Math.floor(760 / Math.max(1, rows.length)))
+    // 줄이 적으면 줄을 키워 칸을 채움 (2026-12-31: 절반 넘게 비었음)
+    const rowH = Math.min(108, Math.floor(810 / Math.max(1, rows.length)))
+    const up = Math.min(1.25, Math.max(1, rowH / 62))
+    const X0 = 300
+    const note = rows.map((k) => {
+      const a = (allC.get(k) ?? 0) / allN
+      const nShare = nearN ? (nearC.get(k) ?? 0) / nearN : 0
+      const q = lq(k)
+      const tag = nearN >= 5 && (nearC.get(k) ?? 0) >= 3 && q >= 1.5 ? `×${fmt(q, 1)} 많음` : nearN >= 5 && !(nearC.get(k) ?? 0) && a >= 0.03 ? '대지 주변엔 없음' : ''
+      return { a, nShare, tag, share: `${pctText(nShare)} / ${pctText(a)}` }
+    })
+    // 막대 끝 글자(비율 + 표시)가 그림 칸 안에 들어오게 막대 길이를 잡음
+    const noteW = Math.max(...note.map((t) => textWidth(`${t.share}${t.tag ? `  ${t.tag}` : ''}`, 13 * up * c.ty.k('note'))))
+    const X1 = Math.max(X0 + 100, Math.min(800, SHEET_W - 20 - 8 - noteW))
     const bx = (v: number) => X0 + (v / maxShare) * (X1 - X0)
     let svg = `<text x="${X0}" y="${top - 30}" font-size="${c.ty.v('label', 15)}" fill="${c.pal.subtle}">업종이 차지하는 비율</text>`
     svg += `<line x1="${X0}" y1="${top - 12}" x2="${X0}" y2="${top + rows.length * rowH}" stroke="${c.pal.subtle}" stroke-width="1"/>`
     rows.forEach((k, i) => {
       const y = top + i * rowH
-      const a = (allC.get(k) ?? 0) / allN
-      const nShare = nearN ? (nearC.get(k) ?? 0) / nearN : 0
-      const q = lq(k)
-      const tag = nearN >= 5 && (nearC.get(k) ?? 0) >= 3 && q >= 1.5 ? `×${fmt(q, 1)} 많음` : nearN >= 5 && !(nearC.get(k) ?? 0) && a >= 0.03 ? '대지 주변엔 없음' : ''
-      svg += `<text x="${X0 - 14}" y="${(y + rowH * 0.48).toFixed(1)}" font-size="${c.ty.v('label', 16)}" font-weight="${tag ? 700 : 500}" text-anchor="end" fill="${c.pal.ink}">${esc(k)}</text>`
+      const { a, nShare, tag, share } = note[i]
+      svg += `<text x="${X0 - 14}" y="${(y + rowH * 0.48).toFixed(1)}" font-size="${c.ty.v('label', 16 * up)}" font-weight="${tag ? 700 : 500}" text-anchor="end" fill="${c.pal.ink}">${esc(k)}</text>`
       svg += `<rect x="${X0}" y="${(y + 6).toFixed(1)}" width="${(bx(nShare) - X0).toFixed(1)}" height="${(rowH * 0.32).toFixed(1)}" fill="${nearColor}"/>`
       svg += `<rect x="${X0}" y="${(y + 6 + rowH * 0.36).toFixed(1)}" width="${(bx(a) - X0).toFixed(1)}" height="${(rowH * 0.32).toFixed(1)}" fill="${allColor}"/>`
-      svg += `<text x="${(Math.max(bx(nShare), bx(a)) + 8).toFixed(1)}" y="${(y + rowH * 0.48).toFixed(1)}" font-size="${c.ty.v('note', 13)}" fill="${c.pal.subtle}">${pctText(nShare)} / ${pctText(a)}${tag ? `  <tspan font-weight="600" fill="${nearColor}">${tag}</tspan>` : ''}</text>`
+      svg += `<text x="${(Math.max(bx(nShare), bx(a)) + 8).toFixed(1)}" y="${(y + rowH * 0.48).toFixed(1)}" font-size="${c.ty.v('note', 13 * up)}" fill="${c.pal.subtle}">${share}${tag ? `  <tspan font-weight="600" fill="${nearColor}">${tag}</tspan>` : ''}</text>`
     })
     const more = rows.filter((k) => nearN >= 5 && (nearC.get(k) ?? 0) >= 3 && lq(k) >= 1.5).map((k) => `${k}(×${fmt(lq(k), 1)}${subText(k) ? `: ${subText(k)}` : ''})`)
     const none = rows.filter((k) => nearN >= 5 && !(nearC.get(k) ?? 0) && (allC.get(k) ?? 0) / allN >= 0.03)
@@ -330,6 +338,7 @@ const poiMapPanel: PanelDef = {
       for (const dy of [0, 18, -18, 36, -36, 54, -54]) {
         const y0 = y + dy - 14
         const y1 = y + dy + 4
+        if (y1 > MAP_CY + c.f.hy || y0 < MAP_CY - c.f.hy) continue
         if (!boxes.some((b) => b.x0 < x1 && x0 < b.x1 && b.y0 < y1 && y0 < b.y1)) {
           boxes.push({ x0, x1, y0, y1 })
           return y + dy
@@ -356,10 +365,14 @@ const poiMapPanel: PanelDef = {
       }
       lines += `<path d="M${MAP_CX} ${MAP_CY}L${px.toFixed(1)} ${py.toFixed(1)}" stroke="${g.color}" stroke-width="2" stroke-dasharray="5 4" fill="none"/>`
       const lgap = 11 * c.sy.k('icon') + 3
-      const lx = px + (px >= MAP_CX ? lgap : -lgap)
-      const anchor = px >= MAP_CX ? 'start' : 'end'
       const text = `${x.p.label ?? x.p.kind} ${minText(x.min)}${out ? ' (도판 밖)' : ''}`
-      const ly = place(lx, py + 5, text.length * 13, anchor)
+      const w = textWidth(text, 14 * c.ty.k('label')) + 4
+      // 글자는 바깥쪽에 두되, 틀 밖으로 나가면 안쪽에 (2026-12-31: 왼쪽 이름표가 종이 밖으로 잘렸음)
+      const outer = px >= MAP_CX ? px + lgap + w <= MAP_CX + c.f.hx : px - lgap - w >= MAP_CX - c.f.hx
+      const anchor = px >= MAP_CX === outer ? 'start' : 'end'
+      // 좁은 직사각 틀에서 양쪽 다 모자라면 틀 안으로 밀어 넣음
+      const lx = anchor === 'start' ? Math.max(MAP_CX - c.f.hx, Math.min(px + lgap, MAP_CX + c.f.hx - w)) : Math.min(MAP_CX + c.f.hx, Math.max(px - lgap, MAP_CX - c.f.hx + w))
+      const ly = place(lx, py + 5, w, anchor)
       labels += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" font-size="${c.ty.v('label', 14)}" font-weight="600" text-anchor="${anchor}" fill="${g.color}" stroke="${c.pal.paper}" stroke-width="${c.ty.v('label', 4)}" paint-order="stroke">${esc(text)}</text>`
       if (out) labels += iconSvg(x.p.kind, px, py, 11 * c.sy.k('icon'), g.color)
     }
@@ -417,8 +430,12 @@ const poiReachPanel: PanelDef = {
     const near = nearestBy(list)
     const rows = groups.flatMap((g) => g.codes.map((code) => ({ g, code, label: list.find((x) => x.p.kind === code)?.p.label ?? '' }))).filter((r) => r.label)
     const top = 120
-    const rowH = Math.min(62, Math.floor(780 / Math.max(1, rows.length)))
+    const rowH = Math.min(108, Math.floor(820 / Math.max(1, rows.length)))
+    const up = Math.min(1.25, Math.max(1, rowH / 62))
     const COLS = [300, 465, 630]
+    // 분류 이름은 첫 열 점 앞에서 끝나게 (긴 이름 '어린이집·유치원')
+    const nameX = 130 + 12 * up
+    const nameFs = Math.min(17 * up, (17 * (COLS[0] - 8 - nameX)) / Math.max(1, ...rows.map((r) => textWidth(r.label, 17 * c.ty.k('label')))))
     const NEAREST_X = 945
     let svg = ''
     BANDS.forEach((b, i) => {
@@ -434,8 +451,8 @@ const poiReachPanel: PanelDef = {
         svg += `<text x="56" y="${(y + 18).toFixed(1)}" font-size="${c.ty.v('note', 12)}" font-weight="600" fill="${r.g.color}">${esc(r.g.label)}</text>`
         prevGroup = r.g.id
       }
-      svg += iconSvg(r.code, 120, cy, 12, r.g.color)
-      svg += `<text x="142" y="${(cy + 6).toFixed(1)}" font-size="${c.ty.v('label', 17)}" fill="${c.pal.ink}">${esc(r.label)}</text>`
+      svg += iconSvg(r.code, 120, cy, 12 * up, r.g.color)
+      svg += `<text x="${nameX.toFixed(1)}" y="${(cy + 6).toFixed(1)}" font-size="${c.ty.v('label', nameFs)}" fill="${c.pal.ink}">${esc(r.label)}</text>`
       const mins = list.filter((x) => x.p.kind === r.code).map((x) => x.min)
       BANDS.forEach((b, bi) => {
         const n = mins.filter((m) => m <= b).length
@@ -449,7 +466,7 @@ const poiReachPanel: PanelDef = {
         if (n > show || n >= 15) svg += `<text x="${(x0 + 7 + show * 17 + 2).toFixed(1)}" y="${(cy + 5).toFixed(1)}" font-size="${c.ty.v('note', 14)}" font-weight="600" fill="${r.g.color}">${n >= 15 ? `${n}+` : `+${n - show}`}</text>`
       })
       const nn = near.get(r.code)
-      svg += `<text x="${NEAREST_X}" y="${(cy + 6).toFixed(1)}" font-size="${c.ty.v('label', 17)}" font-weight="600" text-anchor="end" fill="${nn && nn.min <= 15 ? c.pal.ink : c.pal.subtle}">${nn ? minText(nn.min) : '–'}</text>`
+      svg += `<text x="${NEAREST_X}" y="${(cy + 6).toFixed(1)}" font-size="${c.ty.v('label', 17 * up)}" font-weight="600" text-anchor="end" fill="${nn && nn.min <= 15 ? c.pal.ink : c.pal.subtle}">${nn ? minText(nn.min) : '–'}</text>`
     })
     svg += `<line x1="50" y1="${top + rows.length * rowH}" x2="950" y2="${top + rows.length * rowH}" stroke="${mix(c.pal.paper, c.pal.ink, 0.15)}" stroke-width="1"/>`
     const in10 = rows.filter((r) => (near.get(r.code)?.min ?? Infinity) <= 10).map((r) => r.label)

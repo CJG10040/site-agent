@@ -276,7 +276,9 @@ export function composePanel(meta: ComposeMeta, out: PanelOutput, frame: Frame, 
 
   // 범례: 3열 (수치가 있으면 칸 오른쪽에)
   const colW = (SHEET_W - 80) / 3
-  const legendTop = titleY + 72 + stmtH + (out.legendTitle ? 26 : 0)
+  const legendTitles = out.legendTitle ? wrap(out.legendTitle, 15 * ty.k('legend'), SHEET_W - 80) : []
+  const titleGap = 20 * ty.k('legend')
+  const legendTop = titleY + 72 + stmtH + (legendTitles.length ? 26 + (legendTitles.length - 1) * titleGap : 0)
   const rows = Math.ceil(out.legend.length / 3)
   const L = 16 * ty.k('legend')
   const legendSvg = out.legend.map((item, i) => legendRow(item, 40 + (i % 3) * colW, legendTop + Math.floor(i / 3) * 30, colW - 16, L, pal, 0.9)).join('')
@@ -300,7 +302,7 @@ export function composePanel(meta: ComposeMeta, out: PanelOutput, frame: Frame, 
     out.noScale || nf ? '' : scale,
     `<g id="제목">${head}</g>`,
     stmt.svg,
-    `<g id="범례">${out.legendTitle ? `<text x="40" y="${legendTop - 10}" font-size="${ty.v('legend', 15)}" font-weight="700" fill="${pal.ink}">${esc(out.legendTitle)}</text>` : ''}${legendSvg}</g>`,
+    `<g id="범례">${legendTitles.map((l, i) => `<text x="40" y="${r1(legendTop - 10 - (legendTitles.length - 1 - i) * titleGap)}" font-size="${ty.v('legend', 15)}" font-weight="700" fill="${pal.ink}">${esc(l)}</text>`).join('')}${legendSvg}</g>`,
     `<g id="출처">${captionLines.map((l, i) => `<text x="40" y="${captionTop + 14 + i * 18}" font-size="12.5" fill="${pal.subtle}">${esc(l)}</text>`).join('')}</g>`,
     `</g></svg>`,
   ].join('')
@@ -365,7 +367,11 @@ export function composeSheetSide(meta: ComposeMeta, out: PanelOutput, frame: Fra
   const L = 12.5 * ty.k('legend')
   const rowH = 22
   if (items.length && y + 20 < limit) {
-    parts.push(`<text x="${X0}" y="${y}" font-size="12.5" font-weight="700" fill="${pal.ink}">${esc(out.legendTitle || '범례')}</text>`)
+    // 긴 범례 제목은 줄을 바꿈 (2026-12-31: 42·47·55가 종이 밖으로 나갔음)
+    wrap(out.legendTitle || '범례', 12.5, CW).forEach((l, i) => {
+      if (i) y += 17
+      parts.push(`<text x="${X0}" y="${y}" font-size="12.5" font-weight="700" fill="${pal.ink}">${esc(l)}</text>`)
+    })
     y += 12
     const cols = items.length > 10 ? 2 : 1
     const colW = cols === 2 ? (CW - 14) / 2 : CW
@@ -437,8 +443,10 @@ export function composePanelMode(meta: ComposeMeta, out: PanelOutput, frame: Fra
   const sw = L / 17
   const rowH = 32 * sw
   const items = rules.legend === 'none' ? [] : out.legend
-  const titleH = out.legendTitle && items.length ? 26 * sw : 0
   const itemW = Math.max(0, ...items.map((it) => 30 * sw + textWidth(it.label, L))) + 16 * sw
+  const titleW = rules.legend === 'below' ? inner.w : Math.max(itemW, 240 * sw)
+  const titles = out.legendTitle && items.length ? wrap(out.legendTitle, 16 * sw, titleW) : []
+  const titleH = titles.length ? (26 + (titles.length - 1) * 21) * sw : 0
   const gap = 20 * sw
   let W = box.w
   let H = box.h
@@ -459,12 +467,12 @@ export function composePanelMode(meta: ComposeMeta, out: PanelOutput, frame: Fra
         return `<g transform="translate(${f2(x)} ${f2(y)}) scale(${f2(sw)})">${swatch(item, 0, 0, pal)}</g><text x="${f1(x + 30 * sw)}" y="${f1(y + 15 * sw)}" font-size="${ty.v('legend', 17)}" fill="${pal.ink}">${esc(label)}</text>`
       })
       .join('')
-    if (out.legendTitle) legendSvg = `<text x="${f1(x0)}" y="${f1(y0 + 16 * sw)}" font-size="${ty.v('legend', 16)}" font-weight="600" fill="${pal.ink}">${esc(out.legendTitle)}</text>${legendSvg}`
+    legendSvg = titles.map((l, i) => `<text x="${f1(x0)}" y="${f1(y0 + (16 + i * 21) * sw)}" font-size="${ty.v('legend', 16)}" font-weight="600" fill="${pal.ink}">${esc(l)}</text>`).join('') + legendSvg
     const rows = Math.ceil(items.length / cols)
     const bottom = top + rows * rowH
     if (below) H = Math.max(H, bottom - box.y + 4 * sw)
     else {
-      W = x0 + itemW - box.x
+      W = x0 + (titles.length ? titleW : itemW) - box.x
       H = Math.max(H, bottom - box.y)
     }
   }
