@@ -87,7 +87,7 @@ export function synthCtxFrom(cardList: Card[], synth: SynthState | null): SynthC
 }
 
 /** 도판 바탕으로 쓰지 않는 것 (지도가 아닌 그림) */
-export const NOT_MAP_PANELS = new Set(['sectionA', 'sectionB', 'storesCompare', 'poiReach', 'skyDome', 'wind', 'synth', 'synthSite', 'exploded', 'scaleIssues', 'envelope'])
+export const NOT_MAP_PANELS = new Set(['sectionA', 'sectionB', 'storesCompare', 'poiReach', 'skyDome', 'wind', 'synth', 'synthSite', 'exploded', 'scaleIssues', 'envelope', 'massing'])
 
 // ───────────────────────── 두 스케일 (2026-12-13 사용자 결정) ─────────────────────────
 // 큰 스케일 = 도판 56(주변 전체 흐름, 반경은 수집 반경 또는 고른 반경), 작은 스케일 = 도판 57(대지 주변 — 입구·접도 등).

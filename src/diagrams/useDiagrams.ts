@@ -34,6 +34,7 @@ import { idle, makeThumb } from './thumb'
 import { useLocalData } from '../lib/localData'
 import { nowIso } from '../model/project'
 import { ENVELOPE_ID } from './panelsEnvelope'
+import { MASSING_ID } from './panelsMassing'
 
 export interface CachedPanel extends RenderedPanel {
   url: string
@@ -284,7 +285,7 @@ function flatKey(id: string, s: DiagramSettings): string {
   }
   if (isSynthId(id)) return `${common}|${s.fieldStyle}|${s.windStyle}|${s.terrainShade}`
   if (id === COMPARE_SUN) return `${common}|${(s.compare ?? []).join(',')}|${s.sunDay}|${s.fieldStyle}`
-  if (id === ENVELOPE_ID) return `${common}|${s.cam3d?.az ?? ''},${s.cam3d?.tilt ?? ''},${s.cam3d?.vex ?? ''}`
+  if (id === ENVELOPE_ID || id === MASSING_ID) return `${common}|${s.cam3d?.az ?? ''},${s.cam3d?.tilt ?? ''},${s.cam3d?.vex ?? ''}`
   if (id === COMPARE_3D) return `${common}|${(s.compare ?? []).join(',')}|${s.cam3d?.az ?? ''},${s.cam3d?.tilt ?? ''},${s.cam3d?.vex ?? ''}`
   if (id === 'sectionA' || id === 'sectionB') return `${common}|${s.sectionAngle}|${s.sectionVex}|${s.sectionRange}`
   return common
@@ -379,7 +380,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
       const lKey = labels.length ? `|labels:${hashOf(labels.map((l) => `${l.key}:${l.dx.toFixed(1)},${l.dy.toFixed(1)}:${l.hidden ? 1 : 0}`).join('|'))}` : ''
       // 설계안 비교: 고른 안들의 서명(안·위치·환경 계산 시각)
       const cKey = COMPARE_IDS.includes(def.id) ? `|cmp:${hashOf(compareSig)}` : ''
-      const wKey = def.id === ENVELOPE_ID ? `|law:${hashOf(lawSig)}` : ''
+      const wKey = def.id === ENVELOPE_ID || def.id === MASSING_ID ? `|law:${hashOf(lawSig)}` : ''
       const pKey = panel ? `|panel:${hashOf(panelRulesKey(settings, def.id))}${rulesFor(settings, def.id).font ? `|f:${hashOf(fSig)}` : ''}` : ''
       const key = `r${DRAW_REV}|${dKey}|${def.id}|${settingsKey(def.id, settings)}|${vworldKey ? 'k' : '-'}${sKey}${yKey}${lKey}${cKey}${wKey}${pKey}`
       return { def, key, labels }

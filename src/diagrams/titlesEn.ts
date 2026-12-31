@@ -58,6 +58,7 @@ const EN: Record<string, string> = {
   exploded: 'Exploded Diagram',
   synth: 'Synthesis Diagram',
   synthSite: 'Synthesis Diagram — Site Scale',
+  massing: 'From Analysis to Massing',
   compareSun: 'Design Comparison: Sunlight',
   compare3d: 'Design Comparison: 3D Massing',
 }
