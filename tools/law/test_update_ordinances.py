@@ -136,7 +136,8 @@ class Refresh(unittest.TestCase):
             raise AssertionError('부르면 안 됨')
         prev = table(1)
         out, _ = self.run_main(prev, ['--max-age-days', '5'], find_ordinance=no, transition_note=no, law_articles=no, law_tables=no)
-        self.assertEqual(out, prev)
+        self.assertEqual({k: v for k, v in out.items() if k != 'lawsCheckedAt'}, prev)
+        self.assertEqual(out['lawsCheckedAt'], prev['checkedAt'])
 
     def test_first_run_cut_short_is_continued(self):
         """지난 표 없이 일부만 받은 표: 받지 못한 곳이 있으면 다음에 이어받고, 결과에 찾기용 칸이 남지 않음"""
