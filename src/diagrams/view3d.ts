@@ -16,7 +16,7 @@ import type { PanelLayer, PanelOutput } from './compose'
 import { bldHeight, type Bld } from './data'
 import { frameShapeSvg, MAP_CX, MAP_CY, MAP_R, type Frame } from './frame'
 
-/** 틀 모양 (직사각은 shape 'square' + 반폭·반높이) */
+/** 틀 모양 (직사각은 shape 'square' + 반폭·반높이). 'fill'(칸 채움)도 판은 네모 — 원인지 아닌지로만 가름 */
 type FrameBox = Pick<Frame, 'shape' | 'hx' | 'hy'>
 import { luminance, mix, type Palette } from './palette'
 
@@ -70,7 +70,7 @@ export function projector(cam: Cam3d, f: Frame): Projector {
   // 사각 판을 비스듬히(모서리 쪽에서) 보면 화면 폭이 최대 √2배로 넓어져 도판 밖으로 잘리고 제목과 겹침 →
   // 판 전체가 원 틀과 같은 폭에 들어오게 줄임 (원·정면 방향은 그대로 1)
   // 직사각(패널 모드)은 돌린 판의 화면 반폭 |cos|·hx + |sin|·hy가 MAP_R 안에 들어오게
-  const k = f.shape === 'square' ? (f.hx === f.hy ? 1 / (Math.abs(cosA) + Math.abs(sinA)) : MAP_R / (Math.abs(cosA) * f.hx + Math.abs(sinA) * f.hy)) : 1
+  const k = f.shape !== 'circle' ? (f.hx === f.hy ? 1 / (Math.abs(cosA) + Math.abs(sinA)) : MAP_R / (Math.abs(cosA) * f.hx + Math.abs(sinA) * f.hy)) : 1
   const zs = f.s * cam.vex * cosT * k
   const P = (px: number, py: number, zM = 0): [number, number] => {
     const X = (px - MAP_CX) * k
@@ -126,7 +126,7 @@ const EDGE_EPS = 0.05
 
 /** 틀 모양 고리 (닫힘) — 원은 정256각형, 꼭짓점 k의 각 = k·2π/N */
 export function frameRing(f: FrameBox): XY[] {
-  if (f.shape === 'square') {
+  if (f.shape !== 'circle') {
     const l = MAP_CX - f.hx
     const r = MAP_CX + f.hx
     const t = MAP_CY - f.hy
@@ -142,7 +142,7 @@ export function frameRing(f: FrameBox): XY[] {
 }
 
 function insideFrame(f: FrameBox, x: number, y: number): boolean {
-  if (f.shape === 'square') return Math.abs(x - MAP_CX) <= f.hx && Math.abs(y - MAP_CY) <= f.hy
+  if (f.shape !== 'circle') return Math.abs(x - MAP_CX) <= f.hx && Math.abs(y - MAP_CY) <= f.hy
   return (x - MAP_CX) ** 2 + (y - MAP_CY) ** 2 <= (MAP_R * COS_HALF) ** 2
 }
 
@@ -157,7 +157,7 @@ function onCircleEdge(x: number, y: number): boolean {
 
 /** 변 a→b가 틀 경계를 따라가는지 (= 자른 자리) */
 export function isCutEdge(f: FrameBox, a: XY, b: XY): boolean {
-  if (f.shape === 'square') {
+  if (f.shape !== 'circle') {
     const near = (v: number, w: number) => Math.abs(v - w) < EDGE_EPS
     for (const L of [MAP_CX - f.hx, MAP_CX + f.hx]) if (near(a[0], L) && near(b[0], L)) return true
     for (const L of [MAP_CY - f.hy, MAP_CY + f.hy]) if (near(a[1], L) && near(b[1], L)) return true

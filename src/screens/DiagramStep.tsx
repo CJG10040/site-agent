@@ -30,6 +30,7 @@ import ExplodedControls from '../components/ExplodedControls'
 import { EXPLODED_ID } from '../diagrams/exploded'
 import { can3d } from '../diagrams/render'
 import { BASE_CHOOSABLE, baseOn } from '../diagrams/basemap'
+import { CORE_DEFAULT, readCore, writeCore } from '../diagrams/coreSet'
 import { isOverlayId, OVERLAY_IDS } from '../diagrams/overlay'
 import { upsertDrafts } from '../model/applyCollection'
 import { FB_STATUS_LABEL, feedbackForPanel } from '../model/feedback'
@@ -55,6 +56,8 @@ interface Props {
 /** 묶음 탭 (2026-12-22 사용자 결정: 한 묶음씩 보기 + 맨 앞 '전체'). 한 장뿐인 위치·현장은 이웃 묶음과 한 탭에 */
 const TABS: { id: string; label: string; groups: PanelGroup[] }[] = [
   { id: 'all', label: '전체', groups: PANEL_GROUP_ORDER },
+  // 수업에서 늘 쓰는 도판만 여러 묶음에서 모음 (2026-12-31 사용자 결정, src/diagrams/coreSet.ts)
+  { id: 'core', label: '기본', groups: [] },
   { id: 'land', label: '위치·땅의 조건', groups: ['위치', '땅의 조건'] },
   { id: 'terrain', label: '지형', groups: ['지형'] },
   { id: 'around', label: '주변 현황', groups: ['주변 현황'] },
@@ -124,9 +127,13 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
   /** 도판 생성을 멈췄음 (다음 생성 때 지움) */
   const [stopped, setStopped] = useState(false)
   /** 보는 묶음 */
-  const [tabId, setTabId] = useState(() => readSetting(TAB_KEY) ?? 'land')
+  const [tabId, setTabId] = useState(() => readSetting(TAB_KEY) ?? 'core')
+  /** 기본 묶음에 든 도판 */
+  const [core, setCore] = useState(readCore)
   const tabs = TABS.filter((t) => t.id !== 'compare' || (project.designs ?? []).length > 0)
   const tab = tabs.find((t) => t.id === tabId) ?? tabs[1]
+  /** 탭에 든 도판 */
+  const tabDefs = (t: (typeof TABS)[number]) => ORDERED_PANELS.filter((p) => (t.id === 'core' ? core.includes(p.id) : t.groups.includes(p.group)))
   const scroller = useRef<HTMLDivElement>(null)
   const pageTop = useRef<HTMLDivElement>(null)
   const goTab = (id: string) => {
@@ -178,7 +185,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
       setDraft({})
     }
     // 전부 그릴 때는 지금 보는 묶음부터
-    const first = new Set(ORDERED_PANELS.filter((p) => tab.groups.includes(p.group)).map((p) => p.id))
+    const first = new Set(tabDefs(tab).map((p) => p.id))
     draw(ids ?? [...visibleIds.filter((id) => first.has(id)), ...visibleIds.filter((id) => !first.has(id))])
   }
 
@@ -344,7 +351,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
       const i = OVERLAY_IDS.indexOf(p.id)
       return i <= 0 || !!settings.overlays?.[i - 1] || !!settings.overlays?.[i]
     })
-  const drawIn = (groups: PanelGroup[]) => ORDERED_PANELS.filter((p) => groups.includes(p.group) && toDraw.includes(p.id)).length
+  const drawIn = (t: (typeof TABS)[number]) => tabDefs(t).filter((p) => toDraw.includes(p.id))
 
   // ───────── 옆 판 (가끔 쓰는 것) ─────────
   const changed = changedSettings(settings, { wind: !!data.wind, env: !!data.env, speeds: data.speedSnaps.length })
@@ -822,6 +829,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
       )}
     </div>
   )
+  const tabToDraw = drawIn(tab)
   const nextTab = tab.id === 'all' ? undefined : tabs[tabs.findIndex((t) => t.id === tab.id) + 1]
 
   return (
@@ -929,6 +937,11 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
                 멈추기
               </button>
             )}
+            {tab.id !== 'all' && tabToDraw.length > 0 && tabToDraw.length < toDraw.length && (
+              <button type="button" className="btn small" onClick={() => generate(tabToDraw.map((p) => p.id))}>
+                이 묶음만 생성 ({tabToDraw.length}장)
+              </button>
+            )}
             <button type="button" className="btn small primary" disabled={!draftKeys.length && !toDraw.length} onClick={() => generate()}>
               도판 생성
             </button>
@@ -947,10 +960,10 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
             )}
             <nav className="segmented group-tabs" role="tablist" aria-label="도판 묶음">
               {tabs.map((t) => {
-                const n = drawIn(t.groups)
+                const n = drawIn(t).length
                 return (
                   <button key={t.id} type="button" role="tab" aria-selected={tab.id === t.id} className={tab.id === t.id ? 'on' : ''} title={n ? `그려야 할 도판 ${n}장` : undefined} onClick={() => goTab(t.id)}>
-                    {t.label}
+                    {t.id === 'core' ? `${t.label} ${core.length}장` : t.label}
                     {n > 0 && <span className="dot-warn" role="img" aria-label={`그려야 할 도판 ${n}장`} />}
                   </button>
                 )
@@ -973,7 +986,27 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
             )
           ) : (
             <section key={tab.id} className="diagram-group" aria-label={tab.label}>
-              <div className="diagram-grid">{tab.groups.flatMap(defsOf).map(card)}</div>
+              {tab.id === 'core' && (
+                <details className="core-pick">
+                  <summary>기본 도판 고르기</summary>
+                  <p className="muted small">설계 수업에서 늘 쓰는 도판만 모은 묶음입니다. 넣고 빼도 도판은 원래 묶음에 그대로 있습니다.</p>
+                  <div className="core-pick-list">
+                    {ORDERED_PANELS.filter((p) => visibleIds.includes(p.id) && p.group !== '설계안 비교').map((p) => {
+                      const on = core.includes(p.id)
+                      return (
+                        <label key={p.id} className="check-row small">
+                          <input type="checkbox" checked={on} disabled={on && core.length === 1} onChange={() => setCore(writeCore(on ? core.filter((x) => x !== p.id) : [...core, p.id]))} />
+                          {String(panelNumber(p.id)).padStart(2, '0')} {p.title}
+                        </label>
+                      )
+                    })}
+                  </div>
+                  <button type="button" className="btn small" onClick={() => setCore(writeCore(CORE_DEFAULT))}>
+                    처음 {CORE_DEFAULT.length}장으로
+                  </button>
+                </details>
+              )}
+              <div className="diagram-grid">{(tab.id === 'core' ? tabDefs(tab) : tab.groups.flatMap(defsOf)).map(card)}</div>
             </section>
           )}
         </div>
