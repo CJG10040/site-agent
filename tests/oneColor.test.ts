@@ -4,13 +4,13 @@ import { describe, expect, test } from 'vitest'
 import { aerialTones, toneMap } from '../src/diagrams/aerial'
 import { buildDiagramData, type DiagramData } from '../src/diagrams/data'
 import { poiGroups } from '../src/diagrams/icons'
-import { applyPaletteEdit, paletteFor, paletteKey, PALETTES, paletteOf, RAMPS, speedColors, sunPathColors, withRamp, zoningColor, type Palette } from '../src/diagrams/palette'
+import { applyPaletteEdit, paletteFor, paletteKey, PALETTES, paletteOf, RAMPS, speedColors, sunPathColors, themeOf, withRamp, zoningColor, type Palette } from '../src/diagrams/palette'
 import { aspectColors, ORDERED_PANELS } from '../src/diagrams/panels'
 import { sunHourColors } from '../src/diagrams/panelsEnv'
 import { DEFAULT_SETTINGS, renderPanel } from '../src/diagrams/render'
 import { makeFrame } from '../src/diagrams/frame'
 import { synthItemsSvg } from '../src/diagrams/synthSymbols'
-import { contrast, deNormal, hexToOklch } from '../src/diagrams/themePalette'
+import { contrast, deNormal, hexToOklch, THEME_PAIRS } from '../src/diagrams/themePalette'
 import type { DiagramSettings, RampId } from '../src/model/types'
 import { fakeSiteProject } from './fixtures/fakeSite'
 
@@ -82,6 +82,7 @@ const EVERY: [string, Palette][] = [
   ...SINGLES.map((p) => [p.label, p] as [string, Palette]),
   ...(['std', 'vivid', 'cream', 'dark', 'cvd'] as const).flatMap((id) => (Object.keys(RAMPS) as RampId[]).map((r) => [`${id}+${r}`, withRamp(paletteOf(id), r)] as [string, Palette])),
 ]
+const PASTEL = THEME_PAIRS.map((t) => [`파스텔 ${t.name}`, themeOf({ color: t.color, point: t.point, harmony: 'complement', tone: 'pastel', variant: 0, one: true })] as [string, Palette])
 const L = (c: string) => hexToOklch(c)[0]
 const minPair = (cs: string[]) => Math.min(...cs.flatMap((a, i) => cs.slice(i + 1).map((b) => deNormal(a, b))))
 const oneWay = (cs: string[]) => {
@@ -102,6 +103,11 @@ describe('단색의 칸이 갈리고 차례가 맞음', () => {
     expect(minPair(Object.values(p.tones!))).toBeGreaterThan(7)
     for (const g of poiGroups(p)) expect(contrast(g.color, g.on!), g.label).toBeGreaterThan(2.7)
   })
+})
+
+test.each([...EVERY, ...PASTEL])('종합 방향색이 갈리고 읽힘 — %s', (_n, p) => {
+  expect(minPair(Object.values(p.tones!))).toBeGreaterThan(7)
+  expect(contrast(p.tones!.keep, p.paper)).toBeGreaterThan(2.55)
 })
 
 test('어두운 단색: 종합 기호의 흰 칸이 바탕색으로', () => {

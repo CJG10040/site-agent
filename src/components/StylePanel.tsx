@@ -132,7 +132,11 @@ export default function StylePanel({ settings, setSettings }: Props) {
       // 묶음을 바꾸면 전체에서 고친 색·테마색은 비움 (다른 묶음 위에 얹으면 어색함)
       // 단색은 그 색이 곧 단계색이라 따로 고른 단계색도 비움
       setSettings({ palette: id, theme: undefined, colors: undefined, ...(paletteOf(id).single ? { ramp: undefined, rampScope: undefined } : {}) })
-    } else savePanel(id === settings.palette && !settings.theme && isEmptyEdit(ps?.colors) ? undefined : { palette: id })
+    } else {
+      // 전체와 똑같아지는 때만 덮어쓰기를 지움 — 전체에 단계색이나 고친 색이 있으면 묶음만 같아도 그림이 다름
+      const same = id === settings.palette && !settings.theme && (ramp === 'auto' || scope === 'seq') && isEmptyEdit(settings.colors) && isEmptyEdit(ps?.colors)
+      savePanel(same ? undefined : { palette: id })
+    }
   }
   const useTheme = () => {
     if (target === 'all') setSettings({ theme: { ...draft }, colors: undefined, ramp: undefined, rampScope: undefined })

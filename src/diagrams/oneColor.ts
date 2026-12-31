@@ -53,6 +53,26 @@ export function iconColors(p: Palette): { colors: string[]; on: string } {
   return { colors: [p.seq[4], p.seq[2], gray(p, 0.82), p.seq[3], gray(p, 0.66), gray(p, 0.5)].map(read), on }
 }
 
+/** 종합 다이어그램 방향 네 색 + 조건(글자색) — 서로 갈리고 바탕에서 읽히게 */
+function toneSet(p: Palette): NonNullable<Palette['tones']> {
+  const [, s1, s2, s3, s4] = p.seq
+  // 포인트색이 글자색과 비슷한 묶음(레드라인·황토)은 '피할 것'을 가장 진한 색으로
+  const avoid = deNormal(p.accent, p.ink) >= 15 ? p.accent : p.dark ? s1 : s4
+  const others = [s2, s3, avoid, p.ink]
+  // '보존할 것'은 회색: 바탕과 2.6:1 넘는 것 가운데 다른 색과 가장 먼 밝기
+  let keep = gray(p, 0.6)
+  let far = -1
+  for (let t = 0.3; t <= 0.85; t += 0.03) {
+    const c = gray(p, t)
+    const d = Math.min(...others.map((o) => deNormal(c, o)))
+    if (contrast(c, p.paper) >= 2.6 && d > far) {
+      far = d
+      keep = c
+    }
+  }
+  return { keep, reveal: s2, avoid, transform: s3, neutral: p.ink }
+}
+
 /** 바탕·글자·단계색·강조색만 믿고 나머지 색표를 모두 다시 짬 */
 export function oneColor(p: Palette): Palette {
   const [s0, s1, s2, s3, s4] = p.seq
@@ -73,8 +93,7 @@ export function oneColor(p: Palette): Palette {
     // 단독 · 공동 · 근생 · 판매업무 · 문화교육 · 공장창고 · 기타
     use: [s1, s2, s3, s4, m34, m23, m12],
     div: twoWay(p),
-    // 조건은 글자색. 포인트색이 글자색과 비슷한 묶음(레드라인·황토)은 '피할 것'을 가장 진한 색으로
-    tones: { keep: g(0.38), reveal: s2, avoid: deNormal(p.accent, p.ink) >= 15 ? p.accent : p.dark ? s1 : s4, transform: s3, neutral: p.ink },
+    tones: toneSet(p),
     zones: { residential: s1, commercial: s4, industrial: g(0.6), green: g(0.2), other: s0 },
   }
 }
