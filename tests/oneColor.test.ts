@@ -4,17 +4,21 @@ import { describe, expect, test } from 'vitest'
 import { aerialTones, toneMap } from '../src/diagrams/aerial'
 import { buildDiagramData, type DiagramData } from '../src/diagrams/data'
 import { poiGroups } from '../src/diagrams/icons'
-import { applyPaletteEdit, paletteFor, paletteKey, PALETTES, paletteOf, RAMPS, speedColors, sunPathColors, themeOf, withRamp, zoningColor, type Palette } from '../src/diagrams/palette'
+import { applyPaletteEdit, paletteFor, paletteKey, PALETTES, paletteOf, speedColors, sunPathColors, zoningColor, type Palette } from '../src/diagrams/palette'
 import { aspectColors, ORDERED_PANELS } from '../src/diagrams/panels'
 import { sunHourColors } from '../src/diagrams/panelsEnv'
 import { DEFAULT_SETTINGS, renderPanel } from '../src/diagrams/render'
 import { makeFrame } from '../src/diagrams/frame'
 import { synthItemsSvg } from '../src/diagrams/synthSymbols'
-import { contrast, deNormal, hexToOklch, THEME_PAIRS } from '../src/diagrams/themePalette'
-import type { DiagramSettings, RampId } from '../src/model/types'
+import { contrast, deCvd, deNormal, hexToOklch, themePalette } from '../src/diagrams/themePalette'
+import { combosFor, isOldChoice, mixOf, mixPalette, mixToTheme, presetOf, seedMixes, suggestPoints, TONES, type Mix } from '../src/diagrams/colorMix'
+import type { DiagramSettings } from '../src/model/types'
 import { fakeSiteProject } from './fixtures/fakeSite'
 
 const SINGLES = PALETTES.filter((p) => p.group === '단색')
+/** 학생이 아무 색이나 골랐을 때 (한 색): 밝은 노랑·형광·아주 어두운 색·회색까지 × 바탕 넷 */
+const PICKS = ['#7a2e4a', '#ffd400', '#00c2a8', '#ff4fa0', '#101820', '#8a8a8a', '#c9e265', '#5b2bd9', '#f3c9b0', '#e60012', '#0a3d2e']
+const FREE: Mix[] = PICKS.flatMap((color) => TONES.map(([tone]) => ({ color, tone, point: '#e8472b', one: true })))
 const hueGap = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180)
 
 /** 그림 속 색 가운데 이 단색 묶음의 것이 아닌 것 */
@@ -48,16 +52,9 @@ async function check(st: Partial<DiagramSettings>) {
 
 describe('한 색만', () => {
   test.each(SINGLES.map((p) => p.id))('단색 묶음 %s — 모든 도판', (palette) => check({ palette }))
-  test.each(Object.keys(RAMPS) as RampId[])('단계색 %s 고르면 모든 도판이 따라옴', (ramp) => check({ ramp }))
-  test('다크·색약 묶음에서도', async () => {
-    await check({ palette: 'dark', ramp: 'green' })
-    await check({ palette: 'cvd', ramp: 'cool' })
-    await check({ theme: { color: '#7a2e4a', point: '#2fb39a', harmony: 'complement', tone: 'light', variant: 0, one: true } })
-  })
-  test("예전처럼 '단계 도판만'도 됨", () => {
-    const only = paletteFor({ ...DEFAULT_SETTINGS, ramp: 'cool', rampScope: 'seq' })
-    expect(only.seq.slice(1)).toEqual(RAMPS.cool.slice(1))
-    expect(only.cat).toEqual(paletteFor(DEFAULT_SETTINGS).cat)
+  test('표준·다크·색약에서 한 색으로, 직접 고른 색으로도', async () => {
+    for (const id of ['std', 'dark', 'cvd'] as const) await check({ theme: mixToTheme({ ...seedMixes().get(id)!, one: true }) })
+    for (const m of FREE.filter((_, i) => i % 9 === 0)) await check({ theme: mixToTheme(m) })
   })
 })
 
@@ -80,9 +77,9 @@ describe('읽히는지', () => {
 // 검토(2026-12-31)에서 나온 것: 밝기가 거꾸로이거나 꺾임, 칸이 겹침, 흰 기호가 안 보임
 const EVERY: [string, Palette][] = [
   ...SINGLES.map((p) => [p.label, p] as [string, Palette]),
-  ...(['std', 'vivid', 'cream', 'dark', 'cvd'] as const).flatMap((id) => (Object.keys(RAMPS) as RampId[]).map((r) => [`${id}+${r}`, withRamp(paletteOf(id), r)] as [string, Palette])),
+  ...[...combosFor(true), ...combosFor(false)].flatMap((c) => TONES.map(([tone, t]) => [`${c.name} ${t}`, mixPalette({ ...c.mix, tone, one: true })] as [string, Palette])).filter(([, p]) => p.kind !== 'mono'),
+  ...FREE.map((m) => [`${m.color} ${m.tone}`, mixPalette(m)] as [string, Palette]),
 ]
-const PASTEL = THEME_PAIRS.map((t) => [`파스텔 ${t.name}`, themeOf({ color: t.color, point: t.point, harmony: 'complement', tone: 'pastel', variant: 0, one: true })] as [string, Palette])
 const L = (c: string) => hexToOklch(c)[0]
 const minPair = (cs: string[]) => Math.min(...cs.flatMap((a, i) => cs.slice(i + 1).map((b) => deNormal(a, b))))
 const oneWay = (cs: string[]) => {
@@ -105,7 +102,7 @@ describe('단색의 칸이 갈리고 차례가 맞음', () => {
   })
 })
 
-test.each([...EVERY, ...PASTEL])('종합 방향색이 갈리고 읽힘 — %s', (_n, p) => {
+test.each(EVERY)('종합 방향색이 갈리고 읽힘 — %s', (_n, p) => {
   expect(minPair(Object.values(p.tones!))).toBeGreaterThan(7)
   expect(contrast(p.tones!.keep, p.paper)).toBeGreaterThan(2.55)
 })
@@ -119,10 +116,66 @@ test('어두운 단색: 종합 기호의 흰 칸이 바탕색으로', () => {
   expect(svg).not.toContain('#ffffff')
 })
 
-test('도판 하나만 고른 묶음은 전체 단계색에 덮이지 않음', () => {
-  const s = { ...DEFAULT_SETTINGS, ramp: 'cool' as const, panelStyles: { use: { palette: 'vivid' as const } } }
-  expect(paletteFor(s, 'use').cat).toEqual(paletteOf('vivid').cat)
-  expect(paletteFor(s, 'height').single).toBe(true)
+test('예전에 고른 색은 그대로: 단계색은 단계 도판만, 예전 테마색은 예전 계산', () => {
+  const s = { ...DEFAULT_SETTINGS, ramp: 'cool' as const }
+  expect(paletteFor(s).cat).toEqual(paletteOf('std').cat)
+  expect(paletteFor(s).seq).not.toEqual(paletteOf('std').seq)
+  const old = { color: '#2f4b7c', point: '#e8713a', harmony: 'complement', tone: 'light', variant: 0 } as const
+  expect(paletteFor({ ...DEFAULT_SETTINGS, theme: old })).toEqual(themePalette(old))
+  expect([isOldChoice(s), isOldChoice({ palette: 'std', theme: old }), isOldChoice({ palette: 'brick' }), isOldChoice(DEFAULT_SETTINGS)]).toEqual([true, true, true, false])
+  // 전체에 예전 단계색이 있어도 도판 하나를 새 조합 '표준'으로 고르면 표준 그대로
+  expect(paletteFor({ ...s, panelStyles: { use: { theme: mixToTheme(seedMixes().get('std')!) } } }, 'use')).toEqual(paletteOf('std'))
+})
+
+describe('색 조합 하나로', () => {
+  test('다듬은 묶음은 조합으로 바꿔도 같은 색', () => {
+    for (const [id, m] of seedMixes()) {
+      expect(presetOf(m)).toBe(id)
+      expect(mixPalette(m)).toBe(paletteOf(id))
+      expect(mixOf({ palette: id }, paletteOf(id))).toEqual(m)
+    }
+  })
+  test('한 색 ↔ 여러 색을 오가면 처음으로 돌아옴', () => {
+    const std = seedMixes().get('std')!
+    expect(mixPalette({ ...std, one: true }).single).toBe(true)
+    expect(mixPalette({ ...std, one: true }).seq).toEqual(paletteOf('std').seq)
+    expect(presetOf({ ...std, one: false })).toBe('std')
+  })
+  test('포인트색만 바꾸면 나머지 색은 그대로', () => {
+    for (const id of ['std', 'oneCobalt', 'cvd', 'mono'] as const) {
+      const p = mixPalette({ ...seedMixes().get(id)!, point: '#008060' })
+      expect(p.accent).toBe('#008060')
+      expect([p.paper, p.seq, p.cat, p.kind]).toEqual([paletteOf(id).paper, paletteOf(id).seq, paletteOf(id).cat, paletteOf(id).kind])
+      expect(paletteKey({ ...DEFAULT_SETTINGS, theme: mixToTheme({ ...seedMixes().get(id)!, point: '#008060' }) })).not.toBe(id)
+    }
+  })
+  test('고른 주색이 그림에 그대로 들어감 (너무 밝거나 어둡지 않으면)', () => {
+    for (const color of ['#7a2e4a', '#00a08a', '#5b2bd9', '#e60012']) expect(mixPalette({ color, point: '#222222', tone: 'light', one: true }).seq).toContain(color)
+  })
+  test.each(FREE.map((m) => [`${m.color} ${m.tone}`, m] as [string, Mix]))('아무 색이나 골라도 읽힘 — %s', (_n, m) => {
+    const p = mixPalette(m)
+    expect(contrast(p.ink, p.paper)).toBeGreaterThan(8)
+    expect(contrast(p.subtle, p.paper)).toBeGreaterThan(4.3)
+    expect(contrast(p.accent, p.paper)).toBeGreaterThan(3)
+    expect(deNormal(p.seq[0], p.paper)).toBeGreaterThan(5)
+    expect(oneWay(p.seq)).toBe(true)
+    for (let i = 1; i < 5; i++) expect(Math.abs(L(p.seq[i]) - L(p.seq[i - 1]))).toBeGreaterThan(0.07)
+    expect(minPair(p.use!)).toBeGreaterThan(4)
+    const s = suggestPoints(m)
+    expect(s.length).toBeGreaterThanOrEqual(3)
+    for (const c of s) expect(contrast(c, p.paper)).toBeGreaterThan(3)
+  })
+  test.each([...combosFor(true).flatMap((c) => TONES.map(([tone, t]) => [`${c.name} ${t}`, { ...c.mix, tone }] as [string, Mix])), ...FREE.map((m) => [`${m.color} ${m.tone}`, m] as [string, Mix])])('여러 색으로 바꿔도 종류가 갈리고 단계는 주색 — %s', (_n, one) => {
+    const p = mixPalette({ ...one, one: false })
+    expect(p.single).toBeFalsy()
+    for (let i = 0; i < 7; i++) {
+      expect(deNormal(p.cat[i], p.cat[i + 1])).toBeGreaterThan(14)
+      expect(deCvd(p.cat[i], p.cat[i + 1])).toBeGreaterThan(6)
+    }
+    for (const c of p.use!) expect(deNormal(c, p.paper)).toBeGreaterThan(5)
+    expect(contrast(p.accent, p.paper)).toBeGreaterThan(3)
+    expect(oneWay(p.seq)).toBe(true)
+  })
 })
 
 test('단색에서 단계색을 직접 고치면 용도·업종 색도 따라옴', () => {
@@ -135,8 +188,8 @@ test('단색에서 단계색을 직접 고치면 용도·업종 색도 따라옴
 
 test('색 열쇠: 단색으로 바꾸면 다시 그려야 함으로, 고치지 않은 표준은 예전 그대로', () => {
   expect(paletteKey(DEFAULT_SETTINGS)).toBe('std')
-  expect(paletteKey({ ...DEFAULT_SETTINGS, ramp: 'cool' })).not.toBe('std~cool')
-  expect(paletteKey({ ...DEFAULT_SETTINGS, ramp: 'cool', rampScope: 'seq' })).toBe('std~cool')
+  expect(paletteKey({ ...DEFAULT_SETTINGS, ramp: 'cool' })).toBe('std~cool')
+  expect(paletteKey({ ...DEFAULT_SETTINGS, theme: mixToTheme({ ...seedMixes().get('std')!, one: true }) })).not.toBe('std')
 })
 
 test('항공사진: 어두운 곳은 글자색, 밝은 곳은 바탕색', () => {

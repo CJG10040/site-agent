@@ -5,7 +5,7 @@
 // - 테마색 = 단계색(옅음 → 진함)과 바탕·글자의 아주 옅은 기운. 포인트색 = 대지 강조와 양쪽 단계색의 한쪽 끝
 // - 범주색 8칸은 뜻(0 노랑·1 주황·2 빨강·3 파랑·4 청록·5 보라·6 회색·7 갈색)을 지키며 두 색 쪽으로 조금 기울이고,
 //   테마색·포인트색과 가장 가까운 칸에는 그 색을 그대로 넣음. 이웃 칸은 보통 눈 ΔE ≥ 15, 적·녹 색약 ΔE ≥ 6이 되도록 밝기를 조정
-// - 추천 짝(THEME_PAIRS)은 위 규칙으로 만든 묶음이 검증을 통과하는 짝만 둠
+// 두 방식 모두 이제 새로 만들지 않음 — 화면에서는 색 조합(colorMix.ts)을 고르고, 여기는 예전에 저장된 테마색을 그대로 그리는 데만 씀
 //
 // 예전 방식 (2026-11-12): point가 없는 저장된 테마는 그대로 보이게 legacyPalette()로 짬
 // - 단계색: 테마색의 밝은 쪽 → 진한 쪽 / 범주색: 유사색·보색·세 색으로 색상을 돌림 / 강조색: 보색 쪽
@@ -13,6 +13,9 @@
 
 import type { ThemeSpec } from '../model/types'
 import type { Palette } from './palette'
+
+/** 예전 테마색의 바탕 ('미색'은 새 조합에만 있음) */
+type OldTone = Exclude<ThemeSpec['tone'], 'paper'>
 
 type Lch = [number, number, number]
 
@@ -58,9 +61,6 @@ const HARMONY: Record<ThemeSpec['harmony'], number[]> = {
   complement: [0, 180, 30, 210, -30, 150, 0, 200],
   triad: [0, 120, 240, 30, 150, 270, 0, 60],
 }
-
-export const HARMONY_LABEL: Record<ThemeSpec['harmony'], string> = { analog: '유사색', complement: '보색', triad: '세 색' }
-export const TONE_LABEL: Record<ThemeSpec['tone'], string> = { light: '밝게', pastel: '파스텔', dark: '어둡게' }
 
 /** 따뜻한 정도 (주황 쪽 1, 파랑 쪽 −1) */
 const warmth = (h: number) => Math.cos(((h - 50) * Math.PI) / 180)
@@ -132,22 +132,6 @@ export function themePalette(spec: ThemeSpec): Palette {
   return spec.point && HEX_RE.test(spec.point) ? pointPalette(spec) : legacyPalette(spec)
 }
 
-/** 추천 짝: 테마색(단계·바탕) + 포인트색(대지·강조). 모두 밝게·파스텔·어둡게에서 검증 통과 */
-export const THEME_PAIRS: { name: string; color: string; point: string }[] = [
-  { name: '먹 + 레드라인', color: '#3f4046', point: '#d42a1e' },
-  { name: '남색 + 주황', color: '#2f4b7c', point: '#e8713a' },
-  { name: '청록 + 산호', color: '#1f7a7a', point: '#ec6a50' },
-  { name: '세이지 + 테라코타', color: '#6f8f72', point: '#c4673f' },
-  { name: '슬레이트 + 머스터드', color: '#4f6d8f', point: '#d4a017' },
-  { name: '숲 + 금빛', color: '#2f5d4a', point: '#e0a83c' },
-  { name: '와인 + 민트', color: '#7a2e4a', point: '#2fb39a' },
-  { name: '올리브 + 버밀리언', color: '#6b7a3a', point: '#d9482b' },
-  { name: '라벤더 + 올리브', color: '#6f63a8', point: '#8f9a2c' },
-  { name: '모래 + 남청', color: '#a88a5a', point: '#1f4e79' },
-  { name: '회청 + 분홍', color: '#557587', point: '#e0607e' },
-  { name: '갈색 + 하늘', color: '#7a5236', point: '#3a9ad9' },
-]
-
 // 색 거리 (OKLab ×100)와 적·녹 색약 흉내 (Machado 2009, 강도 1.0 — dataviz 검증 스크립트와 같은 모형)
 const M_PROT = [
   [0.152286, 1.052583, -0.204868],
@@ -198,12 +182,12 @@ const hueGap = (a: number, b: number) => Math.abs(((b - a + 540) % 360) - 180)
 
 /** 범주색 칸의 뜻(색상)과 밝기 자리 — 이웃 칸은 밝기를 번갈아 둬서 구분을 돕는다 */
 const SLOT_H = [85, 52, 18, 255, 185, 305, 0, 62]
-const SLOT_L: Record<ThemeSpec['tone'], number[]> = {
+const SLOT_L: Record<OldTone, number[]> = {
   light: [0.8, 0.66, 0.54, 0.54, 0.66, 0.52, 0.74, 0.47],
   pastel: [0.9, 0.76, 0.66, 0.68, 0.83, 0.65, 0.86, 0.6],
   dark: [0.86, 0.72, 0.6, 0.68, 0.82, 0.66, 0.55, 0.78],
 }
-const SLOT_C: Record<ThemeSpec['tone'], number> = { light: 0.13, pastel: 0.085, dark: 0.12 }
+const SLOT_C: Record<OldTone, number> = { light: 0.13, pastel: 0.085, dark: 0.12 }
 
 /** 이웃 칸 구분이 모자라면 칸의 밝기·채도·색상을 조금씩 움직임.
  *  먼저 고정 칸(테마색·포인트색)이 아닌 쪽을, 그래도 안 되면 고정 칸도 밝기만(색상은 그대로) 움직임. 회색 칸(6)은 그대로 */
@@ -251,7 +235,7 @@ export function pointPalette(spec: ThemeSpec): Palette {
   const point = spec.point && HEX_RE.test(spec.point) ? spec.point : '#d42a1e'
   const [, Ct, ht] = hexToOklch(theme)
   const [Lp, Cp, hp] = hexToOklch(point)
-  const tone = spec.tone
+  const tone: OldTone = spec.tone === 'paper' ? 'light' : spec.tone
   const dark = tone === 'dark'
   const pastel = tone === 'pastel'
   const X = oklchToHex

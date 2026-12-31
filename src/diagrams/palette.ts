@@ -10,14 +10,18 @@
 //   대지 강조색 — 종이 위 대비 3:1 이상, 단계색과 뚜렷이 다름
 // 5판(2026-12-03 사용자 결정 — 학생이 본 고라니(gorani.site) 도판에서 생각만 배움, 값은 OKLCH로 직접 계산):
 //   ① 잘 다듬은 묶음 6개(표준·선명·종이·흑백·다크·색약 친화)를 앞에, 예전 16개는 '예전 묶음'으로 접어 남김 — 고른 프로젝트는 그대로 보임
-//   ② 단계색은 묶음과 따로 고름(RAMPS: 따뜻함·차가움·초록·자주·흑백, settings.ramp) — 어두운 바탕이면 뒤집어 밝을수록 강하게
+//   ② (6판에서 없앰 — 주색이 맡음, colorMix.ts) 단계색은 묶음과 따로 고름(RAMPS: 따뜻함·차가움·초록·자주·흑백, settings.ramp) — 어두운 바탕이면 뒤집어 밝을수록 강하게
 //   ③ 처음 값 '표준' = 따뜻한 연회색 건물 + 빨간 대지 + 따뜻한 단계색(연노랑 → 적갈색)
 //   ④ 새 묶음의 범주색은 차분하게(채도를 낮춤) — 이웃 칸은 그대로 보통 눈 ΔE ≥ 15, 색약 ΔE ≥ 15. 용도 색은 관례(주거 노랑 · 상업 빨강 ·
 //      공공 파랑 · 공장 보라)를 지킨 차분한 7색(use)
 
 import type { DiagramSettings, PaletteEdit, PaletteId, RampId, SynthTone, ThemeSpec } from '../model/types'
+import { luminance, mix, ramp } from './colorMath'
+import { mixPalette } from './colorMix'
 import { fieldSteps, oneColor } from './oneColor'
 import { contrast, deNormal, hexToOklch, oklchToHex, themePalette } from './themePalette'
+
+export { luminance, mix, ramp }
 
 export type PaletteGroup = '단색' | '기본' | '예전 기본' | '종이톤' | '파스텔' | '재료' | '어두운 바탕' | '선명한 대비' | '테마색'
 
@@ -73,8 +77,6 @@ export const RAMPS: Record<Exclude<RampId, 'auto'>, string[]> = {
   plum: ['#fbe4f0', '#ddadcd', '#bb78af', '#885287', '#592f60'],
   mono: ['#e4e4e4', '#b4b4b4', '#868686', '#5b5b5b', '#333333'],
 }
-
-export const RAMP_LABEL: Record<RampId, string> = { auto: '묶음 따라', warm: '따뜻함', cool: '차가움', green: '초록', plum: '자주', mono: '흑백' }
 
 /** 단계색을 바탕에 맞춤: 어두운 바탕이면 뒤집고(밝을수록 강함), 가장 약한 칸이 종이와 너무 비슷하면 둘째 칸 쪽으로 조금 진하게 */
 export function fitRamp(stops: string[], paper: string, dark: boolean): string[] {
@@ -481,29 +483,22 @@ export const PALETTES: Palette[] = [
   },
 ]
 
-export const PALETTE_GROUPS: PaletteGroup[] = ['단색', '기본']
-/** 예전 묶음 (2026-11 판) — 화면에서 접어 둠, 고른 프로젝트는 그대로 */
+/** 예전 묶음 (2026-11 판) — 새로 고르지는 않고, 고른 프로젝트는 그대로 보임 */
 export const LEGACY_GROUPS: PaletteGroup[] = ['예전 기본', '종이톤', '파스텔', '재료', '어두운 바탕', '선명한 대비']
-
-export const isLegacy = (id: PaletteId | undefined) => LEGACY_GROUPS.includes(paletteOf(id).group)
 
 export function paletteOf(id: PaletteId | undefined): Palette {
   return PALETTES.find((p) => p.id === id) ?? PALETTES.find((p) => p.id === 'std')!
 }
 
-/** 단계색 덮기 (흑백 묶음은 명도로 구분하므로 그대로).
- *  2026-12-31: 처음 값은 '모든 도판에' — 고른 색의 농담으로 용도·업종·소음까지 모두. scope 'seq'면 예전처럼 층수·밀도 같은 단계 도판만 */
-export function withRamp(pal: Palette, ramp: RampId | undefined, scope?: 'seq'): Palette {
-  // 단색 묶음은 그 색이 곧 단계색
+/** 단계색 덮기 (흑백 묶음은 명도로 구분하므로 그대로). 화면에서는 이제 고르지 않고(colorMix.ts의 주색이 맡음) 예전에 고른 프로젝트를 그대로 보이는 데만 씀 */
+export function withRamp(pal: Palette, ramp: RampId | undefined): Palette {
   if (!ramp || ramp === 'auto' || pal.kind === 'mono' || pal.single) return pal
-  const out = { ...pal, seq: fitRamp(RAMPS[ramp], pal.paper, !!pal.dark), rampId: ramp }
-  return scope === 'seq' ? out : oneColor(out)
+  return { ...pal, seq: fitRamp(RAMPS[ramp], pal.paper, !!pal.dark), rampId: ramp }
 }
 
-/** 테마색 묶음 — '한 색으로'면 테마색의 농담만으로 */
+/** 색 조합 → 묶음. one이 없는 것은 예전에 저장된 테마색이라 예전 계산 그대로 */
 export function themeOf(spec: ThemeSpec): Palette {
-  const p = themePalette(spec)
-  return spec.one ? oneColor(p) : p
+  return spec.one !== undefined && spec.point ? mixPalette({ color: spec.color, point: spec.point, tone: spec.tone, one: spec.one }) : themePalette(spec)
 }
 
 export type SingleColorKey = 'paper' | 'ink' | 'subtle' | 'base' | 'unknown' | 'water' | 'green' | 'accent'
@@ -570,7 +565,7 @@ function editColors(pal: Palette, edit: PaletteEdit): Palette {
   return out
 }
 
-type ColorSettings = Pick<DiagramSettings, 'palette' | 'colors' | 'panelStyles' | 'theme' | 'ramp' | 'rampScope'>
+type ColorSettings = Pick<DiagramSettings, 'palette' | 'colors' | 'panelStyles' | 'theme' | 'ramp'>
 
 /** 보드 전체의 고치기 전 묶음 (테마색 조합이 있으면 그것) */
 export function boardBase(settings: ColorSettings): Palette {
@@ -581,13 +576,11 @@ export function boardBase(settings: ColorSettings): Palette {
  *  따로 고른 단계색(settings.ramp)은 묶음·테마색 바로 다음에 덮음 — 학생이 고친 색이 그보다 먼저 */
 export function paletteFor(settings: ColorSettings, panelId?: string): Palette {
   const ps = panelId ? settings.panelStyles?.[panelId] : undefined
-  const r = settings.ramp
-  const sc = settings.rampScope
-  // 도판 하나만 따로 고른 묶음은 그 묶음 색 그대로 — 전체 단계색은 '단계 도판만'일 때만 얹음
-  const own = sc === 'seq' ? r : undefined
-  if (ps?.theme) return applyPaletteEdit(withRamp(themeOf(ps.theme), own, sc), ps.colors)
-  if (ps?.palette) return applyPaletteEdit(withRamp(paletteOf(ps.palette), own, sc), ps.colors)
-  return applyPaletteEdit(applyPaletteEdit(withRamp(boardBase(settings), r, sc), settings.colors), ps?.colors)
+  // 예전 단계색은 예전 방식으로 고른 것에만 얹음 — 새 조합은 주색이 곧 단계색
+  const ramped = (theme: ThemeSpec | undefined, pal: Palette) => (theme && theme.one !== undefined ? pal : withRamp(pal, settings.ramp))
+  if (ps?.theme) return applyPaletteEdit(ramped(ps.theme, themeOf(ps.theme)), ps.colors)
+  if (ps?.palette) return applyPaletteEdit(ramped(undefined, paletteOf(ps.palette)), ps.colors)
+  return applyPaletteEdit(applyPaletteEdit(ramped(settings.theme, boardBase(settings)), settings.colors), ps?.colors)
 }
 
 /** 다시 그려야 하는지 가리는 색 열쇠 */
@@ -605,39 +598,6 @@ export function paletteCodes(p: Palette): string {
 /** 기본 묶음을 고치지 않고 그대로 쓰는지 (그 묶음 전용 색을 쓸 때) */
 export function isStock(pal: Palette, id: PaletteId): boolean {
   return pal.id === id && !pal.custom && !pal.single
-}
-
-function hex(c: string): [number, number, number] {
-  const h = c.replace('#', '')
-  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]
-}
-
-function toHex([r, g, b]: number[]): string {
-  return `#${[r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('')}`
-}
-
-export function luminance(c: string): number {
-  const [r, g, b] = hex(c).map((v) => {
-    const s = v / 255
-    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
-  })
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b
-}
-
-export function mix(a: string, b: string, t: number): string {
-  const A = hex(a)
-  const B = hex(b)
-  return toHex(A.map((v, i) => v + (B[i] - v) * t))
-}
-
-/** 여러 색을 이어 n단계로 */
-export function ramp(stops: string[], n: number): string[] {
-  if (n <= 1) return [stops[Math.floor(stops.length / 2)]]
-  return Array.from({ length: n }, (_, i) => {
-    const t = (i / (n - 1)) * (stops.length - 1)
-    const k = Math.min(Math.floor(t), stops.length - 2)
-    return mix(stops[k], stops[k + 1], t - k)
-  })
 }
 
 /** 단계색 n개 (약함 → 강함) */

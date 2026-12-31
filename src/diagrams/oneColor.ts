@@ -4,7 +4,8 @@
 // 규칙: ① 눈길이 가야 할 것(집·가게·물·큰 값)은 색의 농담, 덜 중요한 것(공공·공장·기타·찬 쪽)은 회색
 //       ② 색이 하나라 이웃한 칸은 밝기로 가름 (tests/oneColor.test.ts에서 잼)
 
-import { mix, ramp, type Palette } from './palette'
+import { mix, ramp } from './colorMath'
+import type { Palette } from './palette'
 import { contrast, deNormal, hexToOklch } from './themePalette'
 
 /** 글자색을 바탕에 섞은 회색 (0 바탕 ~ 1 글자색) */
@@ -56,20 +57,22 @@ export function iconColors(p: Palette): { colors: string[]; on: string } {
 /** 종합 다이어그램 방향 네 색 + 조건(글자색) — 서로 갈리고 바탕에서 읽히게 */
 function toneSet(p: Palette): NonNullable<Palette['tones']> {
   const [, s1, s2, s3, s4] = p.seq
-  // 포인트색이 글자색과 비슷한 묶음(레드라인·황토)은 '피할 것'을 가장 진한 색으로
-  const avoid = deNormal(p.accent, p.ink) >= 15 ? p.accent : p.dark ? s1 : s4
-  const others = [s2, s3, avoid, p.ink]
+  // 포인트색이 글자색이나 주색과 비슷하면 '피할 것'을 단계색의 양 끝에서, 다른 방향색과 가장 먼 것으로
+  const gap = (c: string) => Math.min(...[s2, s3, p.ink].map((o) => deNormal(c, o)))
+  const ends = [s4, mix(s3, s4, 0.5), s1, mix(s1, s2, 0.4)].filter((c) => contrast(c, p.paper) >= 1.6)
   // '보존할 것'은 회색: 바탕과 2.6:1 넘는 것 가운데 다른 색과 가장 먼 밝기
-  let keep = gray(p, 0.6)
-  let far = -1
-  for (let t = 0.3; t <= 0.85; t += 0.03) {
-    const c = gray(p, t)
-    const d = Math.min(...others.map((o) => deNormal(c, o)))
-    if (contrast(c, p.paper) >= 2.6 && d > far) {
-      far = d
-      keep = c
+  const grayFor = (avoid: string) => {
+    let best = { c: gray(p, 0.6), far: -1 }
+    for (let t = 0.3; t <= 0.85; t += 0.03) {
+      const c = gray(p, t)
+      const far = Math.min(gap(c), deNormal(c, avoid))
+      if (contrast(c, p.paper) >= 2.6 && far > best.far) best = { c, far }
     }
+    return best
   }
+  const score = (c: string) => Math.min(gap(c), grayFor(c).far)
+  const avoid = gap(p.accent) >= 12 ? p.accent : ends.reduce((a, b) => (score(b) > score(a) + 0.5 ? b : a), ends[0] ?? s4)
+  const keep = grayFor(avoid).c
   return { keep, reveal: s2, avoid, transform: s3, neutral: p.ink }
 }
 
