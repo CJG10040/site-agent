@@ -215,7 +215,7 @@ export const MASSING_PANEL: PanelDef = {
       if (!i) note = out.caption
       const at = `translate(${(x + 250 - 500 * K).toFixed(1)} ${(y + 446 - foot * K).toFixed(1)}) scale(${K.toFixed(4)})`
       // 방위표는 첫 컷에만 (패널 규칙에서 끌 수 있게 따로 둠)
-      if (!i) north = `<g transform="translate(0 -14) scale(0.5)">${out.layers.find((l) => l.id === '3D_방위')?.svg ?? ''}</g>`
+      if (!i) north = `<g transform="translate(0 0) scale(0.5)">${out.layers.find((l) => l.id === '3D_방위')?.svg ?? ''}</g>`
       const body = out.layers.filter((l) => l.id !== '3D_방위').map((l) => l.svg).join('')
       svg += `<g id="컷_${i + 1}"><clipPath id="massing-cut-${i}"><rect x="${x}" y="${y}" width="500" height="500"/></clipPath><g clip-path="url(#massing-cut-${i})"><g transform="${at}">${body}</g></g>`
       const fsT = c.ty.v('label', 17)

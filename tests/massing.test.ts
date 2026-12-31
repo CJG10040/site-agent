@@ -64,6 +64,11 @@ describe('덜어 내기', () => {
     expect(m.steps[3].footprint).toBeLessThanOrEqual(w * d * 0.6)
     expect(m.steps[3].footprint).toBeGreaterThan(w * d * 0.35)
   })
+  test('한 칸도 물리지 못하는 좁은 대지는 물렸다고 하지 않음', () => {
+    const m = massSteps(input(1, 10, { windFrom: null, noiseEdges: [], pass: null }))!
+    expect([m.finalWidth, m.overBcr]).toEqual([0, true])
+    expect(m.steps[3].footprint).toBe(m.steps[2].footprint)
+  })
   test('폭이 좁은 대지에서 비우면 바닥이 안 남는 규칙은 건너뜀', () => {
     const m = massSteps(input(60, 5, { windFrom: 90, pass: null, noiseEdges: [] }))!
     expect(m.did.wind).toBe(false)
@@ -114,6 +119,9 @@ describe('도판', () => {
     expect((await go(false)).svg).not.toContain('방위표_3D')
     const on = (await go(true)).svg
     expect(on).toContain('방위표_3D')
+    const south = await renderPanel(def, buildDiagramData(p) as DiagramData, { ...DEFAULT_SETTINGS, cam3d: { az: 180 } }, '', '2026-12-01', null, { law: lawCtxAlways(p), panel: { ...DEFAULT_RULES, mapMM: 60, north: true } })
+    const [, ny, nfs] = /id="방위표_3D">.*?<text x="[^"]*" y="([\d.]+)" font-size="([\d.]+)"/.exec(south.svg)!
+    expect(Number(ny)).toBeGreaterThan(Number(nfs) * 0.8)
     const [, y, fs] = /y="([\d.]+)" font-size="([\d.]+)"[^>]*><tspan[^>]*>1<\/tspan>/.exec(on)!
     expect(Number(y)).toBeGreaterThan(Number(fs))
   })

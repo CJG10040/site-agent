@@ -179,11 +179,12 @@ export function massSteps(inp: MassInput): MassSteps | null {
   h3 = tryOpen(h3, pass, width / 2, '가로지르는 길', 'pass')
 
   // ── 건폐율: 비운 곳을 넓힘 (한 규칙도 없으면 가장자리를 고르게 물림)
-  let finalWidth = width
+  let finalWidth = 0
   let h4 = dropSlivers(h3, nx, ny, A)
   const any = did.wind || did.noise || did.pass
   const edge = new Float32Array(n)
   if (!any) for (let k = 0; k < n; k++) if (h1[k] > 0) edge[k] = Math.min(...inp.site.flatMap((r) => r.slice(1).map((b, i) => segPointDist(pt(k), r[i], b))))
+  if (any) finalWidth = width
   const before = measure(h4).footprint > maxFoot
   for (let w = any ? width : 0; measure(h4).footprint > maxFoot && w < width * 8; ) {
     w += any ? 0.5 : Math.min(0.5, cell)
