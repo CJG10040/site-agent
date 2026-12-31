@@ -583,8 +583,10 @@ export function paletteFor(settings: ColorSettings, panelId?: string): Palette {
   const ps = panelId ? settings.panelStyles?.[panelId] : undefined
   const r = settings.ramp
   const sc = settings.rampScope
-  if (ps?.theme) return applyPaletteEdit(withRamp(themeOf(ps.theme), r, sc), ps.colors)
-  if (ps?.palette) return applyPaletteEdit(withRamp(paletteOf(ps.palette), r, sc), ps.colors)
+  // 도판 하나만 따로 고른 묶음은 그 묶음 색 그대로 — 전체 단계색은 '단계 도판만'일 때만 얹음
+  const own = sc === 'seq' ? r : undefined
+  if (ps?.theme) return applyPaletteEdit(withRamp(themeOf(ps.theme), own, sc), ps.colors)
+  if (ps?.palette) return applyPaletteEdit(withRamp(paletteOf(ps.palette), own, sc), ps.colors)
   return applyPaletteEdit(applyPaletteEdit(withRamp(boardBase(settings), r, sc), settings.colors), ps?.colors)
 }
 
@@ -674,11 +676,12 @@ export function lineColor(pal: Palette, c: string, need = 2.2): string {
   return out
 }
 
-/** 태양 궤적 하지·춘추분·동지 */
+/** 태양 궤적 하지·춘추분·동지 (단색은 진함 → 옅음) */
 export function sunPathColors(pal: Palette): { summer: string; equinox: string; winter: string } {
   if (pal.kind === 'mono') return { summer: pal.ink, equinox: mix(pal.paper, pal.ink, 0.6), winter: mix(pal.paper, pal.ink, 0.4) }
   if (isStock(pal, 'default')) return { summer: '#e8590c', equinox: '#e0a100', winter: '#1c7ed6' }
   if (isStock(pal, 'cvd')) return { summer: '#d55e00', equinox: '#e69f00', winter: '#0072b2' }
+  if (pal.single) return { summer: pal.seq[4], equinox: mix(pal.seq[2], pal.seq[3], 0.5), winter: lineColor(pal, pal.seq[1], 1.7) }
   return { summer: lineColor(pal, pal.div[4]), equinox: lineColor(pal, pal.cat[0]), winter: lineColor(pal, pal.div[0]) }
 }
 
@@ -687,6 +690,7 @@ export function speedColors(pal: Palette): string[] {
   if (pal.kind === 'mono') return ramp([pal.ink, mix(pal.paper, pal.ink, 0.15)], 5)
   if (isStock(pal, 'default')) return ['#d7301f', '#f2862e', '#f2c94c', '#8cc084', '#3a8f5c']
   if (isStock(pal, 'cvd')) return ['#d55e00', '#e69f00', '#f0e442', '#56b4e9', '#0072b2']
+  if (pal.single) return ramp([pal.seq[4], pal.seq[3], pal.seq[2], pal.seq[1]], 5)
   return [pal.div[4], mix(pal.div[4], pal.cat[0], 0.5), pal.cat[0], mix(pal.cat[0], pal.div[0], 0.5), pal.div[0]].map((c) => lineColor(pal, c, 1.8))
 }
 

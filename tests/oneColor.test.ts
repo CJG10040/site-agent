@@ -3,9 +3,13 @@
 import { describe, expect, test } from 'vitest'
 import { aerialTones, toneMap } from '../src/diagrams/aerial'
 import { buildDiagramData, type DiagramData } from '../src/diagrams/data'
-import { applyPaletteEdit, paletteFor, paletteKey, PALETTES, RAMPS, zoningColor } from '../src/diagrams/palette'
-import { ORDERED_PANELS } from '../src/diagrams/panels'
+import { poiGroups } from '../src/diagrams/icons'
+import { applyPaletteEdit, paletteFor, paletteKey, PALETTES, paletteOf, RAMPS, speedColors, sunPathColors, withRamp, zoningColor, type Palette } from '../src/diagrams/palette'
+import { aspectColors, ORDERED_PANELS } from '../src/diagrams/panels'
+import { sunHourColors } from '../src/diagrams/panelsEnv'
 import { DEFAULT_SETTINGS, renderPanel } from '../src/diagrams/render'
+import { makeFrame } from '../src/diagrams/frame'
+import { synthItemsSvg } from '../src/diagrams/synthSymbols'
 import { contrast, deNormal, hexToOklch } from '../src/diagrams/themePalette'
 import type { DiagramSettings, RampId } from '../src/model/types'
 import { fakeSiteProject } from './fixtures/fakeSite'
@@ -71,6 +75,48 @@ describe('읽히는지', () => {
     // 대지 강조는 단계색 가운데 칸들과 뚜렷이 다름
     for (const c of p.seq.slice(1, 4)) expect(deNormal(p.accent, c)).toBeGreaterThan(15)
   })
+})
+
+// 검토(2026-12-31)에서 나온 것: 밝기가 거꾸로이거나 꺾임, 칸이 겹침, 흰 기호가 안 보임
+const EVERY: [string, Palette][] = [
+  ...SINGLES.map((p) => [p.label, p] as [string, Palette]),
+  ...(['std', 'vivid', 'cream', 'dark', 'cvd'] as const).flatMap((id) => (Object.keys(RAMPS) as RampId[]).map((r) => [`${id}+${r}`, withRamp(paletteOf(id), r)] as [string, Palette])),
+]
+const L = (c: string) => hexToOklch(c)[0]
+const minPair = (cs: string[]) => Math.min(...cs.flatMap((a, i) => cs.slice(i + 1).map((b) => deNormal(a, b))))
+const oneWay = (cs: string[]) => {
+  const d = cs.slice(1).map((c, i) => Math.sign(L(c) - L(cs[i])))
+  return d.every((x) => x === d[0] && x !== 0)
+}
+
+describe('단색의 칸이 갈리고 차례가 맞음', () => {
+  test.each(EVERY)('%s', (_n, p) => {
+    const sun = sunHourColors(p, 8)
+    expect(oneWay(sun)).toBe(true)
+    expect(L(sun[0])).toBeLessThan(L(sun[7])) // 해가 적은 곳이 어두움
+    expect(oneWay(speedColors(p))).toBe(true)
+    expect(minPair(speedColors(p))).toBeGreaterThan(4)
+    expect(minPair(p.div)).toBeGreaterThan(7)
+    expect(minPair(aspectColors(p))).toBeGreaterThan(3)
+    expect(minPair(Object.values(sunPathColors(p)))).toBeGreaterThan(8)
+    expect(minPair(Object.values(p.tones!))).toBeGreaterThan(7)
+    for (const g of poiGroups(p)) expect(contrast(g.color, g.on!), g.label).toBeGreaterThan(2.7)
+  })
+})
+
+test('어두운 단색: 종합 기호의 흰 칸이 바탕색으로', () => {
+  const p = paletteOf('oneBlueprint')
+  const f = makeFrame(126.9, 35.15, 500, 'fill')
+  const items = [{ id: 'a', kind: 'point', sym: 'star', tone: 'neutral', label: '입구', pts: [[126.9, 35.15]] }] as never
+  const svg = synthItemsSvg(items, f, {}, null, false, p.ink, undefined, { tones: p.tones, paper: p.paper })
+  expect(svg).toContain(p.paper)
+  expect(svg).not.toContain('#ffffff')
+})
+
+test('도판 하나만 고른 묶음은 전체 단계색에 덮이지 않음', () => {
+  const s = { ...DEFAULT_SETTINGS, ramp: 'cool' as const, panelStyles: { use: { palette: 'vivid' as const } } }
+  expect(paletteFor(s, 'use').cat).toEqual(paletteOf('vivid').cat)
+  expect(paletteFor(s, 'height').single).toBe(true)
 })
 
 test('단색에서 단계색을 직접 고치면 용도·업종 색도 따라옴', () => {

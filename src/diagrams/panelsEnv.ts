@@ -14,7 +14,7 @@ import { projOf, siteRingsXY } from './move'
 import { arealRings, toXY } from '../lib/xy'
 import { sampleGrid, streamlineSvg, traceStreamlines, type Pt } from './raster'
 import { fieldSteps } from './oneColor'
-import { heatColors, isStock, mix, monoShades, ramp, steps, sunPathColors } from './palette'
+import { heatColors, isStock, mix, monoShades, ramp, steps, sunPathColors, type Palette } from './palette'
 import type { PanelCtx, PanelDef } from './panels'
 import { newPixels, pngHref } from './rasterPng'
 
@@ -140,6 +140,15 @@ function sunRamp(n: number): string[] {
   })
 }
 
+/** 일조시간 n칸: 해가 적을수록 어둡게, 많을수록 밝게 */
+export function sunHourColors(pal: Palette, n: number): string[] {
+  if (pal.kind === 'mono') return monoShades(pal, n).reverse()
+  // 어두운 바탕의 단계색은 이미 어두움 → 밝음
+  if (pal.single && pal.dark) return fieldSteps(pal, n)
+  if (pal.single || isStock(pal, 'cvd')) return [...steps(pal, n)].reverse()
+  return sunRamp(n)
+}
+
 function sunPanel(scope: 'site' | 'wide'): PanelDef {
   return {
     id: scope === 'site' ? 'sunSite' : 'sunWide',
@@ -154,13 +163,7 @@ function sunPanel(scope: 'site' | 'wide'): PanelDef {
       const set = scope === 'site' ? e.fine : e.coarse
       const g = unpackGrid(set[day.key])
       const bins = SUN_BINS.filter((b, i) => i === 0 || b < (day.key === 'winter' ? 10 : day.key === 'equinox' ? 12.5 : 15))
-      // 해가 적을수록 어둡게, 많을수록 밝은 노랑
-      const sunColors =
-        c.pal.kind === 'mono'
-          ? monoShades(c.pal, bins.length).reverse()
-          : isStock(c.pal, 'cvd') || c.pal.single
-            ? [...steps(c.pal, bins.length)].reverse()
-            : sunRamp(bins.length)
+      const sunColors = sunHourColors(c.pal, bins.length)
       const keyOf = (h: number) => bins.filter((b) => h >= b).length - 1
       const layers: PanelLayer[] = [{ id: '일조시간', svg: gridImage(c, g, (v) => sunColors[keyOf(v / 60)]) }, buildingsLayer(c)]
       const legend: LegendItem[] = bins.map((b, i) => ({ color: sunColors[i], label: i < bins.length - 1 ? `${b}~${bins[i + 1]}시간` : `${b}시간 이상` }))

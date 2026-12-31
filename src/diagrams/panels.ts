@@ -12,6 +12,7 @@ import { contourInterval, contourLines, siteRangeText, SLOPE_BINS, surveyNote, t
 import { jimokName } from '../model/codes'
 import type { DiagramSettings } from '../model/types'
 import { ALL_LAYERS } from '../sources/vworldLayers'
+import { contrast } from './themePalette'
 import { aerialImage, aerialTones } from './aerial'
 import { basisItem, routesNote, storeBasis } from './basis'
 import { esc, type BasisGroup, type LegendItem, type PanelLayer, type PanelOutput } from './compose'
@@ -468,7 +469,12 @@ const ASPECT_FLAT = 3
 const ASPECT_LABELS = ['북', '북동', '동', '남동', '남', '남서', '서', '북서']
 
 /** 8방위 색 — 북(차가움) → 남(뜨거움), 볕과 맞춤. 동쪽 반은 옅게 해서 동·서를 가름 */
-function aspectColors(pal: Palette): string[] {
+export function aspectColors(pal: Palette): string[] {
+  // 단색: 볕이 적은 북쪽(옅음)에서 남쪽(진함)으로 여덟 칸이 모두 다른 밝기
+  if (pal.single) {
+    const s = steps(pal, 8)
+    return [0, 1, 3, 5, 7, 6, 4, 2].map((i) => s[i])
+  }
   const div = pal.kind === 'mono' ? monoShades(pal, 5) : pal.div
   const sun = [0, 1, 2, 3, 4, 3, 2, 1]
   return sun.map((s, i) => (i > 0 && i < 4 ? mix(div[s], pal.paper, 0.4) : div[s]))
@@ -1455,7 +1461,7 @@ export const PANELS: PanelDef[] = [
       const marks = os
         .map((o) => {
           const [x, y] = c.f.pt(o.lon, o.lat)
-          return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${c.ty.v('note', 13)}" fill="${colors[o.kind as 'normal']}" stroke="${c.pal.paper}" stroke-width="2"/><text x="${x.toFixed(1)}" y="${(y + 5 * c.ty.k('note')).toFixed(1)}" font-size="${c.ty.v('note', 13)}" font-weight="600" text-anchor="middle" fill="${c.pal.paper}">${esc(o.label ?? '')}</text>`
+          return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${c.ty.v('note', 13)}" fill="${colors[o.kind as 'normal']}" stroke="${c.pal.paper}" stroke-width="2"/><text x="${x.toFixed(1)}" y="${(y + 5 * c.ty.k('note')).toFixed(1)}" font-size="${c.ty.v('note', 13)}" font-weight="600" text-anchor="middle" fill="${c.pal.single && contrast(colors[o.kind as 'normal'], c.pal.paper) < 3 ? c.pal.ink : c.pal.paper}">${esc(o.label ?? '')}</text>`
         })
         .join('')
       const far = Math.max(...os.map((o) => c.f.polar(o.lon, o.lat).d))

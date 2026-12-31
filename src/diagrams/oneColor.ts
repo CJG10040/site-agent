@@ -5,7 +5,7 @@
 //       ② 색이 하나라 이웃한 칸은 밝기로 가름 (tests/oneColor.test.ts에서 잼)
 
 import { mix, ramp, type Palette } from './palette'
-import { hexToOklch } from './themePalette'
+import { contrast, deNormal, hexToOklch } from './themePalette'
 
 /** 글자색을 바탕에 섞은 회색 (0 바탕 ~ 1 글자색) */
 function gray(p: Pick<Palette, 'paper' | 'ink'>, t: number): string {
@@ -33,6 +33,26 @@ export function fieldSteps(p: Palette, n: number): string[] {
   return ramp([mix(p.paper, p.seq[0], 0.75), p.seq[1], p.seq[2], p.seq[3], mix(p.seq[3], p.seq[4], 0.3)], n)
 }
 
+/** 양쪽 단계(차가움 · 중간 · 뜨거움): 회색 → 바탕 → 색. 색이 거의 없는 묶음(먹)은 회색과 색이 갈리지 않아 옅음 → 진함 한 방향으로.
+ *  바람·향처럼 면을 넓게 칠하는 데 쓰므로 가장 센 칸도 끝색까지 가지 않음 */
+function twoWay(p: Palette): string[] {
+  const hot = mix(p.seq[3], p.seq[4], 0.3)
+  const d = [gray(p, 0.6), gray(p, 0.3), gray(p, 0.06), p.seq[2], hot]
+  const apart = d.every((a, i) => d.slice(i + 1).every((b) => deNormal(a, b) >= 9))
+  return apart ? d : [mix(p.paper, p.seq[0], 0.6), p.seq[1], p.seq[2], p.seq[3], mix(p.seq[3], p.seq[4], 0.8)].map((c, i) => (i === 1 ? mix(p.seq[0], p.seq[1], 0.8) : c))
+}
+
+/** 시설 여섯 묶음의 원 색: 흰(어두운 바탕이면 바탕색) 기호가 원 위에서 읽히게 */
+export function iconColors(p: Palette): { colors: string[]; on: string } {
+  const on = p.dark ? p.paper : '#ffffff'
+  const read = (c: string) => {
+    let out = c
+    for (let t = 0.08; contrast(out, on) < 2.8 && t < 1; t += 0.08) out = mix(c, p.dark ? '#ffffff' : p.seq[4], t)
+    return out
+  }
+  return { colors: [p.seq[4], p.seq[2], gray(p, 0.82), p.seq[3], gray(p, 0.66), gray(p, 0.5)].map(read), on }
+}
+
 /** 바탕·글자·단계색·강조색만 믿고 나머지 색표를 모두 다시 짬 */
 export function oneColor(p: Palette): Palette {
   const [s0, s1, s2, s3, s4] = p.seq
@@ -52,9 +72,9 @@ export function oneColor(p: Palette): Palette {
     cat: [s1, s3, m12, s4, s2, m34, g(0.2), m23],
     // 단독 · 공동 · 근생 · 판매업무 · 문화교육 · 공장창고 · 기타
     use: [s1, s2, s3, s4, m34, m23, m12],
-    // 바람·향처럼 면을 넓게 칠하는 데 쓰므로 가장 센 칸도 끝색까지 가지 않음
-    div: [g(0.6), g(0.3), g(0.06), s2, mix(s3, s4, 0.3)],
-    tones: { keep: g(0.62), reveal: s2, avoid: p.accent, transform: s4, neutral: p.ink },
+    div: twoWay(p),
+    // 조건은 글자색. 포인트색이 글자색과 비슷한 묶음(레드라인·황토)은 '피할 것'을 가장 진한 색으로
+    tones: { keep: g(0.38), reveal: s2, avoid: deNormal(p.accent, p.ink) >= 15 ? p.accent : p.dark ? s1 : s4, transform: s3, neutral: p.ink },
     zones: { residential: s1, commercial: s4, industrial: g(0.6), green: g(0.2), other: s0 },
   }
 }

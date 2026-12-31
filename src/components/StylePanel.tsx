@@ -82,6 +82,7 @@ export default function StylePanel({ settings, setSettings }: Props) {
   const ownPalette = target !== 'all' && !!(ps?.palette || ps?.theme)
   const ramp = settings.ramp ?? 'auto'
   const scope = settings.rampScope
+  const ownRamp = scope === 'seq' ? ramp : 'auto'
   const [copied, setCopied] = useState(false)
   const boardOnly = { palette: settings.palette, colors: settings.colors, theme: settings.theme, ramp, rampScope: scope }
 
@@ -90,9 +91,9 @@ export default function StylePanel({ settings, setSettings }: Props) {
     target === 'all'
       ? withRamp(boardBase(settings), ramp, scope)
       : ps?.theme
-        ? withRamp(themeOf(ps.theme), ramp, scope)
+        ? withRamp(themeOf(ps.theme), ownRamp, scope)
         : ps?.palette
-          ? withRamp(paletteOf(ps.palette), ramp, scope)
+          ? withRamp(paletteOf(ps.palette), ownRamp, scope)
           : paletteFor(boardOnly)
   const edit: PaletteEdit = (target === 'all' ? settings.colors : ps?.colors) ?? {}
   const eff = target === 'all' ? paletteFor(boardOnly) : paletteFor(settings, target)
@@ -118,10 +119,11 @@ export default function StylePanel({ settings, setSettings }: Props) {
     if (target === 'all') setSettings({ colors: clean })
     else savePanel({ ...ps, colors: clean })
   }
-  const setOne = (key: (typeof EDIT_FIELDS)[number]['key'], v: string | undefined) => saveEdit({ ...edit, [key]: v && v.toLowerCase() !== basePal[key].toLowerCase() ? v : undefined })
+  const setOne = (key: (typeof EDIT_FIELDS)[number]['key'], v: string | undefined) => saveEdit({ ...edit, [key]: v && (basePal.single || v.toLowerCase() !== basePal[key].toLowerCase()) ? v : undefined })
   const setList = (key: 'seq' | 'cat' | 'div', i: number, v: string | undefined) => {
     const list = [...(edit[key] ?? Array(basePal[key].length).fill(''))]
-    list[i] = v && v.toLowerCase() !== basePal[key][i].toLowerCase() ? v : ''
+    // 단색은 단계색을 고치면 나머지가 다시 만들어지므로, 원래 묶음 색과 같아도 고친 값으로 남김
+    list[i] = v && (basePal.single || v.toLowerCase() !== basePal[key][i].toLowerCase()) ? v : ''
     saveEdit({ ...edit, [key]: list.some(Boolean) ? list : undefined })
   }
 
@@ -133,7 +135,7 @@ export default function StylePanel({ settings, setSettings }: Props) {
     } else savePanel(id === settings.palette && !settings.theme && isEmptyEdit(ps?.colors) ? undefined : { palette: id })
   }
   const useTheme = () => {
-    if (target === 'all') setSettings({ theme: { ...draft }, colors: undefined })
+    if (target === 'all') setSettings({ theme: { ...draft }, colors: undefined, ramp: undefined, rampScope: undefined })
     else savePanel({ theme: { ...draft } })
   }
   const overridden = Object.keys(styles).filter((id) => ORDERED_PANELS.some((p) => p.id === id))

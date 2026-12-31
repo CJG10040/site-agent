@@ -374,7 +374,7 @@ const poiMapPanel: PanelDef = {
       const lx = anchor === 'start' ? Math.max(MAP_CX - c.f.hx, Math.min(px + lgap, MAP_CX + c.f.hx - w)) : Math.min(MAP_CX + c.f.hx, Math.max(px - lgap, MAP_CX - c.f.hx + w))
       const ly = place(lx, py + 5, w, anchor)
       labels += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" font-size="${c.ty.v('label', 14)}" font-weight="600" text-anchor="${anchor}" fill="${g.color}" stroke="${c.pal.paper}" stroke-width="${c.ty.v('label', 4)}" paint-order="stroke">${esc(text)}</text>`
-      if (out) labels += iconSvg(x.p.kind, px, py, 11 * c.sy.k('icon'), g.color)
+      if (out) labels += iconSvg(x.p.kind, px, py, 11 * c.sy.k('icon'), g.color, g.on)
     }
     let icons = ''
     for (const x of list) {
@@ -382,14 +382,14 @@ const poiMapPanel: PanelDef = {
       const g = groupOf(groups, x.p.kind)
       if (!g) continue
       const [px, py] = c.f.pt(x.p.lon, x.p.lat)
-      icons += iconSvg(x.p.kind, px, py, 7.5 * c.sy.k('icon'), mix(c.pal.paper, g.color, 0.75))
+      icons += iconSvg(x.p.kind, px, py, 7.5 * c.sy.k('icon'), mix(c.pal.paper, g.color, 0.75), g.on)
     }
     for (const x of near.values()) {
       if (!c.f.inside(x.p.lon, x.p.lat)) continue
       const g = groupOf(groups, x.p.kind)
       if (!g) continue
       const [px, py] = c.f.pt(x.p.lon, x.p.lat)
-      icons += iconSvg(x.p.kind, px, py, 11 * c.sy.k('icon'), g.color)
+      icons += iconSvg(x.p.kind, px, py, 11 * c.sy.k('icon'), g.color, g.on)
     }
     const byNet = list.some((x) => x.byNet)
     const groupMins = groups
@@ -451,7 +451,7 @@ const poiReachPanel: PanelDef = {
         svg += `<text x="56" y="${(y + 18).toFixed(1)}" font-size="${c.ty.v('note', 12)}" font-weight="600" fill="${r.g.color}">${esc(r.g.label)}</text>`
         prevGroup = r.g.id
       }
-      svg += iconSvg(r.code, 120, cy, 12 * up, r.g.color)
+      svg += iconSvg(r.code, 120, cy, 12 * up, r.g.color, r.g.on)
       svg += `<text x="${nameX.toFixed(1)}" y="${(cy + 6).toFixed(1)}" font-size="${c.ty.v('label', nameFs)}" fill="${c.pal.ink}">${esc(r.label)}</text>`
       const mins = list.filter((x) => x.p.kind === r.code).map((x) => x.min)
       BANDS.forEach((b, bi) => {
