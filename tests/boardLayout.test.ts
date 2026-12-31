@@ -7,13 +7,14 @@ import { CORE_DEFAULT, parseCore } from '../src/diagrams/coreSet'
 import { buildDiagramData, type DiagramData } from '../src/diagrams/data'
 import { makeFrame } from '../src/diagrams/frame'
 import { ORDERED_PANELS } from '../src/diagrams/panels'
+import { DEFAULT_RULES } from '../src/diagrams/panelRules'
 import { DEFAULT_SETTINGS, renderPanel } from '../src/diagrams/render'
 import { frameRing, projector } from '../src/diagrams/view3d'
-import type { DiagramSettings } from '../src/model/types'
+import type { DiagramSettings, PanelRules } from '../src/model/types'
 import { fakeSiteProject } from './fixtures/fakeSite'
 
 const data = () => buildDiagramData(fakeSiteProject()) as DiagramData
-const draw = (id: string, d: DiagramData, st: Partial<DiagramSettings> = {}) => renderPanel(ORDERED_PANELS.find((p) => p.id === id)!, d, { ...DEFAULT_SETTINGS, ...st }, '', '2026-12-01', null)
+const draw = (id: string, d: DiagramData, st: Partial<DiagramSettings> = {}, panel?: Partial<PanelRules>) => renderPanel(ORDERED_PANELS.find((p) => p.id === id)!, d, { ...DEFAULT_SETTINGS, ...st }, '', '2026-12-01', null, panel ? { panel: { ...DEFAULT_RULES, ...panel } } : {})
 const AZ = [0, 45, 90, 135, 180, 225, 270, 315]
 
 /** 글자마다 [글, 왼쪽, 오른쪽] (폭은 앱과 같은 어림) */
@@ -41,7 +42,7 @@ test.each(['fill', 'square', 'circle'] as const)('3D 판은 어느 방향에서 
   }
 })
 
-test.each(['fill', 'circle'] as const)('분해 다이어그램: 판이 종이 안에 있고 층 이름은 판 오른쪽에 — 틀 %s', async (frame) => {
+test.each(['fill', 'square', 'circle'] as const)('분해 다이어그램: 판이 종이 안에 있고 층 이름은 판 오른쪽에 — 틀 %s', async (frame) => {
   const d = data()
   const ring = frameRing(makeFrame(126.9, 35.15, 500, frame))
   for (const az of AZ) {
@@ -93,6 +94,49 @@ test('생활 시설: 도판 밖 시설이 어느 쪽에 있어도 이름표는 �
     expect(l, t).toBeGreaterThanOrEqual(40)
     expect(r, t).toBeLessThanOrEqual(960)
   }
+})
+
+test('대지 주변 vs 동네 업종: 긴 막대 끝 글자가 정보 열을 넘지 않음', async () => {
+  const d = data()
+  const s0 = d.stores[0]
+  // 동네 1위 업종이 대지 100m 안에는 한 곳도 없음 → 가장 긴 막대에 '대지 주변엔 없음'
+  const at = (kind: string, label: string, dLat: number, n: number) => Array.from({ length: n }, () => ({ ...s0, kind, label, lon: d.center[0], lat: d.center[1] + dLat }))
+  const far = (d.R * 0.9) / 110574
+  const stores = [...at('음식', '한식', far, 60), ...at('소매', '종합 소매', 0, 8)]
+  for (const sheetLayout of ['side', 'bottom'] as const) {
+    const { out } = await draw('storesCompare', { ...d, stores }, { sheetLayout })
+    expect(out.layers[0].svg).toContain('대지 주변엔 없음')
+    for (const [t, l, r] of texts(out.layers[0].svg)) {
+      expect(l, t).toBeGreaterThanOrEqual(0)
+      expect(r, t).toBeLessThanOrEqual(990)
+    }
+  }
+})
+
+test("생활권: 긴 분류 이름('어린이집·유치원')이 첫 열 점과 겹치지 않음", async () => {
+  const d = data()
+  const p0 = d.pois[0]
+  const pois = ['PS3', 'SC4', 'HP8'].map((kind) => ({ ...p0, kind, label: kind === 'PS3' ? '어린이집·유치원' : '학교', lon: d.center[0], lat: d.center[1] }))
+  const { out } = await draw('poiReach', { ...d, pois })
+  const name = texts(out.layers[0].svg).find(([t]) => t === '어린이집·유치원')!
+  expect(name[2]).toBeLessThanOrEqual(295)
+})
+
+test('패널 모드의 좁은 직사각·작은 판에서도 이름표와 판이 안에', async () => {
+  const d = data()
+  const p0 = d.pois[0]
+  const pois = [0.05, -0.05].map((dy, i) => ({ ...p0, kind: i ? 'SC4' : 'SW8', label: '지하철역', lon: d.center[0], lat: d.center[1] + dy }))
+  const half = (460 * 45) / 100
+  const poi = await draw('poi', { ...d, pois }, {}, { rect: true, mapMM: 45, mapH: 100 })
+  for (const [t, l, r] of texts(poi.out.layers.find((x) => x.id === '걸어서_몇_분')!.svg)) {
+    expect(l, t).toBeGreaterThanOrEqual(500 - half - 1)
+    expect(r, t).toBeLessThanOrEqual(500 + half + 1)
+  }
+  const ex = await draw('exploded', d, { exploded: { layers: ['terrain', 'figure', 'roads', 'use', 'site'] } } as Partial<DiagramSettings>, { mapMM: 30 })
+  const m = /<g transform="matrix\(([^)]*)\)"/.exec(ex.out.layers[0].svg)![1].split(' ').map(Number)
+  // 북서쪽(225°)에서 본 판의 첫 칸은 양수 — 크기가 음수면 뒤집힘
+  expect(m[0]).toBeGreaterThan(0.1)
+  for (const [t, , r] of texts(ex.out.layers[0].svg)) expect(r, t).toBeLessThanOrEqual(1000)
 })
 
 test('기본 묶음: 처음 13장, 고른 것은 도판 차례로, 읽을 수 없으면 처음 값', () => {

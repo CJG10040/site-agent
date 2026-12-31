@@ -70,12 +70,17 @@ export const EXPLODED_PANEL: PanelDef = {
     // (2026-12-31: 틀 반지름만 보고 잡아 왼쪽이 종이 밖으로 잘리고 층 이름이 그림과 겹쳤음)
     const unit = plate(az, tilt, 1, 0, 0)
     const rim = frameRing(c.f).map(([x, y]) => unit.P(x, y))
-    const right = rim.reduce((a, b) => (b[0] > a[0] + 1e-6 ? b : a))
-    const halfW = right[0]
+    const halfW = Math.max(...rim.map((p) => p[0]))
+    // 이름 선이 닿는 자리: 오른쪽 끝 점, 정면에서 보면 오른쪽 변의 가운데
+    const rightYs = rim.filter((p) => p[0] > halfW - 1e-6).map((p) => p[1])
+    const rightY = (Math.min(...rightYs) + Math.max(...rightYs)) / 2
     const halfH = Math.max(...rim.map((p) => p[1]))
     // 층 이름 자리: 끌어낸 선 + 번호 + 가장 긴 이름
     const LEAD = 26
-    const nameW = LEAD + Math.max(...plates.map((p) => textWidth(`00  ${label(p.id)}`, 18 * c.ty.k('label')))) + 8
+    // 긴 이름(패널 모드의 작은 판)이 자리를 다 차지하지 않게 이름은 420까지
+    const longest = Math.max(...plates.map((p) => textWidth(`00  ${label(p.id)}`, 18 * c.ty.k('label'))))
+    const nameFs = 18 * Math.min(1, 420 / longest)
+    const nameW = LEAD + Math.min(420, longest) + 8
     // 판 크기: 높이로는 전체가 도판 위쪽(약 30~980px)에, 폭으로는 층 이름 자리를 남기게
     const k = Math.min(930 / (1 + 0.5 * (n - 1)) / (2 * halfH), (SHEET_W - 60 - nameW) / (2 * halfW))
     const H = 2 * halfH * k
@@ -111,8 +116,8 @@ export const EXPLODED_PANEL: PanelDef = {
         (() => {
           const ex = cx + k * halfW
           const lx = ex + LEAD
-          const ly = cy + k * right[1]
-          return `<path d="M${(ex + 4).toFixed(1)} ${ly.toFixed(1)}H${(lx - 6).toFixed(1)}" stroke="${c.pal.subtle}" stroke-width="1"/><text x="${lx.toFixed(1)}" y="${(ly + 6 * c.ty.k('label')).toFixed(1)}" font-size="${c.ty.v('label', 18)}" font-weight="600" fill="${c.pal.ink}"><tspan fill="${c.pal.subtle}" font-weight="400">${String(i + 1).padStart(2, '0')}  </tspan>${esc(label(p.id))}</text>`
+          const ly = cy + k * rightY
+          return `<path d="M${(ex + 4).toFixed(1)} ${ly.toFixed(1)}H${(lx - 6).toFixed(1)}" stroke="${c.pal.subtle}" stroke-width="1"/><text x="${lx.toFixed(1)}" y="${(ly + 6 * c.ty.k('label')).toFixed(1)}" font-size="${c.ty.v('label', nameFs)}" font-weight="600" fill="${c.pal.ink}"><tspan fill="${c.pal.subtle}" font-weight="400">${String(i + 1).padStart(2, '0')}  </tspan>${esc(label(p.id))}</text>`
         })() +
         `</g>`
       tops.push(corners.map(([x, y]) => pl.P(x, y)))

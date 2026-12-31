@@ -133,7 +133,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
   const tabs = TABS.filter((t) => t.id !== 'compare' || (project.designs ?? []).length > 0)
   const tab = tabs.find((t) => t.id === tabId) ?? tabs[1]
   /** 탭에 든 도판 */
-  const tabDefs = (t: (typeof TABS)[number]) => ORDERED_PANELS.filter((p) => (t.id === 'core' ? core.includes(p.id) : t.groups.includes(p.group)))
+  const tabDefs = (t: (typeof TABS)[number]) => ORDERED_PANELS.filter((p) => (t.id === 'core' ? core.includes(p.id) && visibleIds.includes(p.id) : t.groups.includes(p.group)))
   const scroller = useRef<HTMLDivElement>(null)
   const pageTop = useRef<HTMLDivElement>(null)
   const goTab = (id: string) => {
@@ -963,7 +963,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
                 const n = drawIn(t).length
                 return (
                   <button key={t.id} type="button" role="tab" aria-selected={tab.id === t.id} className={tab.id === t.id ? 'on' : ''} title={n ? `그려야 할 도판 ${n}장` : undefined} onClick={() => goTab(t.id)}>
-                    {t.id === 'core' ? `${t.label} ${core.length}장` : t.label}
+                    {t.id === 'core' ? `${t.label} ${tabDefs(t).length}장` : t.label}
                     {n > 0 && <span className="dot-warn" role="img" aria-label={`그려야 할 도판 ${n}장`} />}
                   </button>
                 )
