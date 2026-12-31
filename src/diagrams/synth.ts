@@ -144,8 +144,8 @@ export function statementOf(state: SynthState): Statement | undefined {
 }
 
 /** 범례 그림 (손그림이면 범례도 같은 느낌으로 — 씨앗은 기호 이름) */
-export function legendGlyph(sym: SynthItem['sym'] & string, ink: string, sketch?: boolean): string {
-  const g = symGlyph(sym, ink)
+export function legendGlyph(sym: SynthItem['sym'] & string, ink: string, sketch?: boolean, paper?: string): string {
+  const g = paper ? symGlyph(sym, ink).replaceAll('"#ffffff"', `"${paper}"`) : symGlyph(sym, ink)
   return sketch ? sketchSvg(g, `범례:${sym}`, { amp: 0.4, overshoot: 1 }) : g
 }
 
@@ -207,15 +207,17 @@ function synthPanel(scale: SynthScale): PanelDef {
     // 범례: 색(방향 / 조건 먹색) → 기호 모양(먹색으로) → 굵기
     const used = TONE_ORDER.filter((t) => items.some((i) => i.tone === t))
     // 어두운 바탕에서는 먹색 대신 묶음의 글자색
-    const ink = c.pal.dark ? c.pal.ink : TONES.neutral.color
-    const legend: LegendItem[] = used.map((t) => ({ color: t === 'neutral' ? ink : TONES[t].color, label: t === 'neutral' ? '조건 (방향 없음, 먹색)' : TONES[t].label }))
+    const ink = c.pal.dark || c.pal.single ? c.pal.ink : TONES.neutral.color
+    const tones = c.pal.tones
+    const bg = c.pal.dark ? c.pal.paper : undefined
+    const legend: LegendItem[] = used.map((t) => ({ color: t === 'neutral' ? ink : (tones?.[t] ?? TONES[t].color), label: t === 'neutral' ? '조건 (방향 없음, 먹색)' : TONES[t].label }))
     const syms = new Set(items.map(symOf))
-    for (const sym of SYM_ORDER) if (syms.has(sym) && sym !== 'note' && sym !== 'card') legend.push({ color: ink, label: SYMS[sym].label, glyph: legendGlyph(sym, ink, sketch) })
+    for (const sym of SYM_ORDER) if (syms.has(sym) && sym !== 'note' && sym !== 'card') legend.push({ color: ink, label: SYMS[sym].label, glyph: legendGlyph(sym, ink, sketch, bg) })
     const weights = new Set(items.filter((i) => SYMS[symOf(i)].weighted).map((i) => i.weight ?? 2))
     if (weights.size > 1) legend.push({ color: ink, label: '굵기 = 중요도 (주·부·작은 것)', glyph: weightGlyph(ink) })
     const ids = new Set(items.map((i) => i.id))
     if (findings.some((f) => f.items?.some((id) => ids.has(id))))
-      legend.push({ color: ink, label: '번호 = 핵심 발견', glyph: `<circle cx="13" cy="9" r="7.5" fill="#ffffff" stroke="${ink}" stroke-width="1.5"/><text x="13" y="12.6" font-size="10" font-weight="700" text-anchor="middle" fill="${ink}">1</text>` })
+      legend.push({ color: ink, label: '번호 = 핵심 발견', glyph: `<circle cx="13" cy="9" r="7.5" fill="${bg ?? '#ffffff'}" stroke="${ink}" stroke-width="1.5"/><text x="13" y="12.6" font-size="10" font-weight="700" text-anchor="middle" fill="${ink}">1</text>` })
     const nCand = items.filter((i) => i.from).length
     const hasCond = used.includes('neutral')
     const hasDir = used.some((t) => t !== 'neutral')
@@ -223,7 +225,7 @@ function synthPanel(scale: SynthScale): PanelDef {
     const judged = items.filter(needsEvidence)
     const nEv = { total: judged.length, linked: judged.filter((i) => hasEvidence(evidenceOf(i, s.cards))).length }
     return {
-      layers: [...base, { id: '종합_기호', svg: synthItemsSvg(items, c.f, s.cards, null, false, ink, c.ty, { sketch, findings }) }],
+      layers: [...base, { id: '종합_기호', svg: synthItemsSvg(items, c.f, s.cards, null, false, ink, c.ty, { sketch, findings, tones, paper: bg }) }],
       legendTitle: hasCond && hasDir ? '먹색 = 대지의 조건 · 색 = 설계 방향' : hasDir ? '색 = 설계 방향' : '먹색 = 대지의 조건',
       legend,
       summary: summaryOf(items, s.cards, c.panelLabel),

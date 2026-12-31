@@ -1,32 +1,20 @@
-// 도판 색: 묶음 고르기 + 테마색으로 만들기 + 색 직접 고치기 + 도판별 덮어쓰기 (14-A, 2026-11-12 사용자 결정).
-// 보드 전체에 한 묶음(또는 테마색 조합)을 쓰고, 고친 색은 전체(settings.colors) 또는 도판 하나(settings.panelStyles[id])에 저장한다.
+// 도판 색: 색 조합 하나로 (2026-12-31 사용자 요청 — 테마색+포인트색 · 단색 · 여러 색 · 단계색 고르기를 하나로 합침).
+// 조합 = 한 색/여러 색 + 주색 + 포인트색 + 바탕 (diagrams/colorMix.ts). 견본을 누르면 바로 쓰고, 거기서 색만 바꿔 이어서 다듬는다.
+// 보드 전체에 한 조합을 쓰고, 고친 색은 전체(settings.colors) 또는 도판 하나(settings.panelStyles[id])에 저장한다.
 
-import { RotateCcw } from 'lucide-react'
+import { ArrowLeftRight, Copy, RotateCcw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { EDIT_FIELDS, EDIT_LISTS, LEGACY_GROUPS, PALETTE_GROUPS, PALETTES, RAMP_LABEL, boardBase, isLegacy, paletteFor, paletteOf, withRamp, type Palette } from '../diagrams/palette'
+import { combosFor, dropRamp, isOldChoice, keepRamp, mixOf, mixPalette, mixToTheme, presetOf, sameMix, suggestPoints, TONES, type Mix } from '../diagrams/colorMix'
+import { EDIT_FIELDS, EDIT_LISTS, paletteCodes, paletteFor, type Palette } from '../diagrams/palette'
 import { ORDERED_PANELS } from '../diagrams/panels'
 import { panelLabel } from '../diagrams/render'
-import { THEME_PAIRS, TONE_LABEL, themePalette } from '../diagrams/themePalette'
-import type { DiagramSettings, PaletteEdit, PaletteId, PanelStyle, RampId, ThemeSpec } from '../model/types'
+import { deNormal } from '../diagrams/themePalette'
+import type { DiagramSettings, PaletteEdit, PanelStyle } from '../model/types'
+import { PaletteMap } from './PaletteMap'
 
 interface Props {
   settings: DiagramSettings
   setSettings: (patch: Partial<DiagramSettings>) => void
-}
-
-/** 새로 만들 때의 첫 조합: 앱 화면과 같은 '먹 + 레드라인' */
-const DEFAULT_THEME: ThemeSpec = { color: THEME_PAIRS[0].color, point: THEME_PAIRS[0].point, harmony: 'complement', tone: 'light', variant: 0 }
-
-/** 묶음 단추에 보이는 색 띠: 바탕 · 바탕 건물 · 단계 · 범주 · 강조 */
-function Strip({ pal, wide = false }: { pal: Palette; wide?: boolean }) {
-  const cs = wide ? [pal.paper, pal.base, ...pal.seq, pal.cat[0], pal.cat[1], pal.cat[2], pal.cat[3], pal.cat[4], pal.cat[5], pal.div[0], pal.div[4], pal.accent] : [pal.paper, pal.base, pal.seq[1], pal.seq[3], pal.cat[3], pal.cat[0], pal.accent]
-  return (
-    <span className={`pal-strip${wide ? ' wide' : ''}`} aria-hidden="true">
-      {cs.map((c, i) => (
-        <i key={i} style={{ background: c }} />
-      ))}
-    </span>
-  )
 }
 
 function isEmptyEdit(e: PaletteEdit | undefined): boolean {
@@ -34,28 +22,35 @@ function isEmptyEdit(e: PaletteEdit | undefined): boolean {
   return !Object.entries(e).some(([, v]) => (Array.isArray(v) ? v.some(Boolean) : !!v))
 }
 
-const sameTheme = (a: ThemeSpec | undefined, b: ThemeSpec) =>
-  !!a && a.color.toLowerCase() === b.color.toLowerCase() && (a.point ?? '').toLowerCase() === (b.point ?? '').toLowerCase() && a.tone === b.tone && (!!a.point || (a.harmony === b.harmony && a.variant === b.variant))
-
-/** 예전 방식(포인트색 없음)으로 저장된 테마는 포인트색을 채워 새 방식 초안으로 */
-const asDraft = (t: ThemeSpec | undefined): ThemeSpec => (t ? { ...t, point: t.point ?? DEFAULT_THEME.point } : DEFAULT_THEME)
-
 /** 색 칸 하나: 바꾸는 동안은 화면에만, 손을 떼고 잠시 뒤 저장 (도판을 너무 자주 다시 그리지 않게) */
 function ColorInput({ value, edited, label, onCommit, onReset }: { value: string; edited: boolean; label: string; onCommit: (v: string) => void; onReset: () => void }) {
   const [draft, setDraft] = useState(value)
   const timer = useRef<number | null>(null)
-  useEffect(() => setDraft(value), [value])
-  useEffect(() => () => void (timer.current && window.clearTimeout(timer.current)), [])
+  // 저장할 때는 늘 마지막 화면의 값 위에 — 기다리는 동안 다른 칸이 바뀌었어도 되돌리지 않게
+  const commit = useRef(onCommit)
+  commit.current = onCommit
+  const cancel = () => {
+    if (timer.current) window.clearTimeout(timer.current)
+    timer.current = null
+  }
+  useEffect(() => {
+    cancel()
+    setDraft(value)
+  }, [value])
+  useEffect(() => cancel, [])
   const change = (v: string) => {
     setDraft(v)
-    if (timer.current) window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => onCommit(v), 450)
+    cancel()
+    timer.current = window.setTimeout(() => commit.current(v), 450)
   }
   return (
     <span className={`color-input${edited ? ' edited' : ''}`}>
       <input type="color" value={draft} aria-label={label} title={`${label} ${draft}`} onChange={(e) => change(e.target.value)} />
       {edited && (
-        <button type="button" className="link-btn" aria-label={`${label} 묶음 색으로`} title="묶음 색으로" onClick={onReset}>
+        <button type="button" className="link-btn" aria-label={`${label} 조합 색으로`} title="조합 색으로" onClick={() => {
+          cancel()
+          onReset()
+        }}>
           <RotateCcw aria-hidden="true" />
         </button>
       )}
@@ -63,47 +58,52 @@ function ColorInput({ value, edited, label, onCommit, onReset }: { value: string
   )
 }
 
-function Mini<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
-  return (
-    <div className="segmented small" role="radiogroup" aria-label={label}>
-      {options.map(([v, l]) => (
-        <button key={v} type="button" role="radio" aria-checked={value === v} className={value === v ? 'on' : ''} onClick={() => onChange(v)}>
-          {l}
-        </button>
-      ))}
-    </div>
-  )
+/** 조합의 이름: 견본에 있으면 그 이름, 예전 묶음이면 묶음 이름, 직접 만든 것은 색 코드 */
+function nameOf(pal: Palette, s: Pick<PanelStyle, 'palette' | 'theme'>): string {
+  const m = mixOf(s, pal)
+  const hit = !isOldChoice(s) && combosFor(m.one).find((c) => sameMix(c.mix, m))
+  return hit ? hit.name : s.theme ? `${m.color} + ${m.point}` : pal.label
 }
 
 export default function StylePanel({ settings, setSettings }: Props) {
   const [target, setTarget] = useState<string>('all')
   const styles = settings.panelStyles ?? {}
   const ps: PanelStyle | undefined = target === 'all' ? undefined : styles[target]
-  const ownPalette = target !== 'all' && !!(ps?.palette || ps?.theme)
-  const ramp = settings.ramp ?? 'auto'
-  const boardOnly = { palette: settings.palette, colors: settings.colors, theme: settings.theme, ramp }
+  const ownColors = target !== 'all' && !!(ps?.palette || ps?.theme)
+  const [copied, setCopied] = useState(false)
+  const oldRamp = !!settings.ramp && settings.ramp !== 'auto'
 
-  // 지금 고치는 대상의 '고치기 전' 묶음과 고친 값 (따로 고른 단계색은 고치기 전 묶음에 들어감)
-  const basePal: Palette =
-    target === 'all'
-      ? withRamp(boardBase(settings), ramp)
-      : ps?.theme
-        ? withRamp(themePalette(ps.theme), ramp)
-        : ps?.palette
-          ? withRamp(paletteOf(ps.palette), ramp)
-          : paletteFor(boardOnly)
+  // 지금 고치는 대상이 고른 것 (도판이 따로 고르지 않았으면 보드 전체의 것)
+  const board = { palette: settings.palette, theme: settings.theme, ramp: settings.ramp }
+  const choice = ownColors ? { palette: ps?.palette, theme: ps?.theme, ramp: ps?.ramp ?? settings.ramp } : board
+  // '고치기 전' 색: 고친 색 칸의 표시와 되돌리기에 씀
+  const basePal = ownColors ? paletteFor({ ...settings, panelStyles: { [target]: { ...ps, colors: undefined } } }, target) : paletteFor(target === 'all' ? { ...settings, colors: undefined } : settings)
   const edit: PaletteEdit = (target === 'all' ? settings.colors : ps?.colors) ?? {}
-  const eff = target === 'all' ? paletteFor(boardOnly) : paletteFor(settings, target)
-  const currentTheme = target === 'all' ? settings.theme : ps?.theme
+  const eff = target === 'all' ? paletteFor(settings) : paletteFor(settings, target)
+  const old = isOldChoice(choice)
+  // '대지 강조'만 따로 고쳐 둔 것이 있으면 그것이 곧 포인트색
+  const savedMix = mixOf(choice, basePal)
+  const accent = edit.accent ?? (ownColors ? undefined : settings.colors?.accent)
+  const saved = accent ? { ...savedMix, point: accent } : savedMix
 
-  // 테마색 초안 (고칠 곳을 바꾸면 그곳의 테마로)
-  const [draft, setDraft] = useState<ThemeSpec>(() => asDraft(currentTheme))
-  useEffect(() => {
-    setDraft((d) => (currentTheme ? asDraft(currentTheme) : d))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target])
-  const draftPal = themePalette(draft)
-  const draftInUse = sameTheme(currentTheme, draft)
+  // 색 칸을 끄는 동안은 미리보기만, 손을 떼고 잠시 뒤 저장
+  const [live, setLive] = useState<Mix | null>(null)
+  const timer = useRef<number | null>(null)
+  // 조합이나 고칠 곳이 바뀌면 아래 색 칸들을 새로 만들어, 끌다 만 값이 뒤늦게 저장되지 않게
+  const [epoch, setEpoch] = useState(0)
+  const mix = live ?? saved
+  const shown = live ? mixPalette(live) : eff
+  const cancelLive = () => {
+    if (timer.current) window.clearTimeout(timer.current)
+    timer.current = null
+    setLive(null)
+    setEpoch((n) => n + 1)
+  }
+
+  // 예전 방식으로 고른 색은 이 화면을 여는 동안 기억해 두어, 다른 조합을 눌러 봐도 되돌아갈 수 있게
+  const keep = useRef<Record<string, { pal: Palette; patch: Partial<DiagramSettings> | PanelStyle }>>({})
+  if (old && !keep.current[target] && (target === 'all' || ownColors)) keep.current[target] = { pal: eff, patch: target === 'all' ? { ...board, colors: settings.colors } : keepRamp(ps!, settings.ramp) }
+  const kept = keep.current[target]
 
   const savePanel = (next: PanelStyle | undefined) => {
     const all = { ...styles }
@@ -116,40 +116,65 @@ export default function StylePanel({ settings, setSettings }: Props) {
     if (target === 'all') setSettings({ colors: clean })
     else savePanel({ ...ps, colors: clean })
   }
-  const setOne = (key: (typeof EDIT_FIELDS)[number]['key'], v: string | undefined) => saveEdit({ ...edit, [key]: v && v.toLowerCase() !== basePal[key].toLowerCase() ? v : undefined })
+  const setOne = (key: (typeof EDIT_FIELDS)[number]['key'], v: string | undefined) => saveEdit({ ...edit, [key]: v && (basePal.single || v.toLowerCase() !== basePal[key].toLowerCase()) ? v : undefined })
   const setList = (key: 'seq' | 'cat' | 'div', i: number, v: string | undefined) => {
     const list = [...(edit[key] ?? Array(basePal[key].length).fill(''))]
-    list[i] = v && v.toLowerCase() !== basePal[key][i].toLowerCase() ? v : ''
+    // 한 색은 단계색을 고치면 나머지가 다시 만들어지므로, 원래 색과 같아도 고친 값으로 남김
+    list[i] = v && (basePal.single || v.toLowerCase() !== basePal[key][i].toLowerCase()) ? v : ''
     saveEdit({ ...edit, [key]: list.some(Boolean) ? list : undefined })
   }
 
-  const pickPalette = (id: PaletteId) => {
+  /** 조합 쓰기. 포인트색만 바꾸면 하나하나 고친 색은 남기고, 그 밖에는 비움(다른 조합 위에 얹으면 어색함) */
+  const apply = (m: Mix) => {
+    cancelLive()
+    const id = presetOf(m)
+    const onlyPoint = !old && sameMix({ ...m, point: saved.point }, saved)
+    const left = onlyPoint ? { ...edit, accent: undefined } : {}
+    const colors = isEmptyEdit(left) ? undefined : left
     if (target === 'all') {
-      // 묶음을 바꾸면 전체에서 고친 색·테마색은 비움 (다른 묶음 위에 얹으면 어색함)
-      setSettings({ palette: id, theme: undefined, colors: undefined })
-    } else savePanel(id === settings.palette && !settings.theme && isEmptyEdit(ps?.colors) ? undefined : { palette: id })
+      const patch: Partial<DiagramSettings> = { ...(id ? { palette: id, theme: undefined } : { theme: mixToTheme(m) }), colors }
+      if (oldRamp) {
+        patch.ramp = 'auto'
+        if (settings.panelStyles) patch.panelStyles = Object.fromEntries(Object.entries(styles).map(([k, v]) => [k, keepRamp(v, settings.ramp)]))
+      }
+      return setSettings(patch)
+    }
+    const boardMix = mixOf(board, paletteFor(board))
+    const boardPoint = settings.colors?.accent ?? boardMix.point
+    // 전체 색을 물려받는 도판에서 포인트색만 바꾸면 그것만 따로 (전체에서 고친 나머지 색은 계속 따라감)
+    if (onlyPoint && !ownColors) return savePanel({ colors: { ...edit, accent: m.point.toLowerCase() === boardPoint.toLowerCase() ? undefined : m.point } })
+    // 전체와 똑같아지는 때만 따로 정한 것을 지움
+    if (!isOldChoice(board) && isEmptyEdit(settings.colors) && !colors && sameMix(m, boardMix)) return savePanel(undefined)
+    // 보드 전체에 예전 단계색이 있으면 묶음 이름만으로는 그 색에 덮이므로 조합으로 남김
+    savePanel(id && !oldRamp ? { palette: id, colors } : { theme: mixToTheme(m), colors })
   }
-  const useTheme = () => {
-    if (target === 'all') setSettings({ theme: { ...draft }, colors: undefined })
-    else savePanel({ theme: { ...draft } })
+  // 끌던 색은 늘 마지막 화면의 설정 위에 저장. 판을 닫으면 기다리지 않고 바로 저장
+  const applyNow = useRef(apply)
+  applyNow.current = apply
+  const liveNow = useRef(live)
+  liveNow.current = live
+  useEffect(
+    () => () => {
+      if (timer.current) window.clearTimeout(timer.current)
+      if (timer.current && liveNow.current) applyNow.current(liveNow.current)
+      timer.current = null
+    },
+    [],
+  )
+  const goTo = (id: string) => {
+    if (live) apply(live)
+    else cancelLive()
+    setTarget(id)
   }
+  const drag = (m: Mix) => {
+    if (timer.current) window.clearTimeout(timer.current)
+    setLive(m)
+    timer.current = window.setTimeout(() => applyNow.current(m), 450)
+  }
+
   const overridden = Object.keys(styles).filter((id) => ORDERED_PANELS.some((p) => p.id === id))
   const editedCount = EDIT_FIELDS.filter((f) => !!edit[f.key]).length + EDIT_LISTS.reduce((n, l) => n + (edit[l.key]?.filter(Boolean).length ?? 0), 0)
-  const activeId: PaletteId | null = target === 'all' ? (settings.theme ? 'theme' : settings.palette) : ps?.theme ? 'theme' : (ps?.palette ?? null)
-  const legacyOn = !!activeId && activeId !== 'theme' && isLegacy(activeId)
-  // 단계색 표본은 지금 보드 바탕(묶음·테마색)에 맞춰 보임
-  const rampBase = boardBase(settings)
-  const pickRamp = (r: RampId) => {
-    // 단계색을 바꾸면 전체에서 고친 단계색은 비움 (새 띠 위에 예전 칸이 섞이지 않게)
-    const c = settings.colors
-    setSettings({ ramp: r, colors: c?.seq ? (isEmptyEdit({ ...c, seq: undefined }) ? undefined : { ...c, seq: undefined }) : c })
-  }
-  const palButton = (p: Palette) => (
-    <button key={p.id} type="button" role="radio" aria-checked={activeId === p.id} className={`pal-btn${activeId === p.id ? ' on' : ''}`} onClick={() => pickPalette(p.id)}>
-      <Strip pal={withRamp(p, ramp)} />
-      <span>{p.label}</span>
-    </button>
-  )
+  const points = suggestPoints(mix)
 
   return (
     <section className="block style-panel" aria-label="도판 색">
@@ -157,7 +182,10 @@ export default function StylePanel({ settings, setSettings }: Props) {
         <h3>도판 색</h3>
         <label className="style-target">
           <span className="label">고칠 곳</span>
-          <select value={target} onChange={(e) => setTarget(e.target.value)}>
+          <select
+            value={target}
+            onChange={(e) => goTo(e.target.value)}
+          >
             <option value="all">보드 전체 (모든 도판)</option>
             {ORDERED_PANELS.map((p) => (
               <option key={p.id} value={p.id}>
@@ -169,110 +197,118 @@ export default function StylePanel({ settings, setSettings }: Props) {
         </label>
       </div>
       {target !== 'all' && (
-        <p className="muted small">
-          이 도판만 다른 색으로 만듭니다. 묶음을 고르지 않으면 보드 전체 색 위에 아래에서 고친 색만 얹습니다.{' '}
+        <p className="muted small mix-note">
+          이 도판만 다른 색으로 만듭니다.{' '}
           {ps && (
-            <button type="button" className="link-btn" onClick={() => savePanel(undefined)}>
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => {
+                cancelLive()
+                savePanel(undefined)
+              }}
+            >
               전체 색으로 되돌리기
             </button>
           )}
         </p>
       )}
 
-      <div className="pal-groups">
-        {target !== 'all' && (
-          <div className="pal-group">
-            <span className="pal-group-label">이 도판</span>
-            <button type="button" role="radio" aria-checked={!ownPalette} className={`pal-btn${!ownPalette ? ' on' : ''}`} onClick={() => savePanel(isEmptyEdit(ps?.colors) ? undefined : { colors: ps?.colors })}>
-              <Strip pal={paletteFor(boardOnly)} />
-              <span>전체와 같은 묶음</span>
-            </button>
-          </div>
-        )}
-        {PALETTE_GROUPS.map((g) => (
-          <div key={g} className="pal-group" role="radiogroup" aria-label={`${g} 묶음`}>
-            <span className="pal-group-label">묶음</span>
-            {PALETTES.filter((p) => p.group === g).map(palButton)}
-          </div>
+      <PaletteMap pal={shown} wide />
+
+      <div className="segmented mix-mode" role="radiogroup" aria-label="색 쓰는 방식">
+        {([true, false] as const).map((one) => (
+          <button key={String(one)} type="button" role="radio" aria-checked={mix.one === one} className={mix.one === one ? 'on' : ''} onClick={() => mix.one !== one && apply({ ...mix, one })}>
+            {one ? '한 색으로' : '여러 색'}
+          </button>
         ))}
-        {target === 'all' && (
-          <div className="pal-group" role="radiogroup" aria-label="단계색">
-            <span className="pal-group-label">단계색</span>
-            {(Object.keys(RAMP_LABEL) as RampId[]).map((r) => {
-              const seq = withRamp(rampBase, r).seq
-              return (
-                <button key={r} type="button" role="radio" aria-checked={ramp === r} className={`pal-btn${ramp === r ? ' on' : ''}`} onClick={() => pickRamp(r)} title={r === 'auto' ? '묶음에 딸린 단계색' : undefined}>
-                  <span className="pal-strip ramp" aria-hidden="true">
-                    {seq.map((c, i) => (
-                      <i key={i} style={{ background: c }} />
-                    ))}
-                  </span>
-                  <span>{RAMP_LABEL[r]}</span>
-                </button>
-              )
-            })}
-            <span className="muted small pal-note">층수·연대·밀도처럼 약함 → 강함을 칠하는 색. 묶음을 바꿔도 그대로입니다{rampBase.kind === 'mono' ? ' (흑백 묶음은 명도로만 구분해 단계색을 쓰지 않음)' : ''}.</span>
-          </div>
+      </div>
+      <p className="muted small mix-note">{mix.one ? '모든 도판을 주색의 농담과 회색으로 그리고, 대지만 포인트색입니다.' : '용도·업종은 여러 색으로 가르고, 층수·밀도 같은 단계는 주색으로 칠합니다.'}</p>
+
+      <div className="mix-grid" role="group" aria-label="색 조합">
+        {kept && (
+          <button type="button" aria-pressed={old && !live} className={`mix-card${old && !live ? ' on' : ''}`} onClick={() => {
+            cancelLive()
+            if (target === 'all') setSettings({ theme: undefined, colors: undefined, ramp: undefined, ...(kept.patch as Partial<DiagramSettings>), ...(settings.panelStyles ? { panelStyles: Object.fromEntries(Object.entries(styles).map(([k, v]) => [k, dropRamp(v, (kept.patch as Partial<DiagramSettings>).ramp)])) } : {}) })
+            else savePanel(dropRamp(kept.patch as PanelStyle, settings.ramp))
+          }}>
+            <PaletteMap pal={kept.pal} />
+            <span>쓰던 색</span>
+          </button>
         )}
-        <details className="pal-legacy" open={legacyOn || undefined}>
-          <summary className="small">예전 묶음 (2026-11 판 {PALETTES.filter((p) => LEGACY_GROUPS.includes(p.group)).length}개){legacyOn ? ' — 쓰는 중' : ''}</summary>
-          {LEGACY_GROUPS.map((g) => (
-            <div key={g} className="pal-group" role="radiogroup" aria-label={`${g} 묶음`}>
-              <span className="pal-group-label">{g}</span>
-              {PALETTES.filter((p) => p.group === g).map(palButton)}
-            </div>
-          ))}
-        </details>
-        <div className={`theme-maker${activeId === 'theme' ? ' on' : ''}`} aria-label="테마색 + 포인트색으로 만들기">
-          <span className="pal-group-label">테마색 + 포인트색</span>
-          <div className="theme-pairs" role="group" aria-label="추천 짝">
-            {THEME_PAIRS.map((p) => {
-              const on = draft.color.toLowerCase() === p.color && (draft.point ?? '').toLowerCase() === p.point
-              return (
-                <button key={p.name} type="button" aria-pressed={on} className={`theme-pair${on ? ' on' : ''}`} onClick={() => setDraft({ ...draft, color: p.color, point: p.point })} title={`테마색 ${p.color} · 포인트색 ${p.point}`}>
-                  <span className="theme-pair-swatch" aria-hidden="true">
-                    <i style={{ background: p.color }} />
-                    <i style={{ background: p.point }} />
-                  </span>
-                  {p.name}
-                </button>
-              )
-            })}
-          </div>
-          <div className="theme-row">
-            <label className="theme-color">
-              <input type="color" value={draft.color} aria-label="테마색" onChange={(e) => setDraft({ ...draft, color: e.target.value })} />
-              <span className="small">테마색</span>
-              <code className="small">{draft.color}</code>
-            </label>
-            <label className="theme-color">
-              <input type="color" value={draft.point ?? DEFAULT_THEME.point} aria-label="포인트색" onChange={(e) => setDraft({ ...draft, point: e.target.value })} />
-              <span className="small">포인트색</span>
-              <code className="small">{draft.point}</code>
-            </label>
-            <Mini label="바탕" value={draft.tone} options={Object.entries(TONE_LABEL) as [ThemeSpec['tone'], string][]} onChange={(v) => setDraft({ ...draft, tone: v })} />
-            <span className="theme-preview">
-              <Strip pal={draftPal} wide />
-            </span>
-            <button type="button" className={`btn small${draftInUse ? '' : ' primary'}`} disabled={draftInUse} onClick={useTheme}>
-              {draftInUse ? '쓰는 중' : target === 'all' ? '이 조합을 보드 전체에' : '이 조합을 이 도판에'}
+        {!(old && !live) && !combosFor(mix.one).some((c) => sameMix(c.mix, mix)) && (
+          <button type="button" aria-pressed className="mix-card on" onClick={() => live && apply(live)}>
+            <PaletteMap pal={shown} />
+            <span>내 색</span>
+          </button>
+        )}
+        {combosFor(mix.one).map((c) => {
+          const on = !(old && !live) && sameMix(c.mix, mix)
+          return (
+            <button key={c.name} type="button" aria-pressed={on} className={`mix-card${on ? ' on' : ''}`} onClick={() => apply(c.mix)}>
+              <PaletteMap pal={mixPalette(c.mix)} />
+              <span>{c.name}</span>
             </button>
+          )
+        })}
+      </div>
+
+      <div className="mix-make" role="group" aria-label="내 색으로 바꾸기">
+        <div className="mix-row">
+          <label className="mix-color">
+            <input type="color" value={mix.color} onChange={(e) => drag({ ...mix, color: e.target.value })} />
+            <span className="small">주색</span>
+          </label>
+          <button type="button" className="btn small" aria-label="주색과 포인트색 맞바꾸기" title="맞바꾸기" onClick={() => apply({ ...mix, color: mix.point, point: mix.color })}>
+            <ArrowLeftRight aria-hidden="true" />
+          </button>
+          <label className="mix-color">
+            <input type="color" value={mix.point} onChange={(e) => drag({ ...mix, point: e.target.value })} />
+            <span className="small">포인트색</span>
+          </label>
+        </div>
+        <div className="mix-row">
+          <span className="small muted mix-label">어울리는 포인트색</span>
+          {points.map((c) => (
+            <button key={c} type="button" className="mix-dot" style={{ background: c }} aria-label={`포인트색 ${c}`} title={c} onClick={() => apply({ ...mix, point: c })} />
+          ))}
+        </div>
+        <div className="mix-row">
+          <span className="small muted mix-label">바탕</span>
+          <div className="segmented small" role="radiogroup" aria-label="바탕">
+            {TONES.map(([v, l]) => (
+              <button key={v} type="button" role="radio" aria-checked={mix.tone === v} className={mix.tone === v ? 'on' : ''} onClick={() => mix.tone !== v && apply({ ...mix, tone: v })}>
+                {l}
+              </button>
+            ))}
           </div>
         </div>
-        <p className="muted small theme-note">
-          <strong>테마색</strong>은 단계색(옅음 → 진함)과 바탕·글자의 옅은 기운을, <strong>포인트색</strong>은 대지 강조와 양쪽 단계색의 뜨거운 쪽(더위·빠름)을 맡습니다.
-          범주색은 칸의 뜻(노랑·주황·빨강·파랑·청록·보라·회색·갈색)을 지키며 두 색에 맞추고, 이웃한 색이 색약으로도 구분되게 밝기를 조정합니다. 추천 짝은 밝게·파스텔·어둡게에서
-          이 검사를 모두 통과한 조합입니다. 물·녹지는 파랑·초록을 유지하고, 만든 뒤 아래 '색 직접 고치기'로 더 다듬을 수 있습니다.
-        </p>
+        {mix.one && [shown.seq[2], shown.seq[3]].some((c) => deNormal(shown.accent, c) < 11) && <p className="small mix-note">포인트색이 주색과 비슷해 대지가 덜 눈에 띕니다. 위의 어울리는 색을 눌러 보세요.</p>}
       </div>
+
+      <p className="small pal-copy">
+        <button
+          type="button"
+          className="btn small"
+          onClick={() => {
+            void navigator.clipboard.writeText(paletteCodes(shown)).then(() => {
+              setCopied(true)
+              window.setTimeout(() => setCopied(false), 2000)
+            })
+          }}
+        >
+          <Copy aria-hidden="true" /> {copied ? '복사했습니다' : '패널용 색 코드 복사'}
+        </button>
+      </p>
 
       <details className="color-edit" open={editedCount > 0 || undefined}>
         <summary className="small">
-          색 직접 고치기{editedCount ? ` (고친 색 ${editedCount}개)` : ''} — {target === 'all' ? '보드 전체' : panelLabel(target)}
+          색 하나하나 고치기{editedCount ? ` (고친 색 ${editedCount}개)` : ''} — {target === 'all' ? '보드 전체' : panelLabel(target)}
         </summary>
-        <div className="color-rows">
+        <div className="color-rows" key={`${target}-${epoch}`}>
           <div className="color-row">
-            {EDIT_FIELDS.map((f) => (
+            {/* 대지 강조는 위의 포인트색이 맡음 */}
+            {EDIT_FIELDS.filter((f) => f.key !== 'accent' || edit.accent).map((f) => (
               <label key={f.key} className="color-cell">
                 <ColorInput value={eff[f.key]} edited={!!edit[f.key]} label={f.label} onCommit={(v) => setOne(f.key, v)} onReset={() => setOne(f.key, undefined)} />
                 <span className="small">{f.label}</span>
@@ -292,12 +328,16 @@ export default function StylePanel({ settings, setSettings }: Props) {
             </div>
           ))}
           <p className="muted small">
-            원칙: 도판 하나에 주제색 한 계열, 모르는 값은 '미상' 회색, 강조색은 대지 하나. 용도지역은 관례 색(주거 노랑·상업 빨강·공업 보라·녹지 초록)을 지킵니다.
+            원칙: 도판 하나에 주제색 한 계열, 모르는 값은 '미상' 회색, 강조색은 대지 하나. 용도지역은 관례 색(주거 노랑·상업 빨강·공업 보라·녹지 초록)을 지키고, 단색일 때만 그 색의 농담으로 칠합니다.
+            {eff.single && ' 단색에서는 바탕·글자·단계색·대지 강조를 고치면 나머지 색도 거기서 다시 만들어집니다.'}
             {editedCount > 0 && (
               <>
                 {' '}
-                <button type="button" className="link-btn" onClick={() => saveEdit({})}>
-                  고친 색 모두 묶음 색으로
+                <button type="button" className="link-btn" onClick={() => {
+                  cancelLive()
+                  saveEdit({})
+                }}>
+                  고친 색 모두 조합 색으로
                 </button>
               </>
             )}
@@ -311,9 +351,9 @@ export default function StylePanel({ settings, setSettings }: Props) {
           {overridden.map((id, i) => (
             <span key={id}>
               {i > 0 && ', '}
-              <button type="button" className="link-btn" onClick={() => setTarget(id)}>
+              <button type="button" className="link-btn" onClick={() => goTo(id)}>
                 {panelLabel(id)}
-                {styles[id]?.theme ? ` (테마색 ${styles[id]!.theme!.color})` : styles[id]?.palette ? ` (${paletteOf(styles[id]!.palette).label})` : ' (색 고침)'}
+                {styles[id]?.theme || styles[id]?.palette ? ` (${nameOf(paletteFor(settings, id), styles[id]!)})` : ' (색 고침)'}
               </button>
             </span>
           ))}

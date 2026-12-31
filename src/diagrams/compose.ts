@@ -132,7 +132,7 @@ export function statementSvg(st: Statement, x: number, y0: number, w: number, fs
       const need = lines.length * fs * 1.35 + ev.length * fs * 1.15
       if (y + need > maxY) break
       parts.push(
-        `<circle cx="${r1(x + rr)}" cy="${r1(y - fs * 0.36)}" r="${r1(rr)}" fill="#ffffff" stroke="${pal.ink}" stroke-width="${r1(fs * 0.12)}"/><text x="${r1(x + rr)}" y="${r1(y - fs * 0.36 + fs * 0.34)}" font-size="${r1(fs * 0.92)}" font-weight="700" text-anchor="middle" fill="${pal.ink}">${f.n}</text>`,
+        `<circle cx="${r1(x + rr)}" cy="${r1(y - fs * 0.36)}" r="${r1(rr)}" fill="${pal.dark ? pal.paper : '#ffffff'}" stroke="${pal.ink}" stroke-width="${r1(fs * 0.12)}"/><text x="${r1(x + rr)}" y="${r1(y - fs * 0.36 + fs * 0.34)}" font-size="${r1(fs * 0.92)}" font-weight="700" text-anchor="middle" fill="${pal.ink}">${f.n}</text>`,
       )
       lines.forEach((l, i) => parts.push(`<text x="${r1(tx)}" y="${r1(y + i * fs * 1.35)}" font-size="${r1(fs)}" fill="${pal.ink}">${esc(l)}</text>`))
       y += lines.length * fs * 1.35

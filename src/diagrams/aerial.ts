@@ -2,6 +2,7 @@
 
 import { tileUrl } from '../sources/vworld'
 import { MAP_CX, MAP_CY, MAP_R, type Frame } from './frame'
+import { ramp, type Palette } from './palette'
 
 const SCALE = 2 // 도판 1배 픽셀당 2픽셀로 받아 선명하게
 
@@ -42,7 +43,24 @@ export interface AerialImage {
   failed: number
 }
 
-export async function aerialImage(frame: Frame, vworldKey: string): Promise<AerialImage | null> {
+/** 단색 묶음의 항공사진 색: 사진의 어두움 → 밝음을 이 색 띠로 (두 톤 인쇄처럼) */
+export function aerialTones(pal: Palette): string[] {
+  const dark = pal.dark ? [pal.paper, ...pal.seq.slice(0, 4)] : [pal.ink, pal.seq[4], pal.seq[3], pal.seq[2], pal.seq[1], pal.seq[0], pal.paper]
+  return ramp(dark, 256)
+}
+
+/** 픽셀(RGBA)을 밝기에 따라 색 띠로 바꿈 */
+export function toneMap(px: Uint8ClampedArray, tones: string[]): void {
+  const lut = tones.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)))
+  for (let i = 0; i < px.length; i += 4) {
+    const v = lut[Math.round(((0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 255) * (lut.length - 1))]
+    px[i] = v[0]
+    px[i + 1] = v[1]
+    px[i + 2] = v[2]
+  }
+}
+
+export async function aerialImage(frame: Frame, vworldKey: string, tones?: string[]): Promise<AerialImage | null> {
   if (!vworldKey.trim()) return null
   const size = MAP_R * 2 * SCALE
   const mpp = (frame.R * 2) / size
@@ -79,6 +97,11 @@ export async function aerialImage(frame: Frame, vworldKey: string): Promise<Aeri
     }
   const results = await Promise.all(jobs)
   try {
+    if (tones) {
+      const im = g.getImageData(0, 0, size, size)
+      toneMap(im.data, tones)
+      g.putImageData(im, 0, 0)
+    }
     return {
       href: canvas.toDataURL('image/jpeg', 0.86),
       x: left,

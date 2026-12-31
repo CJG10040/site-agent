@@ -253,7 +253,11 @@ function midOf(px: P[]): P {
 
 /** 그리는 동안의 글자 단계 배율 (synthItemsSvg가 정함 — 동기라 섞이지 않음) */
 let TY: TypeScale = UNIT_TYPE
-const halo = () => `paint-order="stroke" stroke="#ffffff" stroke-width="${TY.v('label', 4.5)}" stroke-linejoin="round"`
+/** 방향색 (단색 묶음이면 그 색에서) — synthItemsSvg 한 번 동안 */
+/** 기호의 흰 속·글자 테두리 (어두운 바탕이면 그 바탕색 — 밝은 글자가 흰 칸에 묻히지 않게) */
+let BG = '#ffffff'
+let TC: Partial<Record<SynthTone, string>> | undefined
+const halo = () => `paint-order="stroke" stroke="${BG}" stroke-width="${TY.v('label', 4.5)}" stroke-linejoin="round"`
 
 /** 이미 놓은 기호 글의 자리 (synthItemsSvg 한 번 동안) — 글끼리 겹치지 않게 비켜 놓음 (2026-12-13 사용자 지적) */
 type Box = [number, number, number, number]
@@ -345,7 +349,7 @@ function cardBadge(x: number, y: number, id: string, color: string): { svg: stri
   const k = TY.k('note')
   const w = textWidth(id, 14 * k) + 14 * k
   return {
-    svg: `<rect x="${f1(x - w / 2)}" y="${f1(y - 13 * k)}" width="${f1(w)}" height="${TY.v('note', 26)}" rx="3" fill="#ffffff" stroke="${color}" stroke-width="2"/><text x="${f1(x)}" y="${f1(y + 5 * k)}" font-size="${TY.v('note', 14)}" font-weight="600" text-anchor="middle" fill="${color}">${esc(id)}</text>`,
+    svg: `<rect x="${f1(x - w / 2)}" y="${f1(y - 13 * k)}" width="${f1(w)}" height="${TY.v('note', 26)}" rx="3" fill="${BG}" stroke="${color}" stroke-width="2"/><text x="${f1(x)}" y="${f1(y + 5 * k)}" font-size="${TY.v('note', 14)}" font-weight="600" text-anchor="middle" fill="${color}">${esc(id)}</text>`,
     w,
   }
 }
@@ -368,7 +372,7 @@ function dashOf(it: SynthItem, W: number): string {
 
 function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel: boolean, hit: boolean, ink: string): string {
   const sym = symOf(it)
-  const color = it.tone === 'neutral' ? ink : (TONES[it.tone]?.color ?? ink)
+  const color = it.tone === 'neutral' ? ink : (TC?.[it.tone] ?? TONES[it.tone]?.color ?? ink)
   const W = wOf(it)
   const px = clean(it.pts.map(([lo, la]) => f.pt(lo, la)))
   const def = SYMS[sym]
@@ -404,7 +408,7 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
       }
       return (
         pre +
-        `<path d="${pathD(poly, true)}" fill="#ffffff" fill-opacity="0.8" stroke="${color}" stroke-width="${f1(2.6 * Math.sqrt(W))}" stroke-linejoin="round"/>` +
+        `<path d="${pathD(poly, true)}" fill="${BG}" fill-opacity="0.8" stroke="${color}" stroke-width="${f1(2.6 * Math.sqrt(W))}" stroke-linejoin="round"/>` +
         lab(sw / 2 + 12)
       )
     }
@@ -416,7 +420,7 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
       const bd = pathD(body)
       return (
         pre +
-        `<path d="${bd}" fill="none" stroke="#ffffff" stroke-width="${f1(10.5 * W)}" ${dash}/>` +
+        `<path d="${bd}" fill="none" stroke="${BG}" stroke-width="${f1(10.5 * W)}" ${dash}/>` +
         `<path d="${bd}" fill="none" stroke="${color}" stroke-width="${f1(7 * W)}" ${dash}/>` +
         headAt(...tail(), size) +
         (it.both ? headAt(...head0(), size) : '') +
@@ -440,7 +444,7 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
       const wd = pathD(wav)
       return (
         pre +
-        `<path d="${wd}" fill="none" stroke="#ffffff" stroke-width="${f1(7 * W)}" stroke-opacity="0.85" stroke-linecap="round" stroke-linejoin="round"/>` +
+        `<path d="${wd}" fill="none" stroke="${BG}" stroke-width="${f1(7 * W)}" stroke-opacity="0.85" stroke-linecap="round" stroke-linejoin="round"/>` +
         `<path d="${wd}" fill="none" stroke="${color}" stroke-width="${f1(3.4 * W)}" stroke-linecap="round" stroke-linejoin="round"/>` +
         headAt(...tail(), size) +
         lab(amp + 12)
@@ -458,7 +462,7 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
       }
       return (
         pre +
-        `<path d="${d}" fill="none" stroke="#ffffff" stroke-width="${f1(7.5 * W)}" stroke-opacity="0.85" stroke-linecap="round" stroke-linejoin="round"/>` +
+        `<path d="${d}" fill="none" stroke="${BG}" stroke-width="${f1(7.5 * W)}" stroke-opacity="0.85" stroke-linecap="round" stroke-linejoin="round"/>` +
         `<path d="${segsD(ticks)}" fill="none" stroke="${color}" stroke-width="${f1(2.2 * W)}"/>` +
         `<path d="${d}" fill="none" stroke="${color}" stroke-width="${f1(3.6 * W)}" stroke-linecap="round" stroke-linejoin="round"/>` +
         lab(14 * W + 6)
@@ -468,7 +472,7 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
     if (sym === 'frontage') {
       return (
         pre +
-        `<path d="${d}" fill="none" stroke="#ffffff" stroke-width="${f1(15 * W)}" stroke-opacity="0.85" stroke-linecap="round" stroke-linejoin="round"/>` +
+        `<path d="${d}" fill="none" stroke="${BG}" stroke-width="${f1(15 * W)}" stroke-opacity="0.85" stroke-linecap="round" stroke-linejoin="round"/>` +
         `<path d="${d}" fill="none" stroke="${color}" stroke-width="${f1(9 * W)}" stroke-opacity="0.92" stroke-linecap="round" stroke-linejoin="round"/>` +
         lab(9 * W + 8)
       )
@@ -478,7 +482,7 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
       const dash = `stroke-dasharray="${f1(24 * W)} ${f1(8 * W)} ${f1(5 * W)} ${f1(8 * W)}"`
       return (
         pre +
-        `<path d="${d}" fill="none" stroke="#ffffff" stroke-width="${f1(7.5 * W)}" stroke-opacity="0.85" stroke-linejoin="round" ${dash}/>` +
+        `<path d="${d}" fill="none" stroke="${BG}" stroke-width="${f1(7.5 * W)}" stroke-opacity="0.85" stroke-linejoin="round" ${dash}/>` +
         `<path d="${d}" fill="none" stroke="${color}" stroke-width="${f1(3.6 * W)}" stroke-linejoin="round" ${dash}/>` +
         lab(12)
       )
@@ -492,7 +496,7 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
       return (
         (hit ? `<path data-ui="hit" d="${pathD(poly, true)}" fill="#000000" fill-opacity="0"/>` : '') +
         pre +
-        `<path d="${pathD(poly, true)}" fill="#ffffff" fill-opacity="0.55" stroke="none"/>` +
+        `<path d="${pathD(poly, true)}" fill="${BG}" fill-opacity="0.55" stroke="none"/>` +
         `<path d="${pathD(poly, true)}" fill="${color}" fill-opacity="0.08" stroke="none"/>` +
         `<path d="${segsD(hatch(poly, Math.max(5, Math.min(9, wpx * 0.6))))}" fill="none" stroke="${color}" stroke-width="1.3" stroke-opacity="0.8"/>` +
         `<path d="${pathD(left)}${pathD(right)}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round"/>` +
@@ -510,11 +514,11 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
           const a = (k * Math.PI) / 4
           rays += `M${f1(x + Math.cos(a) * (r + 3))} ${f1(y + Math.sin(a) * (r + 3))}L${f1(x + Math.cos(a) * (r + 7.5))} ${f1(y + Math.sin(a) * (r + 7.5))}`
         }
-        return `<path d="${rays}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round"/><circle cx="${f1(x)}" cy="${f1(y)}" r="${r}" fill="#ffffff" stroke="${color}" stroke-width="2.4"/>`
+        return `<path d="${rays}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round"/><circle cx="${f1(x)}" cy="${f1(y)}" r="${r}" fill="${BG}" stroke="${color}" stroke-width="2.4"/>`
       }
       return (
         pre +
-        `<path d="${d}" fill="none" stroke="#ffffff" stroke-width="${f1(8 * W)}" stroke-opacity="0.8" ${dots}/>` +
+        `<path d="${d}" fill="none" stroke="${BG}" stroke-width="${f1(8 * W)}" stroke-opacity="0.8" ${dots}/>` +
         `<path d="${d}" fill="none" stroke="${color}" stroke-width="${f1(5 * W)}" ${dots}/>` +
         sunAt(px[0]) +
         sunAt(px[px.length - 1]) +
@@ -528,7 +532,7 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
     const size = 18 * Math.pow(W, 0.7)
     return (
       pre +
-      `<path d="${d}" fill="none" stroke="#ffffff" stroke-width="${f1((sel ? 11 : 9) * W)}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.8"${dash}/>` +
+      `<path d="${d}" fill="none" stroke="${BG}" stroke-width="${f1((sel ? 11 : 9) * W)}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.8"${dash}/>` +
       `<path d="${d}" fill="none" stroke="${color}" stroke-width="${f1((sel ? 7 : 5) * W)}" stroke-linecap="round" stroke-linejoin="round"${dash}/>` +
       (arrow ? headAt(...tail(), size) + (it.both ? headAt(...head0(), size) : '') : '') +
       lab(12)
@@ -561,9 +565,9 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
         .join('')
       return (
         pre +
-        `<path d="${arcs}" fill="none" stroke="#ffffff" stroke-width="${f1(7 * W)}" stroke-opacity="0.85" stroke-linecap="round"/>` +
+        `<path d="${arcs}" fill="none" stroke="${BG}" stroke-width="${f1(7 * W)}" stroke-opacity="0.85" stroke-linecap="round"/>` +
         `<path d="${arcs}" fill="none" stroke="${color}" stroke-width="${f1(3.4 * W)}" stroke-linecap="round"/>` +
-        `<circle cx="${f1(S[0])}" cy="${f1(S[1])}" r="${f1(6 * Math.sqrt(W))}" fill="${color}" stroke="#ffffff" stroke-width="2"/>` +
+        `<circle cx="${f1(S[0])}" cy="${f1(S[1])}" r="${f1(6 * Math.sqrt(W))}" fill="${color}" stroke="${BG}" stroke-width="2"/>` +
         labEnd
       )
     }
@@ -581,7 +585,7 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
         `<path d="${wedge}" fill="${color}" fill-opacity="0.1"/>` +
         `<path d="M${f1(a[0])} ${f1(a[1])}L${f1(S[0])} ${f1(S[1])}L${f1(b[0])} ${f1(b[1])}" fill="none" stroke="${color}" stroke-width="${f1(2.4 * W)}" stroke-dasharray="9 6" stroke-linejoin="round"/>` +
         `<path d="${arc}" fill="none" stroke="${color}" stroke-width="${f1(2.4 * W)}"/>` +
-        `<circle cx="${f1(S[0])}" cy="${f1(S[1])}" r="7" fill="${color}" stroke="#ffffff" stroke-width="2.5"/>` +
+        `<circle cx="${f1(S[0])}" cy="${f1(S[1])}" r="7" fill="${color}" stroke="${BG}" stroke-width="2.5"/>` +
         labEnd
       )
     }
@@ -599,8 +603,8 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
     return (
       (hit ? hitPath(hd) : '') +
       (sel ? selPath(hd, color) : '') +
-      `<path d="${pathD(bar)}" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/><path d="${pathD(bar)}" stroke="${color}" stroke-width="3.5" stroke-linecap="round"/>` +
-      `<polygon points="${tri.map(([x, y]) => `${f1(x)},${f1(y)}`).join(' ')}" fill="${color}" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>` +
+      `<path d="${pathD(bar)}" stroke="${BG}" stroke-width="7" stroke-linecap="round"/><path d="${pathD(bar)}" stroke="${color}" stroke-width="3.5" stroke-linecap="round"/>` +
+      `<polygon points="${tri.map(([x, y]) => `${f1(x)},${f1(y)}`).join(' ')}" fill="${color}" stroke="${BG}" stroke-width="2" stroke-linejoin="round"/>` +
       label(B[0] - u[0] * 14, B[1] - u[1] * 14 + 5, it.label, color, 15, 'middle')
     )
   }
@@ -632,14 +636,14 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
     const [x, y] = px[0]
     const shape =
       sym === 'star'
-        ? `<polygon points="${star(x, y, 15)}" fill="${color}" stroke="#ffffff" stroke-width="2"/>`
+        ? `<polygon points="${star(x, y, 15)}" fill="${color}" stroke="${BG}" stroke-width="2"/>`
         : sym === 'bolt'
-          ? `<polygon points="${bolt(x, y, 17)}" fill="${color}" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>`
+          ? `<polygon points="${bolt(x, y, 17)}" fill="${color}" stroke="${BG}" stroke-width="2" stroke-linejoin="round"/>`
           : sym === 'landmark'
-            ? `<polygon points="${f1(x)},${f1(y - 18)} ${f1(x + 15.5)},${f1(y + 9)} ${f1(x - 15.5)},${f1(y + 9)}" fill="${color}" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round"/>`
+            ? `<polygon points="${f1(x)},${f1(y - 18)} ${f1(x + 15.5)},${f1(y + 9)} ${f1(x - 15.5)},${f1(y + 9)}" fill="${color}" stroke="${BG}" stroke-width="2.5" stroke-linejoin="round"/>`
             : sym === 'node'
-              ? `<circle cx="${f1(x)}" cy="${f1(y)}" r="13" fill="#ffffff" stroke="${color}" stroke-width="3.5"/><circle cx="${f1(x)}" cy="${f1(y)}" r="5.5" fill="${color}"/>`
-              : `<circle cx="${f1(x)}" cy="${f1(y)}" r="10" fill="${color}" stroke="#ffffff" stroke-width="2.5"/>`
+              ? `<circle cx="${f1(x)}" cy="${f1(y)}" r="13" fill="${BG}" stroke="${color}" stroke-width="3.5"/><circle cx="${f1(x)}" cy="${f1(y)}" r="5.5" fill="${color}"/>`
+              : `<circle cx="${f1(x)}" cy="${f1(y)}" r="10" fill="${color}" stroke="${BG}" stroke-width="2.5"/>`
     return (
       (hit ? `<circle data-ui="hit" cx="${f1(x)}" cy="${f1(y)}" r="22" fill="#000000" fill-opacity="0"/>` : '') +
       (sel ? `<circle data-ui="sel" cx="${f1(x)}" cy="${f1(y)}" r="22" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="4 3"/>` : '') +
@@ -657,7 +661,7 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
     return (
       (sel ? `<rect data-ui="sel" x="${f1(x - badge.w / 2 - 5)}" y="${f1(y - 18)}" width="${f1(badge.w + 10)}" height="36" rx="6" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="4 3"/>` : '') +
       badge.svg +
-      label(x + badge.w / 2 + 6, y + 5, text, mix('#000000', color, 0.8), 15, 'start')
+      label(x + badge.w / 2 + 6, y + 5, text, mix(BG === '#ffffff' ? '#000000' : '#ffffff', color, 0.8), 15, 'start')
     )
   }
 
@@ -678,8 +682,8 @@ function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel
     }
     return (
       leader +
-      `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(w)}" height="${h}" rx="4" fill="#ffffff" fill-opacity="0.94" stroke="${color}" stroke-width="${sel ? 3.5 : 2}"/>` +
-      lines.map((l, i) => `<text x="${f1(x + 9 * k)}" y="${f1(y + 22 * k + i * 19 * k)}" font-size="${TY.v('note', 15)}" fill="${mix('#000000', color, 0.75)}">${esc(l)}</text>`).join('')
+      `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(w)}" height="${h}" rx="4" fill="${BG}" fill-opacity="0.94" stroke="${color}" stroke-width="${sel ? 3.5 : 2}"/>` +
+      lines.map((l, i) => `<text x="${f1(x + 9 * k)}" y="${f1(y + 22 * k + i * 19 * k)}" font-size="${TY.v('note', 15)}" fill="${mix(BG === '#ffffff' ? '#000000' : '#ffffff', color, 0.75)}">${esc(l)}</text>`).join('')
     )
   }
   return ''
@@ -694,6 +698,10 @@ export interface SynthDrawOpts {
   sketch?: boolean
   /** 핵심 발견 — 이은 기호 옆에 발견 번호 */
   findings?: SynthFinding[]
+  /** 방향색 (단색 묶음) — 없으면 TONES */
+  tones?: Partial<Record<SynthTone, string>>
+  /** 어두운 바탕의 종이색 */
+  paper?: string
 }
 
 /** 기호들 (편집 화면과 완성 도판이 함께 씀) — 기호마다 data-id */
@@ -709,6 +717,10 @@ export function synthItemsSvg(
   opts: SynthDrawOpts = {},
 ): string {
   const prev = TY
+  const prevTc = TC
+  TC = opts.tones
+  const prevBg = BG
+  BG = opts.paper ?? '#ffffff'
   const prevPlaced = PLACED
   TY = ty
   PLACED = []
@@ -716,6 +728,8 @@ export function synthItemsSvg(
     return itemsSvg(items, f, cards, selectedId, hit, ink, opts) + findingMarks(items, opts.findings ?? [], f, ink)
   } finally {
     TY = prev
+    TC = prevTc
+    BG = prevBg
     PLACED = prevPlaced
   }
 }
@@ -784,7 +798,7 @@ function findingMarks(items: SynthItem[], findings: SynthFinding[], f: Frame, in
     const [x0, y0] = geo === 'point' || geo === 'card' || geo === 'note' || geo === 'vector' ? [a[0] - 24, a[1] - 24] : [a[0], a[1] - 18]
     nums.forEach((n, j) => {
       const x = x0 + (j - (nums.length - 1) / 2) * (r * 2 + 3)
-      out += `<g data-finding="${n}"><circle cx="${f1(x)}" cy="${f1(y0)}" r="${f1(r)}" fill="#ffffff" stroke="${ink}" stroke-width="2"/><text x="${f1(x)}" y="${f1(y0 + 4.6 * k)}" font-size="${TY.v('note', 14)}" font-weight="700" text-anchor="middle" fill="${ink}">${n}</text></g>`
+      out += `<g data-finding="${n}"><circle cx="${f1(x)}" cy="${f1(y0)}" r="${f1(r)}" fill="${BG}" stroke="${ink}" stroke-width="2"/><text x="${f1(x)}" y="${f1(y0 + 4.6 * k)}" font-size="${TY.v('note', 14)}" font-weight="700" text-anchor="middle" fill="${ink}">${n}</text></g>`
     })
   }
   return out ? `<g id="발견_번호">${out}</g>` : ''
@@ -800,7 +814,7 @@ export function symGlyph(sym: SynthSym, c: string): string {
     case 'arrow':
       return `<path d="M2 9H17" stroke="${c}" stroke-width="2.6" stroke-linecap="round"/><polygon points="25,9 16,4.5 16,13.5" fill="${c}"/>`
     case 'car':
-      return `<polygon points="1.5,6 15,6 15,2.5 24.5,9 15,15.5 15,12 1.5,12" fill="#ffffff" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/>`
+      return `<polygon points="1.5,6 15,6 15,2.5 24.5,9 15,15.5 15,12 1.5,12" fill="${BG}" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/>`
     case 'walk':
       return `<path d="M3 9H15" stroke="${c}" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="0.1 4.8"/><polygon points="25,9 17,4.5 17,13.5" fill="${c}"/>`
     case 'wind':
@@ -808,7 +822,7 @@ export function symGlyph(sym: SynthSym, c: string): string {
     case 'noise':
       return `<circle cx="4" cy="9" r="2.4" fill="${c}"/><path d="M9.5 5a5 5 0 0 1 0 8M14 2.5a8.5 8.5 0 0 1 0 13M19 0.8a11 11 0 0 1 0 16.4" fill="none" stroke="${c}" stroke-width="1.7" stroke-linecap="round"/>`
     case 'sun':
-      return `<path d="M5 13Q13 1 21 13" fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="0.1 3.6"/><circle cx="4" cy="13.5" r="2.6" fill="#ffffff" stroke="${c}" stroke-width="1.4"/><circle cx="22" cy="13.5" r="2.6" fill="#ffffff" stroke="${c}" stroke-width="1.4"/>`
+      return `<path d="M5 13Q13 1 21 13" fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="0.1 3.6"/><circle cx="4" cy="13.5" r="2.6" fill="${BG}" stroke="${c}" stroke-width="1.4"/><circle cx="22" cy="13.5" r="2.6" fill="${BG}" stroke="${c}" stroke-width="1.4"/>`
     case 'view':
       return `<path d="M3 9L24 2.5A22 22 0 0 1 24 15.5Z" fill="${c}" fill-opacity="0.14"/><path d="M24 2.5L3 9L24 15.5" fill="none" stroke="${c}" stroke-width="1.4" stroke-dasharray="3 2"/><path d="M24 2.5A22 22 0 0 1 24 15.5" fill="none" stroke="${c}" stroke-width="1.5"/><circle cx="3.5" cy="9" r="2.6" fill="${c}"/>`
     case 'entry':
@@ -832,7 +846,7 @@ export function symGlyph(sym: SynthSym, c: string): string {
     case 'landmark':
       return `<polygon points="13,1.5 21,15.5 5,15.5" fill="${c}"/>`
     case 'node':
-      return `<circle cx="13" cy="9" r="6.8" fill="#ffffff" stroke="${c}" stroke-width="2"/><circle cx="13" cy="9" r="2.8" fill="${c}"/>`
+      return `<circle cx="13" cy="9" r="6.8" fill="${BG}" stroke="${c}" stroke-width="2"/><circle cx="13" cy="9" r="2.8" fill="${c}"/>`
     case 'zone':
       return `<rect x="2" y="2.5" width="22" height="13" fill="${c}" fill-opacity="0.14" stroke="${c}" stroke-width="1.6" stroke-dasharray="4 2.5"/>`
     case 'bubble':
@@ -840,9 +854,9 @@ export function symGlyph(sym: SynthSym, c: string): string {
     case 'keepout':
       return `<path d="M2 9.5l7-7M2 15.5l13-13M8 15.5l13-13M14 15.5l10-10M20 15.5l4-4" stroke="${c}" stroke-width="0.9"/><rect x="2" y="2.5" width="22" height="13" fill="none" stroke="${c}" stroke-width="1.5"/>`
     case 'note':
-      return `<rect x="2" y="2.5" width="22" height="13" rx="2" fill="#ffffff" stroke="${c}" stroke-width="1.4"/><path d="M5.5 7H20M5.5 11H15" stroke="${c}" stroke-width="1.2"/>`
+      return `<rect x="2" y="2.5" width="22" height="13" rx="2" fill="${BG}" stroke="${c}" stroke-width="1.4"/><path d="M5.5 7H20M5.5 11H15" stroke="${c}" stroke-width="1.2"/>`
     case 'card':
-      return `<rect x="1.5" y="3" width="23" height="12" rx="2" fill="#ffffff" stroke="${c}" stroke-width="1.6"/><path d="M7 9H19" stroke="${c}" stroke-width="1.6"/>`
+      return `<rect x="1.5" y="3" width="23" height="12" rx="2" fill="${BG}" stroke="${c}" stroke-width="1.6"/><path d="M7 9H19" stroke="${c}" stroke-width="1.6"/>`
   }
 }
 

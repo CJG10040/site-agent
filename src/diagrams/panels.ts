@@ -12,7 +12,8 @@ import { contourInterval, contourLines, siteRangeText, SLOPE_BINS, surveyNote, t
 import { jimokName } from '../model/codes'
 import type { DiagramSettings } from '../model/types'
 import { ALL_LAYERS } from '../sources/vworldLayers'
-import { aerialImage } from './aerial'
+import { contrast } from './themePalette'
+import { aerialImage, aerialTones } from './aerial'
 import { basisItem, routesNote, storeBasis } from './basis'
 import { esc, type BasisGroup, type LegendItem, type PanelLayer, type PanelOutput } from './compose'
 import { bldHeight, bldSourceText, HEIGHT_GRADE_LABEL, type Bld, type DiagramData, type HeightGrade, type Pt } from './data'
@@ -468,7 +469,12 @@ const ASPECT_FLAT = 3
 const ASPECT_LABELS = ['북', '북동', '동', '남동', '남', '남서', '서', '북서']
 
 /** 8방위 색 — 북(차가움) → 남(뜨거움), 볕과 맞춤. 동쪽 반은 옅게 해서 동·서를 가름 */
-function aspectColors(pal: Palette): string[] {
+export function aspectColors(pal: Palette): string[] {
+  // 단색: 볕이 적은 북쪽(옅음)에서 남쪽(진함)으로 여덟 칸이 모두 다른 밝기
+  if (pal.single) {
+    const s = steps(pal, 8)
+    return [0, 1, 3, 5, 7, 6, 4, 2].map((i) => s[i])
+  }
   const div = pal.kind === 'mono' ? monoShades(pal, 5) : pal.div
   const sun = [0, 1, 2, 3, 4, 3, 2, 1]
   return sun.map((s, i) => (i > 0 && i < 4 ? mix(div[s], pal.paper, 0.4) : div[s]))
@@ -553,7 +559,7 @@ export const PANELS: PanelDef[] = [
     group: '위치',
     needs: '브이월드 인증키가 있어야 그려집니다.',
     render: async (c) => {
-      const img = await aerialImage(c.f, c.vworldKey)
+      const img = await aerialImage(c.f, c.vworldKey, c.pal.single ? aerialTones(c.pal) : undefined)
       if (!img) return { layers: [], legend: [], summary: [], caption: '배경 © 브이월드 위성영상(국토교통부)', empty: '항공사진을 받지 못했습니다' }
       return {
         layers: [{ id: '항공사진', svg: `<image href="${img.href}" x="${img.x}" y="${img.y}" width="${img.size}" height="${img.size}" preserveAspectRatio="none"/>` }],
@@ -957,14 +963,14 @@ export const PANELS: PanelDef[] = [
     group: '주변 현황',
     needs: "공간정보에서 '주변 건물'을 수집하세요.",
     three: (c) => {
-      const hot = themeColor(c.pal, { default: '#2f6fd6', cvd: '#0072b2', mono: '#2a2a2a' }, c.pal.cat[3])
+      const hot = themeColor(c.pal, { default: '#2f6fd6', cvd: '#0072b2', mono: '#2a2a2a' }, c.pal.single ? c.pal.seq[4] : c.pal.cat[3])
       return { massColor: (b) => (b.floors === null ? mix(c.pal.paper, c.pal.unknown, 0.5) : b.floors >= c.st.highFloors ? hot : mix(c.pal.paper, c.pal.base, 0.9)) }
     },
     render: (c) => {
       const th = c.st.highFloors
       const bs = c.d.buildings
       if (!bs.length) return { layers: [], legend: [], summary: [], caption: '', empty: '건물 자료가 없습니다' }
-      const hot = themeColor(c.pal, { default: '#2f6fd6', cvd: '#0072b2', mono: '#2a2a2a' }, c.pal.cat[3])
+      const hot = themeColor(c.pal, { default: '#2f6fd6', cvd: '#0072b2', mono: '#2a2a2a' }, c.pal.single ? c.pal.seq[4] : c.pal.cat[3])
       const styles = { hi: { fill: hot, label: `${th}층 이상` }, lo: { fill: c.pal.base, label: `${th}층 미만` }, unknown: { fill: mix(c.pal.paper, c.pal.unknown, 0.5), label: '미상' } }
       const keyOf = (b: Bld) => (b.floors === null ? 'unknown' : b.floors >= th ? 'hi' : 'lo')
       const inside = bs.filter((b) => inRadius(c, b.geom))
@@ -991,14 +997,14 @@ export const PANELS: PanelDef[] = [
     group: '주변 현황',
     needs: "공간정보에서 '주변 건물'을 수집하세요.",
     three: (c) => {
-      const hot = themeColor(c.pal, { default: '#d9822b', cvd: '#e69f00', mono: '#4a4a4a' }, c.pal.cat[1])
+      const hot = themeColor(c.pal, { default: '#d9822b', cvd: '#e69f00', mono: '#4a4a4a' }, c.pal.single ? c.pal.seq[2] : c.pal.cat[1])
       return { massColor: (b) => (b.floors === null ? mix(c.pal.paper, c.pal.unknown, 0.5) : b.floors <= c.st.lowFloors ? hot : mix(c.pal.paper, c.pal.base, 0.9)) }
     },
     render: (c) => {
       const th = c.st.lowFloors
       const bs = c.d.buildings
       if (!bs.length) return { layers: [], legend: [], summary: [], caption: '', empty: '건물 자료가 없습니다' }
-      const hot = themeColor(c.pal, { default: '#d9822b', cvd: '#e69f00', mono: '#4a4a4a' }, c.pal.cat[1])
+      const hot = themeColor(c.pal, { default: '#d9822b', cvd: '#e69f00', mono: '#4a4a4a' }, c.pal.single ? c.pal.seq[2] : c.pal.cat[1])
       const styles = { lo: { fill: hot, label: `${th}층 이하` }, hi: { fill: c.pal.base, label: `${th}층 초과` }, unknown: { fill: mix(c.pal.paper, c.pal.unknown, 0.5), label: '미상' } }
       const keyOf = (b: Bld) => (b.floors === null ? 'unknown' : b.floors <= th ? 'lo' : 'hi')
       const inside = bs.filter((b) => inRadius(c, b.geom) && b.floors !== null)
@@ -1449,13 +1455,13 @@ export const PANELS: PanelDef[] = [
       if (!os.length) return { layers: [baseBuildings(c)], legend: [], summary: [], caption: '', empty: '위치가 있는 현장 관찰이 없습니다' }
       const colors = {
         normal: c.pal.ink,
-        differ: c.pal.kind === 'mono' ? mix(c.pal.paper, c.pal.ink, 0.6) : c.pal.custom || !['default', 'cvd'].includes(c.pal.id) ? c.pal.cat[2] : '#d42a1e',
-        discovery: c.pal.kind === 'mono' ? mix(c.pal.paper, c.pal.ink, 0.4) : c.pal.custom || !['default', 'cvd'].includes(c.pal.id) ? c.pal.cat[4] : '#1d7770',
+        differ: c.pal.kind === 'mono' ? mix(c.pal.paper, c.pal.ink, 0.6) : c.pal.custom || c.pal.single || !['default', 'cvd'].includes(c.pal.id) ? c.pal.cat[2] : '#d42a1e',
+        discovery: c.pal.kind === 'mono' ? mix(c.pal.paper, c.pal.ink, 0.4) : c.pal.custom || c.pal.single || !['default', 'cvd'].includes(c.pal.id) ? c.pal.cat[4] : '#1d7770',
       }
       const marks = os
         .map((o) => {
           const [x, y] = c.f.pt(o.lon, o.lat)
-          return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${c.ty.v('note', 13)}" fill="${colors[o.kind as 'normal']}" stroke="${c.pal.paper}" stroke-width="2"/><text x="${x.toFixed(1)}" y="${(y + 5 * c.ty.k('note')).toFixed(1)}" font-size="${c.ty.v('note', 13)}" font-weight="600" text-anchor="middle" fill="${c.pal.paper}">${esc(o.label ?? '')}</text>`
+          return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${c.ty.v('note', 13)}" fill="${colors[o.kind as 'normal']}" stroke="${c.pal.paper}" stroke-width="2"/><text x="${x.toFixed(1)}" y="${(y + 5 * c.ty.k('note')).toFixed(1)}" font-size="${c.ty.v('note', 13)}" font-weight="600" text-anchor="middle" fill="${c.pal.single && contrast(colors[o.kind as 'normal'], c.pal.paper) < 3 ? c.pal.ink : c.pal.paper}">${esc(o.label ?? '')}</text>`
         })
         .join('')
       const far = Math.max(...os.map((o) => c.f.polar(o.lon, o.lat).d))

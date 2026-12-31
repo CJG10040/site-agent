@@ -26,8 +26,7 @@ export function changedSettings(s: DiagramSettings, has: HasData = { wind: true,
   const over = Object.keys(s.panelOver ?? {}).length
   return {
     color: pick([
-      [!!s.theme, '테마색'],
-      [!s.theme && s.palette !== D.palette, '묶음'],
+      [!!s.theme || s.palette !== D.palette, '색 조합'],
       [(s.ramp ?? 'auto') !== 'auto', '단계색'],
       [edited(s.colors), '직접 고친 색'],
       [styled > 0, `따로 정한 도판 ${styled}장`],

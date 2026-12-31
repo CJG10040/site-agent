@@ -397,7 +397,7 @@ export interface AddEdit {
 
 /** circle 원형 / square 사각형 / fill 칸 채움 + 분석 범위 점선·바깥 흐림 (2026-12-03 사용자 결정 — 고라니 도판처럼) */
 export type FrameShape = 'circle' | 'square' | 'fill'
-export type PaletteId = 'std' | 'vivid' | 'cream' | 'dark' | 'default' | 'cvd' | 'mono' | 'paperSage' | 'paperNavy' | 'pastelBloom' | 'pastelSky' | 'pastelMint' | 'concrete' | 'brick' | 'wood' | 'metal' | 'night' | 'navy' | 'vividRed' | 'vividTeal' | 'theme'
+export type PaletteId = 'oneCobalt' | 'oneRed' | 'oneTerra' | 'oneForest' | 'oneOchre' | 'oneSepia' | 'oneFog' | 'oneBlack' | 'oneBlueprint' | 'std' | 'vivid' | 'cream' | 'dark' | 'default' | 'cvd' | 'mono' | 'paperSage' | 'paperNavy' | 'pastelBloom' | 'pastelSky' | 'pastelMint' | 'concrete' | 'brick' | 'wood' | 'metal' | 'night' | 'navy' | 'vividRed' | 'vividTeal' | 'theme'
 /** 단계색 따로 고르기 (2026-12-03 사용자 결정 — 고라니처럼 묶음과 따로). auto = 묶음에 딸린 단계색 */
 export type RampId = 'auto' | 'warm' | 'cool' | 'green' | 'plum' | 'mono'
 export type SiteMark = 'outline' | 'fill' | 'dot'
@@ -436,10 +436,12 @@ export interface ThemeSpec {
   color: string
   /** 포인트색 #rrggbb (2026-11-20 '테마색 + 포인트색'). 있으면 새 방식, 없으면 예전 방식(조합·다른 조합)으로 짬 */
   point?: string
+  /** 색 조합 (2026-12-31, diagrams/colorMix.ts): true 한 색 — 모든 도판을 주색의 농담과 회색으로 / false 여러 색. 없으면 예전에 저장된 테마색(예전 계산 그대로) */
+  one?: boolean
   /** 범주색을 고르는 방식: 유사색 · 보색 · 세 색 */
   harmony: 'analog' | 'complement' | 'triad'
-  /** 바탕: 밝게 · 파스텔 · 어둡게 */
-  tone: 'light' | 'pastel' | 'dark'
+  /** 바탕: 흰색 · 미색 · 옅은 색 · 어둡게 */
+  tone: 'light' | 'paper' | 'pastel' | 'dark'
   /** '다른 조합'을 누른 횟수 (범주색 순서·강조색을 바꿈) */
   variant: number
 }
@@ -450,6 +452,8 @@ export interface PanelStyle {
   /** 테마색으로 만든 조합 (palette보다 먼저) */
   theme?: ThemeSpec
   colors?: PaletteEdit
+  /** 예전 단계색을 물려받던 도판: 보드 전체에서 그 단계색을 지운 뒤에도 그림이 그대로이게 남긴 것 */
+  ramp?: RampId
 }
 
 export interface DiagramSettings {

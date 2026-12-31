@@ -1,5 +1,6 @@
 // 생활 시설 아이콘: 색 원 위에 흰 그림 (앱에서 직접 그린 단순한 기호). 생활 영역 6묶음으로 색을 나눈다.
 
+import { iconColors } from './oneColor'
 import type { Palette } from './palette'
 
 export interface PoiGroup {
@@ -7,9 +8,11 @@ export interface PoiGroup {
   label: string
   codes: string[]
   color: string
+  /** 원 위 기호 색 (없으면 흰색) */
+  on?: string
 }
 
-const GROUPS: Omit<PoiGroup, 'color'>[] = [
+const GROUPS: Omit<PoiGroup, 'color' | 'on'>[] = [
   { id: 'transit', label: '교통', codes: ['SW8', 'PK6'] },
   { id: 'edu', label: '교육', codes: ['SC4', 'PS3', 'AC5'] },
   { id: 'health', label: '의료', codes: ['HP8', 'PM9'] },
@@ -24,6 +27,10 @@ const GROUP_COLORS: Record<string, string[]> = {
 }
 
 export function poiGroups(pal: Palette): PoiGroup[] {
+  if (pal.single) {
+    const { colors, on } = iconColors(pal)
+    return GROUPS.map((g, i) => ({ ...g, color: colors[i], on }))
+  }
   const cs = pal.custom || !GROUP_COLORS[pal.id] ? [pal.cat[3], pal.cat[0], pal.cat[2], pal.cat[4], pal.cat[5], pal.cat[6]] : GROUP_COLORS[pal.id]
   return GROUPS.map((g, i) => ({ ...g, color: cs[i] }))
 }
@@ -68,7 +75,7 @@ function glyph(code: string): string {
 }
 
 /** 색 원 + 흰 기호. r = 반지름(px) */
-export function iconSvg(code: string, x: number, y: number, r: number, color: string): string {
+export function iconSvg(code: string, x: number, y: number, r: number, color: string, on = '#ffffff'): string {
   const k = r / 9
-  return `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${k.toFixed(3)})" color="${color}"><circle r="9" fill="${color}" stroke="#ffffff" stroke-width="1.6"/>${glyph(code)}</g>`
+  return `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${k.toFixed(3)})" color="${color}"><circle r="9" fill="${color}" stroke="${on}" stroke-width="1.6"/>${on === '#ffffff' ? glyph(code) : glyph(code).replaceAll('#ffffff', on)}</g>`
 }

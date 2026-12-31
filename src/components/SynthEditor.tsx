@@ -106,9 +106,11 @@ export default function SynthEditor({ project, update, config }: Props) {
   const findings = state.findings ?? []
 
   // ── 바탕 그림 (기호 없이)
-  const synthPal = paletteFor(settings, 'synth')
-  const synthInk = synthPal.dark ? synthPal.ink : TONES.neutral.color
-  const baseKey = `${scale}|${state.base}|${R}|${settings.frame}|${paletteKey(settings, 'synth')}|${settings.background}|${project.collectedAt ?? ''}`
+  const synthPal = paletteFor(settings, panelDef.id)
+  const synthInk = synthPal.dark || synthPal.single ? synthPal.ink : TONES.neutral.color
+  /** 방향색 (단색 묶음이면 그 색에서) */
+  const toneOf = (t: SynthTone) => synthPal.tones?.[t] ?? TONES[t].color
+  const baseKey = `${scale}|${state.base}|${R}|${settings.frame}|${paletteKey(settings, panelDef.id)}|${settings.background}|${project.collectedAt ?? ''}`
   useEffect(() => {
     if (!data) return
     let alive = true
@@ -358,7 +360,7 @@ export default function SynthEditor({ project, update, config }: Props) {
                     role="radio"
                     aria-checked={on}
                     className={`tone-chip${on ? ' on' : ''}${t === 'neutral' ? ' cond' : ''}`}
-                    style={{ ['--tone' as string]: TONES[t].color }}
+                    style={{ ['--tone' as string]: toneOf(t) }}
                     onClick={() => {
                       setTone(t)
                       if (t !== 'neutral') lastDir.current = t
@@ -411,20 +413,20 @@ export default function SynthEditor({ project, update, config }: Props) {
                 onPointerUp={onUp}
                 onDoubleClick={() => multi && finishDraft()}
               >
-                <g dangerouslySetInnerHTML={{ __html: synthItemsSvg(items, frame, synth.cards, selectedId, true, synthInk, undefined, { sketch, findings }) }} />
-                {preview.length > 0 && <g className="synth-preview" opacity="0.55" pointerEvents="none" dangerouslySetInnerHTML={{ __html: synthItemsSvg(preview, frame, synth.cards, null, false, synthInk, undefined, { sketch }) }} />}
+                <g dangerouslySetInnerHTML={{ __html: synthItemsSvg(items, frame, synth.cards, selectedId, true, synthInk, undefined, { sketch, findings, tones: synthPal.tones, paper: synthPal.dark ? synthPal.paper : undefined }) }} />
+                {preview.length > 0 && <g className="synth-preview" opacity="0.55" pointerEvents="none" dangerouslySetInnerHTML={{ __html: synthItemsSvg(preview, frame, synth.cards, null, false, synthInk, undefined, { sketch, tones: synthPal.tones, paper: synthPal.dark ? synthPal.paper : undefined }) }} />}
                 {draftPx.length > 0 && (
                   <polyline
                     points={[...draftPx, ...(geo === 'area' && draftPx.length > 2 ? [draftPx[0]] : [])].map(([x, y]) => `${x},${y}`).join(' ')}
-                    fill={geo === 'area' ? TONES[tone].color : 'none'}
+                    fill={geo === 'area' ? toneOf(tone) : 'none'}
                     fillOpacity={0.12}
-                    stroke={TONES[tone].color}
+                    stroke={toneOf(tone)}
                     strokeWidth={4}
                     strokeDasharray="6 5"
                   />
                 )}
                 {draftPx.map(([x, y], i) => (
-                  <circle key={i} cx={x} cy={y} r={5} fill="#ffffff" stroke={TONES[tone].color} strokeWidth={2} />
+                  <circle key={i} cx={x} cy={y} r={5} fill="#ffffff" stroke={toneOf(tone)} strokeWidth={2} />
                 ))}
                 {selected &&
                   tool === 'select' &&
@@ -615,7 +617,7 @@ export default function SynthEditor({ project, update, config }: Props) {
                           setSelectedId(it.id)
                         }}
                       >
-                        <span className="synth-item-icon" style={{ color: TONES[it.tone].color }}>
+                        <span className="synth-item-icon" style={{ color: toneOf(it.tone) }}>
                           <SymIcon sym={sym} />
                         </span>
                         <span className="synth-item-no">{symNo(k)}</span>
@@ -639,7 +641,7 @@ export default function SynthEditor({ project, update, config }: Props) {
             <ul className="synth-cards">
               {cardsList.map((c) => (
                 <li key={c.id} className={placingCard === c.id ? 'on' : ''}>
-                  <span className="synth-card-dot" style={{ background: TONES[c.tone].color }} />
+                  <span className="synth-card-dot" style={{ background: toneOf(c.tone) }} />
                   <span className="synth-card-text">
                     <strong>{c.id}</strong> <span className="muted small">{CARD_TYPE_LABEL[c.type]}</span> {c.title}
                   </span>
