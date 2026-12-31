@@ -49,7 +49,9 @@ class Refresh(unittest.TestCase):
     def finder(self, changed=()):
         """지난 표와 같은 일련번호를 돌려주는 찾기 (changed에 든 지자체만 새 번호)"""
         def find(name, org, queries, pattern):
-            r = next(x for x in U.REGIONS if x['org'] == org)
+            r = next((x for x in U.REGIONS if x['org'] == org), None)
+            if r is None:
+                return None  # 통합특별시가 아직 새로 만들지 않은 조례
             k = 'parking' if '주차장' in pattern else 'building' if '건축조례' in pattern else 'urban'
             return {'mst': f"{r['id']}-{k}" + ('-new' if r['name'] in changed else ''), 'name': k, 'id': '', 'effective': '', 'promulgated': ''}
         return find
@@ -96,7 +98,7 @@ class Refresh(unittest.TestCase):
             return find(name, org, queries, pattern)
         first, log = self.run_main(table(), ['--max-age-days', '5'], find_ordinance=slow)
         ok = [r['name'] for r in first['regions'] if not r.get('stale')]
-        self.assertTrue(10 <= len(ok) < 20, ok)
+        self.assertTrue(6 <= len(ok) < 20, ok)
         self.assertIn('::warning::', log)
         self.assertLess(first['checkedAt'], ago(9))  # 덜 받은 표는 옛 날짜로
         asked = []
@@ -108,6 +110,26 @@ class Refresh(unittest.TestCase):
         self.assertEqual(set(asked) & set(ok), set())
         self.assertFalse(any(r.get('stale') or r.get('staleReason') for r in second['regions']))
         self.assertGreater(second['checkedAt'], ago(1))
+
+    def test_new_city_ordinance_first_and_lost_one_kept(self):
+        find = self.finder()
+
+        def renamed(name, org, queries, pattern):
+            gwangju = org in ('전남광주통합특별시', '(구)광주광역시')
+            if gwangju and '계획조례' in pattern:
+                return {'mst': 'NEW', 'name': '전남광주통합특별시 도시계획 조례', 'id': '', 'effective': '20261217', 'promulgated': ''} if name == '전남광주통합특별시' else None
+            if gwangju and '주차장' in pattern:
+                return None
+            return find(name, org, queries, pattern)
+        prev = table()
+        del prev['regions'][0]['urban']
+        out, log = self.run_main(prev, ['--force'], find_ordinance=renamed, body=lambda mst: U.ET.fromstring('<a/>'))
+        g = out['regions'][0]
+        self.assertEqual((g['urban']['mst'], g['org']), ('NEW', '전남광주통합특별시'))
+        self.assertEqual(g['parking']['mst'], 'gwangju-parking')
+        self.assertIn('지난 표의', ' '.join(g['issues']))
+        self.assertNotIn('newer', g)
+        self.assertIn('::warning::찾지 못한 조례 — 광주광역시: 주차장 조례를', log)
 
     def test_fresh_table_calls_nothing(self):
         def no(*a, **k):

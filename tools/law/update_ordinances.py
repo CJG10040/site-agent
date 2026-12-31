@@ -52,7 +52,9 @@ JEONBUK = ['전주시', '군산시', '익산시', '정읍시', '남원시', '김
 
 REGIONS = (
     [{'id': 'gwangju', 'name': '광주광역시', 'province': '전남광주통합특별시 (종전 광주광역시)', 'org': '(구)광주광역시',
-      'districts': ['동구', '서구', '남구', '북구', '광산구']}]
+      'districts': ['동구', '서구', '남구', '북구', '광산구'],
+      # 통합특별시가 새로 만든 조례를 먼저 찾음 — 2026-12-17 '전남광주통합특별시 도시계획 조례' 제정으로 옛 광주 조례가 사라져 건폐율·용적률이 비었음
+      'newer': {'name': '전남광주통합특별시', 'org': '전남광주통합특별시'}}]
     + [{'id': f'jn-{n}', 'name': n, 'province': '전남광주통합특별시 (종전 전라남도)', 'org': f'전남광주통합특별시 {n}'} for n in JEONNAM]
     + [{'id': f'jb-{n}', 'name': n, 'province': '전북특별자치도', 'org': f'전북특별자치도 {n}'} for n in JEONBUK]
 )
@@ -784,26 +786,49 @@ def law_articles(prev: dict | None = None) -> dict:
 
 # ───────────────────────── 지자체 하나 ─────────────────────────
 
-def region_entry(r: dict, prev: dict | None = None) -> dict:
-    n = r['name']
-    issues: list[str] = []
-    entry = {k: v for k, v in r.items() if k != 'org'}
-    entry['org'] = r['org']
-
-    base = re.escape(norm(n))
+# 조례 갈래마다 (찾을 말, 이름 꼴) — 앞에 지자체 이름이 붙음
+KINDS = {
     # 군은 '○○군 계획 조례'·'○○군 관리계획 조례'(장흥·무안)처럼 이름이 여러 꼴
-    urban = find_ordinance(n, r['org'], [f'{n} 도시계획 조례', f'{n} 계획 조례', f'{n} 군계획', f'{n} 도시 군계획', f'{n} 관리계획'],
-                           base + r'(?:도시|군|시|도시군|도시시|관리)?계획조례')
-    urban_names = last_candidates()
-    building = find_ordinance(n, r['org'], [f'{n} 건축 조례', f'{n} 건축조례'], base + r'건축조례')
-    building_names = last_candidates()
+    'urban': ('도시계획', ['도시계획 조례', '계획 조례', '군계획', '도시 군계획', '관리계획'], r'(?:도시|군|시|도시군|도시시|관리)?계획조례'),
+    'building': ('건축', ['건축 조례', '건축조례'], r'건축조례'),
     # 묶음 F2: 주차장 조례 — 부설주차장 설치기준(조례로 강화한 별표)
-    parking = find_ordinance(n, r['org'], [f'{n} 주차장 조례', f'{n} 주차장'], base + r'(시|군)?주차장(설치및관리운영|설치및관리|설치및운영|의설치및관리|설치·관리)?(에관한)?조례')
-    parking_names = last_candidates()
+    'parking': ('주차장', ['주차장 조례', '주차장'], r'(시|군)?주차장(설치및관리운영|설치및관리|설치및운영|의설치및관리|설치·관리)?(에관한)?조례'),
+}
+
+
+def find_kind(r: dict, kind: str) -> tuple[dict | None, list[str]]:
+    """새 지자체 이름(newer)이 있으면 그것부터, 없으면 원래 이름으로. (찾은 조례, 못 찾았을 때 같은 지자체의 다른 조례 이름)"""
+    _, queries, pattern = KINDS[kind]
+    names: list[str] = []
+    for who in ([r['newer']] if r.get('newer') else []) + [r]:
+        got = find_ordinance(who['name'], who['org'], [f"{who['name']} {q}" for q in queries], re.escape(norm(who['name'])) + pattern)
+        if got:
+            return {**got, 'org': who['org']}, []
+        names += last_candidates()
+    return None, names[:12]
+
+
+def region_entry(r: dict, prev: dict | None = None) -> dict:
+    issues: list[str] = []
+    entry = {k: v for k, v in r.items() if k not in ('org', 'newer')}
+
+    found: dict = {}
+    kept: list[str] = []
+    for kind, (label, _, _) in KINDS.items():
+        got, names = find_kind(r, kind)
+        found[kind] = got
+        if not got and (prev or {}).get(kind):
+            # 이름이 바뀌거나 없어진 것 — 지난 조례를 버리지 않고 밝힘 (2026-12-20 표에서 광주 도시계획 조례가 말없이 빠졌음)
+            old = prev[kind]
+            kept.append(kind)
+            issues.append(f"{label} 조례를 이번에 찾지 못해 지난 표의 '{old.get('name')}'(시행 {old.get('effective')})을 씀" + (f" (같은 지자체의 다른 조례: {', '.join(names)})" if names else ''))
+        elif not got:
+            issues.append(f'{label} 조례를 찾지 못함' + (f" (같은 지자체의 다른 조례: {', '.join(names)})" if names else ''))
+    urban, building, parking = found['urban'], found['building'], found['parking']
+    entry['org'] = (urban or building or {}).get('org') or (prev or {}).get('org') or r['org']
 
     # 셋 다 지난번과 같은 판이면 본문·별표를 다시 받지 않음
-    found = {'urban': urban, 'building': building, 'parking': parking}
-    if prev and any(found.values()) and all((prev.get(k) or {}).get('mst') == (v or {}).get('mst') for k, v in found.items()):
+    if prev and all(found.values()) and not any('찾지 못해 지난 표의' in i for i in prev.get('issues', [])) and all((prev.get(k) or {}).get('mst') == (v or {}).get('mst') for k, v in found.items()):
         return {**{k: v for k, v in prev.items() if k not in ('stale', 'staleReason')}, 'reused': True}
 
     if urban:
@@ -826,8 +851,6 @@ def region_entry(r: dict, prev: dict | None = None) -> dict:
         if not far:
             issues.append('용도지역별 용적률을 조문에서 읽지 못함')
         entry['urban'] = urban
-    else:
-        issues.append('도시계획 조례를 찾지 못함' + (f" (같은 지자체의 다른 조례: {', '.join(urban_names)})" if urban_names else ''))
 
     if building:
         root = body(building['mst'])
@@ -835,8 +858,6 @@ def region_entry(r: dict, prev: dict | None = None) -> dict:
         building.update({'url': ordin_link(building['mst']), **vals})
         issues += more
         entry['building'] = building
-    else:
-        issues.append('건축 조례를 찾지 못함' + (f" (같은 지자체의 다른 조례: {', '.join(building_names)})" if building_names else ''))
 
     if parking:
         root = body(parking['mst'])
@@ -846,9 +867,9 @@ def region_entry(r: dict, prev: dict | None = None) -> dict:
         if not got:
             issues.append('주차장 조례에서 부설주차장 조문을 찾지 못함')
         entry['parking'] = parking
-    else:
-        issues.append('주차장 조례를 찾지 못함' + (f" (같은 지자체의 다른 조례: {', '.join(parking_names)})" if parking_names else ''))
 
+    for kind in kept:
+        entry[kind] = prev[kind]
     entry['issues'] = issues
     return entry
 
@@ -966,6 +987,9 @@ def main() -> int:
     with open(a.out, 'w', encoding='utf-8', errors='replace') as f:
         json.dump(out, f, ensure_ascii=False, separators=(',', ':'))
     ok = sum(1 for x in got.values() if not x.get('stale'))
+    lost = [f"{x['name']}: {i.split(' (같은')[0]}" for x in got.values() for i in x.get('issues', []) if re.search(r'^(도시계획|건축|주차장) 조례를', i)]
+    if lost:
+        print(f"::warning::찾지 못한 조례 — {' / '.join(lost)}")
     print(f'받을 {len(todo)}곳 중 {ok}곳 확인함 · 법령센터를 {GATE.calls}번 부름 → {a.out}')
     if GATE.why or ok < len(todo):
         # GitHub 실행 화면에 노란 알림으로
