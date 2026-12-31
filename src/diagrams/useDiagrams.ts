@@ -29,11 +29,15 @@ import { isCancelled } from '../lib/jobCancel'
 import { panelRulesKey, rulesFor } from './panelRules'
 import { fontStyleBlob, svgBlobWithFont } from '../lib/fonts'
 import { lawCtxAlways } from '../law/envelopeData'
+import { limitRegion, loadOrdinances, ordinanceStamp, regionOf } from '../law/ordinances'
+import { useOrdinances } from '../law/useOrdinances'
 import { getPanelImage, listPanelImageIds, putPanelImage } from '../model/db'
 import { idle, makeThumb } from './thumb'
 import { useLocalData } from '../lib/localData'
 import { nowIso } from '../model/project'
 import { ENVELOPE_ID } from './panelsEnvelope'
+import { LAW_ID } from './panelsLaw'
+import { readSetting, writeSetting } from '../lib/storage'
 
 export interface CachedPanel extends RenderedPanel {
   url: string
@@ -365,6 +369,14 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const law = useMemo(() => lawCtxAlways(project), [lawSig])
 
+  // 조례 표 (2026-12-31): 이 대지의 조례가 개정되면 9·10번에 '바뀜'이 뜨게. 표를 받는 동안은 지난번에 본 판으로 봄(잠깐 '바뀜'이 깜빡이지 않게)
+  const table = useOrdinances()
+  const stampKey = `site-agent:ordinance-stamp:${law.regionId ?? ''}`
+  const lawStamp = !law.regionId ? '' : table ? ordinanceStamp(regionOf(table, project)) : (readSetting(stampKey) ?? '')
+  useEffect(() => {
+    if (table && law.regionId) writeSetting(stampKey, lawStamp)
+  }, [table, stampKey, lawStamp, law.regionId])
+
   // 도판마다 지금 자료·설정의 열쇠 (계산만 — 그리지 않음)
   const jobs = useMemo(() => {
     if (!data) return []
@@ -379,13 +391,14 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
       const lKey = labels.length ? `|labels:${hashOf(labels.map((l) => `${l.key}:${l.dx.toFixed(1)},${l.dy.toFixed(1)}:${l.hidden ? 1 : 0}`).join('|'))}` : ''
       // 설계안 비교: 고른 안들의 서명(안·위치·환경 계산 시각)
       const cKey = COMPARE_IDS.includes(def.id) ? `|cmp:${hashOf(compareSig)}` : ''
-      const wKey = def.id === ENVELOPE_ID ? `|law:${hashOf(lawSig)}` : ''
+      const oKey = lawStamp && (def.id === ENVELOPE_ID || def.id === LAW_ID) ? `|ord:${hashOf(def.id === LAW_ID ? `${lawStamp.split('/')[0]}|${law.parcelArea ?? ''}` : lawStamp)}` : ''
+      const wKey = (def.id === ENVELOPE_ID ? `|law:${hashOf(lawSig)}` : '') + oKey
       const pKey = panel ? `|panel:${hashOf(panelRulesKey(settings, def.id))}${rulesFor(settings, def.id).font ? `|f:${hashOf(fSig)}` : ''}` : ''
       const key = `r${DRAW_REV}|${dKey}|${def.id}|${settingsKey(def.id, settings)}|${vworldKey ? 'k' : '-'}${sKey}${yKey}${lKey}${cKey}${wKey}${pKey}`
       return { def, key, labels }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, dataSig, allKey, vworldKey, ids, synthSig, labelSig, panel, fSig, lawSig, compareSig])
+  }, [data, dataSig, allKey, vworldKey, ids, synthSig, labelSig, panel, fSig, lawSig, lawStamp, compareSig])
   const jobsSig = jobs.map((j) => j.key).join('\n')
   const slotOf = (id: string) => `${pid}|${mode}|${id}`
 
@@ -500,7 +513,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
         if (!alive) return
         try {
           const pr = panel ? rulesFor(settings, def.id) : null
-          const extra = isSynthId(def.id) ? { synth, labels, panel: pr } : COMPARE_IDS.includes(def.id) ? { labels, scenarios: compareScenarios(), panel: pr } : { labels, panel: pr, law }
+          const extra = isSynthId(def.id) ? { synth, labels, panel: pr } : COMPARE_IDS.includes(def.id) ? { labels, scenarios: compareScenarios(), panel: pr } : { labels, panel: pr, law, region: def.id === LAW_ID ? limitRegion(regionOf(await loadOrdinances(), project)) : null }
           let r: RenderedPanel
           if (drawsOnMain(def.id, usesOf(def.id, settings), synth.state.base)) r = await renderPanel(def, data, settings, vworldKey, date, t, extra)
           else {

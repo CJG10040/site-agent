@@ -7,6 +7,7 @@ import { boardOrder, boardPngWidth, boardSettingsOf, buildBoard, paperSize } fro
 import type { DiagramData } from '../diagrams/data'
 import { svgBlob, svgToPng, zipBlob } from '../diagrams/export'
 import { siteOverview } from '../diagrams/overview'
+import { useOrdinances } from '../law/useOrdinances'
 import type { PanelDef } from '../diagrams/panels'
 import type { CachedPanel } from '../diagrams/useDiagrams'
 import type { TerrainAnalysis } from '../lib/terrainSite'
@@ -43,7 +44,8 @@ export default function BoardView({ project, defs, panels, busy, data, terrain, 
   const title = s.title.trim() || project.brief.projectName || '대지해석'
   const addr = project.site.address?.road || project.site.address?.parcel || project.site.parcels[0]?.addr || ''
 
-  const overview = useMemo(() => (data ? siteOverview(project, data, terrain).site.map((o) => ({ label: o.label, value: o.value })) : []), [data, project, terrain])
+  const ordinances = useOrdinances()
+  const overview = useMemo(() => (data ? siteOverview(project, data, terrain, ordinances).site.map((o) => ({ label: o.label, value: o.value })) : []), [data, project, terrain, ordinances])
   const conclusionOf = (id: string) => project.diagrams?.panels[id]?.conclusion ?? ''
   const sig = JSON.stringify([s, title, addr, overview, order.map((id) => [id, panels[id]?.key, conclusionOf(id)])])
 

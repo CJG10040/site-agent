@@ -16,6 +16,7 @@ import { is3d, to3d } from './view3d'
 import { UNIT_SYM, UNIT_TYPE } from './typeScale'
 import { COMPARE_IDS } from './panelsCompare'
 import type { LawCtx } from '../law/envelopeData'
+import type { LimitRegion } from '../law/ordinances'
 
 /** 3D로 볼 수 있는 도판 (단면·그래프·하늘 그림·바람장미는 제외, 종합 다이어그램은 됨) */
 export function can3d(id: string): boolean {
@@ -59,6 +60,7 @@ export interface RenderExtra {
   scenarios?: { id: string; name: string; d: DiagramData; envStale?: boolean }[]
   panel?: PanelRules | null
   law?: LawCtx | null
+  region?: LimitRegion | null
 }
 
 export interface RenderedPanel {
@@ -98,7 +100,7 @@ export async function renderPanel(
   // 패널 모드(2026-11-21 묶음 D2): 규칙에서 글자·선 단계 배율. 보통 도판은 모두 1
   const rs = extra.panel ? ruleScale(extra.panel) : null
   const ty = rs ? rs.ty : UNIT_TYPE
-  const ctx: PanelCtx = { d: data, f: frame, pal, st: settings, vworldKey, date, t: terrain, synth: extra.synth ?? null, ty, sy: rs ? rs.sy : UNIT_SYM, law: extra.law ?? null }
+  const ctx: PanelCtx = { d: data, f: frame, pal, st: settings, vworldKey, date, t: terrain, synth: extra.synth ?? null, ty, sy: rs ? rs.sy : UNIT_SYM, law: extra.law ?? null, region: extra.region ?? null }
   try {
     // 종합 도판은 다른 도판의 그림을 같은 틀로 다시 그려 바탕에 깔 수 있다
     ctx.basePanel = async (id) => {

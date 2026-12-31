@@ -142,6 +142,18 @@ export function regionOf(table: OrdinanceTable | null, project: Project): Region
   return (id && table?.regions.find((r) => r.id === id)) || null
 }
 
+/** 건폐율·용적률만 볼 때 쓰는 조례 (도판 일꾼에 넘기므로 별표 글은 뺌) */
+export type LimitRegion = { org: string; urban?: Pick<UrbanOrdinance, 'name' | 'bcr' | 'far'> }
+
+export function limitRegion(r: RegionTable | null): LimitRegion | null {
+  return r?.urban ? { org: r.org, urban: { name: r.urban.name, bcr: r.urban.bcr, far: r.urban.far } } : null
+}
+
+/** 도판이 쓰는 조례의 판: 개정되면 달라져 도판에 '바뀜'이 뜸 */
+export function ordinanceStamp(r: RegionTable | null): string {
+  return r ? [r.urban?.mst ?? '', r.building?.mst ?? ''].join('/') : ''
+}
+
 /** 용도지역 이름 맞추기 (띄어쓰기·가운뎃점 빼고) */
 export function zoneKey(name: string): string {
   return name.replace(/[\s·ㆍ]/g, '')

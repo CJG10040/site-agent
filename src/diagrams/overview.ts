@@ -1,41 +1,15 @@
 // 대지 개요: 대지와 같은 반경 안의 주요 숫자를 한눈에.
 
-import { overlapsSite, areaM2 } from '../lib/geo'
+import { areaM2 } from '../lib/geo'
 import { siteRangeText, type TerrainAnalysis } from '../lib/terrainSite'
 import { useName } from '../model/codes'
 import type { Project } from '../model/types'
 import type { DiagramData } from './data'
 import { centroidOf } from './frame'
-
-/** 국토의 계획 및 이용에 관한 법률 시행령 제84조·제85조의 건폐율·용적률 상한(%) */
-const ZONE_LIMITS: [RegExp, number, number][] = [
-  [/제1종전용주거/, 50, 100],
-  [/제2종전용주거/, 50, 150],
-  [/제1종일반주거/, 60, 200],
-  [/제2종일반주거/, 60, 250],
-  [/제3종일반주거/, 50, 300],
-  [/준주거/, 70, 500],
-  [/중심상업/, 90, 1500],
-  [/일반상업/, 80, 1300],
-  [/근린상업/, 70, 900],
-  [/유통상업/, 80, 1100],
-  [/전용공업/, 70, 300],
-  [/일반공업/, 70, 350],
-  [/준공업/, 70, 400],
-  [/보전녹지/, 20, 80],
-  [/생산녹지/, 20, 100],
-  [/자연녹지/, 20, 100],
-  [/보전관리/, 20, 80],
-  [/생산관리/, 20, 80],
-  [/계획관리/, 40, 100],
-  [/농림/, 20, 80],
-  [/자연환경보전/, 20, 80],
-]
-
-export function zoneLimits(name: string): { bcr: number; far: number } | null {
-  const hit = ZONE_LIMITS.find(([re]) => re.test(name.replace(/\s+/g, '')))
-  return hit ? { bcr: hit[1], far: hit[2] } : null
-}
+import { siteZones } from './panelsLaw'
+import { parcelAreaOf } from '../law/envelopeData'
+import { limitOf } from '../law/plan'
+import { limitRegion, regionOf, type OrdinanceTable } from '../law/ordinances'
 
 export interface OverviewItem {
   label: string
@@ -45,27 +19,33 @@ export interface OverviewItem {
 
 const fmt = (n: number, d = 0) => n.toLocaleString('ko-KR', { maximumFractionDigits: d })
 
-export function siteOverview(project: Project, d: DiagramData, terrain: TerrainAnalysis | null = null): { site: OverviewItem[]; around: OverviewItem[]; note: string } {
+const LIMIT_LABEL = '건폐율·용적률 상한'
+
+/** table: 조례 표 — 없으면(undefined) 아직 받는 중, null이면 받지 못함(법 상한으로) */
+export function siteOverview(project: Project, d: DiagramData, terrain: TerrainAnalysis | null = null, table?: OrdinanceTable | null): { site: OverviewItem[]; around: OverviewItem[]; note: string } {
   const site: OverviewItem[] = []
   const around: OverviewItem[] = []
   const a = areaM2(d.boundary)
   site.push({ label: '대지 면적', value: `${fmt(a)}㎡`, note: `약 ${fmt(a / 3.3058)}평 (도형 계산)` })
-  const zones = [...new Set(d.zoning.filter((z) => overlapsSite(z.geom, d.boundary)).map((z) => z.name))]
+  // ⑪ 법규 검토와 같은 셈: 조례 값(없으면 법 상한), 여러 용도지역이면 면적 비율로 나눈 평균
+  const zones = siteZones(d)
   if (zones.length) {
-    site.push({ label: '용도지역', value: zones.join('·') })
-    const lim = zones.map(zoneLimits).filter((x): x is { bcr: number; far: number } => !!x)
-    if (lim.length) {
-      const bcr = Math.min(...lim.map((l) => l.bcr))
-      const far = Math.min(...lim.map((l) => l.far))
-      site.push({
-        label: '건폐율·용적률 상한',
-        value: `${bcr}% · ${fmt(far)}%`,
-        note:
-          zones.length > 1
-            ? '여러 용도지역에 걸쳐 가장 낮은 상한을 표시 — 걸친 대지는 국토계획법 제84조 기준으로 따로 따져야 함'
-            : '국토계획법 시행령 상한 (조례·지구단위계획으로 더 낮을 수 있음)',
-      })
-      site.push({ label: '최대 건축면적·연면적 (상한 기준)', value: `${fmt((a * bcr) / 100)}㎡ · ${fmt((a * far) / 100)}㎡`, note: '대지 면적 × 상한, 참고용' })
+    site.push({ label: '용도지역', value: zones.map((z) => z.name).join('·') })
+    const region = limitRegion(table ? regionOf(table, project) : null)
+    const bcr = limitOf('bcr', zones, region)
+    const far = limitOf('far', zones, region)
+    if (table === undefined) site.push({ label: LIMIT_LABEL, value: '조례 불러오는 중' })
+    else if (bcr && far) {
+      const rows = [...bcr.zones, ...far.zones]
+      const articles = [...new Set(rows.filter((r) => r.fromOrdinance).map((r) => r.article).filter(Boolean))].join('·')
+      const from = rows.every((r) => r.fromOrdinance)
+        ? `${region?.urban?.name} ${articles}`.trim()
+        : rows.some((r) => r.fromOrdinance)
+          ? `${region?.urban?.name} ${articles}, 조례 표에 없는 용도지역은 법 상한`
+          : '국토계획법 시행령 상한 — 조례로 더 낮을 수 있음'
+      const land = parcelAreaOf(project) ?? a
+      site.push({ label: LIMIT_LABEL, value: `${fmt(bcr.pct, 1)}% · ${fmt(far.pct, 1)}%`, note: `${from}${zones.length > 1 ? ' · 여러 용도지역이라 면적 비율로 나눈 평균' : ''} · 지구단위계획이 있으면 그것이 먼저` })
+      site.push({ label: '최대 건축면적·연면적 (상한 기준)', value: `${fmt((land * bcr.pct) / 100)}㎡ · ${fmt((land * far.pct) / 100)}㎡`, note: '대지 면적 × 상한, 지상층만 · 참고용' })
     }
   }
   const priced = project.site.parcels.filter((p) => p.jiga && p.jiga > 0)
@@ -120,6 +100,6 @@ export function siteOverview(project: Project, d: DiagramData, terrain: TerrainA
   return {
     site,
     around,
-    note: `반경 ${d.R}m · 평균은 값이 있는 건물만으로 계산 · 건폐율·용적률은 법령 상한이며 실제는 조례·계획으로 확인`,
+    note: `반경 ${d.R}m · 평균은 값이 있는 건물만으로 계산 · 건폐율·용적률은 도시계획 조례 값(표에 없으면 법 상한)`,
   }
 }
