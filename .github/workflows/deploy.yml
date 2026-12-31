@@ -13,6 +13,8 @@ on:
   schedule:
     # 매주 월요일 03:00 (한국 시각) — 조례 표 새로 받기
     - cron: '0 18 * * 0'
+    # 목요일 03:00 — 월요일에 못 받은 곳만 이어받기 (다 받았으면 아무것도 안 부름)
+    - cron: '0 18 * * 3'
   workflow_dispatch:
     inputs:
       law_refresh:
@@ -124,16 +126,18 @@ jobs:
       - uses: actions/checkout@v5
       - name: 조례 표 (지난 표를 그대로, 매주·손으로 고를 때만 새로)
         continue-on-error: true
-        # 묶음 F2(2026-11-22): 용도지역 별표·조경·공개공지·주차장 조례까지 받아 오래 걸림 (지자체 넷씩 함께 받아 20분 안팎)
-        timeout-minutes: 60
+        # 받기는 30분 안에서 스스로 멈추고 받은 데까지 저장함 (2026-12-31 — 응답이 없을 때 60분을 넘겨 하나도 못 남기던 것)
+        timeout-minutes: 40
         env:
           LAW_OC: ${{ secrets.LAW_OC }}
-          FORCE: ${{ github.event_name == 'schedule' || inputs.law_refresh == true }}
+          FORCE: ${{ inputs.law_refresh == true }}
+          WEEKLY: ${{ github.event_name == 'schedule' }}
         run: |
           mkdir -p public/law
           curl -sf https://cjg10040.github.io/site-agent/law/ordinances.json -o "$RUNNER_TEMP/prev.json" || echo "지난 표 없음"
           # 보통 배포(합치기·미리보기)는 표가 오래됐어도 새로 받지 않음 — 매주 받기가 실패하면 배포마다 60분씩 멈췄음 (2026-12-31). 지난 표가 없을 때만 받음
-          ARGS="--out public/law/ordinances.json --prev $RUNNER_TEMP/prev.json --max-age-days 36500"
+          DAYS=36500; if [ "$WEEKLY" = "true" ]; then DAYS=5; fi
+          ARGS="--out public/law/ordinances.json --prev $RUNNER_TEMP/prev.json --max-age-days $DAYS"
           if [ "$FORCE" = "true" ]; then ARGS="$ARGS --force"; fi
           python3 tools/law/update_ordinances.py $ARGS
       - name: 조례 표가 없으면 지난 표로 (받기가 실패하거나 시간이 넘었을 때)
@@ -196,7 +200,7 @@ jobs:
   deploy:
     needs: build
     # 미리보기 작업이 건너뛰어져도(열린 PR 없음) 실제 사이트는 올림
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
