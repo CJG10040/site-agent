@@ -31,6 +31,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - run: python3 -m unittest discover -s tools/law
 
   # 미리보기 주소 새로 올리기 — 이 저장소의 가지에서 온 PR만 (남의 저장소에서 온 PR은 안 올림)
   preview:
