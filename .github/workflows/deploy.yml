@@ -3,8 +3,8 @@
 #   PR 검사(check.yml)를 통과하거나 PR을 닫으면 check.yml이 이 작업을 main에서 다시 돌림(Pages 배포 환경은 main에서만 배포를 허락).
 #   이 저장소의 가지만(남의 저장소에서 온 PR은 안 올림 — 미리보기는 실제 사이트와 브라우저 저장소를 같이 쓰므로).
 #   합칠 수 있으면 합친 모습(main + PR)을, 부딪치면 그 가지를 그대로 빌드. 미리보기 빌드는 비밀 값 없이 따로 돌림.
-# 조례 표(2026-11-21 묶음 E2): 배포할 때마다 지금 사이트의 표를 받아 두고, 7일보다 오래됐거나 매주 정해진 때·손으로 '새로 받기'를
-# 고르면 국가법령정보센터에서 새로 받습니다(인증값은 저장소 비밀 값 LAW_OC — 사용자가 직접 넣음). 받기에 실패해도 배포는 지난 표로 계속.
+# 조례 표(2026-11-21 묶음 E2): 배포할 때마다 지금 사이트의 표를 그대로 쓰고, 매주 정해진 때·손으로 '새로 받기'를
+# 고를 때만 국가법령정보센터에서 새로 받습니다(인증값은 저장소 비밀 값 LAW_OC — 사용자가 직접 넣음). 받기에 실패해도 배포는 지난 표로 계속.
 name: Deploy to GitHub Pages
 
 on:
@@ -122,7 +122,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: 조례 표 (지난 표를 받아 두고, 오래됐으면 새로)
+      - name: 조례 표 (지난 표를 그대로, 매주·손으로 고를 때만 새로)
         continue-on-error: true
         # 묶음 F2(2026-11-22): 용도지역 별표·조경·공개공지·주차장 조례까지 받아 오래 걸림 (지자체 넷씩 함께 받아 20분 안팎)
         timeout-minutes: 60
@@ -132,7 +132,8 @@ jobs:
         run: |
           mkdir -p public/law
           curl -sf https://cjg10040.github.io/site-agent/law/ordinances.json -o "$RUNNER_TEMP/prev.json" || echo "지난 표 없음"
-          ARGS="--out public/law/ordinances.json --prev $RUNNER_TEMP/prev.json --max-age-days 7"
+          # 보통 배포(합치기·미리보기)는 표가 오래됐어도 새로 받지 않음 — 매주 받기가 실패하면 배포마다 60분씩 멈췄음 (2026-12-31). 지난 표가 없을 때만 받음
+          ARGS="--out public/law/ordinances.json --prev $RUNNER_TEMP/prev.json --max-age-days 36500"
           if [ "$FORCE" = "true" ]; then ARGS="$ARGS --force"; fi
           python3 tools/law/update_ordinances.py $ARGS
       - name: 조례 표가 없으면 지난 표로 (받기가 실패하거나 시간이 넘었을 때)
