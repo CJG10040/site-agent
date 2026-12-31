@@ -47,8 +47,13 @@ export interface MassSteps {
   did: { sun: boolean; wind: boolean; noise: boolean; pass: boolean }
   /** 건너뛴 규칙과 까닭 */
   skipped: string[]
-  /** 건폐율까지 줄이지 못함 */
+  /** 건폐율에 맞추려고 한 것: 비운 곳을 넓힘 / (비운 곳이 없어) 가장자리를 고르게 물림 / 안 해도 됨 */
+  fit: 'open' | 'edge' | null
+  /** 상한까지 줄이지 못함 */
   overBcr: boolean
+  overFar: boolean
+  /** 바람길이 지나는 점 (대지 한가운데) */
+  mid: XY
 }
 
 /** 처음 비우는 폭 (0.5m 단위) */
@@ -179,14 +184,17 @@ export function massSteps(inp: MassInput): MassSteps | null {
   const any = did.wind || did.noise || did.pass
   const edge = new Float32Array(n)
   if (!any) for (let k = 0; k < n; k++) if (h1[k] > 0) edge[k] = Math.min(...inp.site.flatMap((r) => r.slice(1).map((b, i) => segPointDist(pt(k), r[i], b))))
-  for (let w = width; measure(h4).footprint > maxFoot && w < width * 8; ) {
-    w += 0.5
+  const before = measure(h4).footprint > maxFoot
+  for (let w = any ? width : 0; measure(h4).footprint > maxFoot && w < width * 8; ) {
+    w += any ? 0.5 : Math.min(0.5, cell)
     let t = southFloors ? sunCut(h1, southFloors) : h1
     if (did.wind) t = open(t, wind, w / 2)
     if (did.noise) t = open(t, noise, w)
     if (did.pass) t = open(t, pass, w / 2)
     if (!any) t = open(t, edge, w)
-    h4 = dropSlivers(t, nx, ny, A)
+    const next = dropSlivers(t, nx, ny, A)
+    if (!measure(next).footprint) break // 아주 작은 대지에서 다 사라지기 전에 멈춤
+    h4 = next
     finalWidth = w
   }
   const overBcr = measure(h4).footprint > maxFoot
@@ -197,8 +205,10 @@ export function massSteps(inp: MassInput): MassSteps | null {
     h4 = h4.map((v) => Math.min(v, top * fh)) as Float32Array
   }
 
+  const overFar = measure(h4).gfa > maxGfa
+
   const state = (h: Float32Array): MassState => ({ h, slabs: slabsOf(h, inp.env), ...measure(h) })
-  return { steps: [state(h1), state(h2), state(h3), state(h4)], width, finalWidth, southFloors, did, skipped, overBcr }
+  return { steps: [state(h1), state(h2), state(h3), state(h4)], width, finalWidth, southFloors, did, skipped, fit: before ? (any ? 'open' : 'edge') : null, overBcr, overFar, mid }
 }
 
 /** 비우고 남은 자투리(바닥의 3%·30㎡보다 작은 조각)는 뺌 */

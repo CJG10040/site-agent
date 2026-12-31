@@ -6,6 +6,7 @@ import { JobCancelled } from '../lib/jobCancel'
 import type { TerrainAnalysis } from '../lib/terrainSite'
 import type { DiagramData } from './data'
 import { ENVELOPE_ID } from './panelsEnvelope'
+import { MASSING_ID } from './panelsMassing'
 import type { PanelDef } from './panels'
 import type { PanelJob, PanelReply, Ref } from './panelWork'
 import { fillRasters } from './rasterPng'
@@ -15,10 +16,10 @@ import { workerLoadFailed } from '../lib/siteVersion'
 
 /**
  * 일꾼이 아니라 화면에서 그리는 도판 (일부러 — 오류 대체가 아님):
- * 항공사진(브이월드 타일을 이미지로 받아 그림판에 붙임)과 건축 가능 영역(조례 표를 사이트 주소 기준으로 받음).
+ * 항공사진(브이월드 타일을 이미지로 받아 그림판에 붙임)과 건축 가능 영역·분석에서 매스까지(조례 표를 사이트 주소 기준으로 받음).
  * 겹쳐 보기·분해도·종합 다이어그램이 이 도판을 바탕으로 쓰면 그것도 화면에서.
  */
-const MAIN_ONLY = new Set(['aerial', ENVELOPE_ID])
+const MAIN_ONLY = new Set(['aerial', ENVELOPE_ID, MASSING_ID])
 
 export function drawsOnMain(id: string, uses: string[], synthBase: string | null | undefined): boolean {
   return MAIN_ONLY.has(id) || uses.some((u) => MAIN_ONLY.has(u)) || ((id === 'synth' || id === 'synthSite') && !!synthBase && MAIN_ONLY.has(synthBase))

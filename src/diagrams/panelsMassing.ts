@@ -155,7 +155,8 @@ export const MASSING_PANEL: PanelDef = {
     const windArrows = () => {
       if (!pv || !m.did.wind) return ''
       const u: XY = [Math.sin((pv.dir * 22.5 * Math.PI) / 180), Math.cos((pv.dir * 22.5 * Math.PI) / 180)]
-      const at = (t: number): XY => [u[0] * t, u[1] * t]
+      // 실제로 비운 자리(대지 한가운데)를 지나게
+      const at = (t: number): XY => [m.mid[0] + u[0] * t, m.mid[1] + u[1] * t]
       const out = reach * 1.2 + 12
       return line(at(out), at(-out), windC, Math.max(3, 5), '10 9') + arrow(at(out), at(reach * 0.75), windC) + arrow(at(-reach * 0.75), at(-out), windC)
     }
@@ -184,14 +185,16 @@ export const MASSING_PANEL: PanelDef = {
       m.did.pass && pass ? `${pass.from} ↔ ${pass.to} → 폭 ${w1}m 길을 냄` : '',
     ].filter(Boolean)
     const limit = [bcr !== undefined ? `건폐율 ${bcr}%` : '', far !== undefined ? `용적률 ${far}%` : ''].filter(Boolean).join('·')
-    const why4 = [m.finalWidth > m.width ? `비운 곳을 폭 ${fmt(m.finalWidth, 1)}m로 넓혀` : '', limit ? `상한(${limit}) 안으로 맞춤` : ''].filter(Boolean).join(' ')
+    const over = [m.overBcr ? '건폐율' : '', m.overFar ? '용적률' : ''].filter(Boolean).join('·')
+    const how = m.fit === 'open' && m.finalWidth > m.width ? `비운 곳을 폭 ${fmt(m.finalWidth, 1)}m로 넓혀 ` : m.fit === 'edge' && m.finalWidth > 0 ? `가장자리를 ${fmt(m.finalWidth, 1)}m 물려 ` : ''
+    const why4 = !limit ? '용도지역을 몰라 건폐율·용적률 상한에 맞추지 못함' : over ? `${how}줄여도 ${over}이 상한(${limit})을 넘음 — 매스를 더 덜어야 함` : `${how}상한(${limit}) 안으로 맞춤`
     const cuts: { title: string; num: string; why: string[]; ground: string; state: MassState | null }[] = [
       { title: '법규 한계', num: `가장 높은 곳 ${s1.floors}층 · ${pct(s1)}`, why: ['띄울 거리·정북 일조·높이만 지킨 가장 큰 덩어리'], ground: '', state: s1 },
       { title: '해와 바람', num: pct(s2), why: why2.length ? why2 : [none], ground: windArrows(), state: s2 },
       { title: '소음과 동선', num: pct(s3), why: why3.length ? why3 : [none], ground: loudLines + passLine(), state: s3 },
       sc
         ? { title: `내 설계안 — ${sc.name}`, num: `가장 높은 곳 약 ${fmt(sc.maxHeight, 1)}m · 위에서 본 넓이 대지의 ${fmt((sc.footprint / siteArea) * 100)}%`, why: ['앞의 세 컷이 비운 자리와 견주어 보기'], ground: windArrows() + loudLines + passLine(), state: null }
-        : { title: '출발 매스', num: `${s4.floors}층 · ${pct(s4)}`, why: [why4 || '상한 안이라 그대로'], ground: windArrows() + loudLines + passLine(), state: s4 },
+        : { title: '출발 매스', num: `${s4.floors}층 · ${pct(s4)}`, why: [why4], ground: windArrows() + loudLines + passLine(), state: s4 },
     ]
     const others = c.d.buildings.filter((b) => b.src !== 'design')
     const sitePath = `<path d="${f.path(c.d.boundary, false)}" fill="${pal.accent}" fill-opacity="0.08" stroke="${pal.accent}" stroke-width="3"/>`
@@ -202,6 +205,7 @@ export const MASSING_PANEL: PanelDef = {
     const foot = Math.max(...frameRing(f).map(([px, py]) => pr.P(px, py)[1])) + 12
     const K = Math.min(0.5, 395 / Math.max(1, foot - topY))
     let svg = ''
+    let north = ''
     let note = ''
     cuts.forEach((cut, i) => {
       const x = (i % 2) * 500
@@ -209,14 +213,17 @@ export const MASSING_PANEL: PanelDef = {
       const flat: PanelOutput = { layers: [{ id: '도로', svg: roads }], legend: [], summary: [], caption: '' }
       const out = to3d(flat, { d: { buildings: others, scenario: cut.state ? null : sc }, f, pal, st: c.st, ty: c.ty }, sitePath + cut.ground, `massing-${i}`, cut.state ? { stack: { slabs: simplifiedSlabs({ ...r, slabs: cut.state.slabs }), note: '' } } : {})
       if (!i) note = out.caption
-      // 방위표는 첫 컷에만
-      const body = out.layers.filter((l) => l.id !== '3D_방위' || !i).map((l) => l.svg).join('')
-      svg += `<g id="컷_${i + 1}"><clipPath id="massing-cut-${i}"><rect x="${x}" y="${y}" width="500" height="500"/></clipPath><g clip-path="url(#massing-cut-${i})"><g transform="translate(${(x + 250 - 500 * K).toFixed(1)} ${(y + 446 - foot * K).toFixed(1)}) scale(${K.toFixed(4)})">${body}</g></g>`
+      const at = `translate(${(x + 250 - 500 * K).toFixed(1)} ${(y + 446 - foot * K).toFixed(1)}) scale(${K.toFixed(4)})`
+      // 방위표는 첫 컷에만 (패널 규칙에서 끌 수 있게 따로 둠)
+      if (!i) north = `<g transform="translate(0 -14) scale(0.5)">${out.layers.find((l) => l.id === '3D_방위')?.svg ?? ''}</g>`
+      const body = out.layers.filter((l) => l.id !== '3D_방위').map((l) => l.svg).join('')
+      svg += `<g id="컷_${i + 1}"><clipPath id="massing-cut-${i}"><rect x="${x}" y="${y}" width="500" height="500"/></clipPath><g clip-path="url(#massing-cut-${i})"><g transform="${at}">${body}</g></g>`
       const fsT = c.ty.v('label', 17)
       const fsN = c.ty.v('note', 12.5)
       const say = (t: string, yy: number, fs: string | number, color: string, weight = 400) => `<text x="${x + 16}" y="${yy.toFixed(1)}" font-size="${fs}" font-weight="${weight}" fill="${color}" stroke="${pal.paper}" stroke-width="4" stroke-linejoin="round" paint-order="stroke">${t}</text>`
-      svg += say(`<tspan fill="${pal.accent}">${i + 1}</tspan>  ${esc(cut.title)}`, y + 24, fsT, pal.ink, 600)
-      svg += say(esc(cut.num), y + 24 + Number(fsN) * 1.55, fsN, pal.subtle)
+      const top = y + Math.max(24, Number(fsT) * 1.15)
+      svg += say(`<tspan fill="${pal.accent}">${i + 1}</tspan>  ${esc(cut.title)}`, top, fsT, pal.ink, 600)
+      svg += say(esc(cut.num), top + Number(fsN) * 1.55, fsN, pal.subtle)
       const lines = cut.why.flatMap((t) => wrap(t, 466, Number(fsN)))
       lines.slice(0, 3).forEach((t, k) => {
         svg += say(esc(t), y + 494 - (Math.min(3, lines.length) - 1 - k) * Number(fsN) * 1.4, fsN, pal.ink)
@@ -230,11 +237,10 @@ export const MASSING_PANEL: PanelDef = {
     summary.push(`법규 한계 덩어리에서 연면적 ${lost}%를 덜어 약 ${fmt(s4.gfa)}㎡${far !== undefined ? ` (용적률 상한 연면적의 ${fmt((s4.gfa / ((siteArea * far) / 100)) * 100)}%)` : ''}`)
     const no = [...m.skipped, ...(pv ? [] : ["바람길 — ④에서 '기후·바람'을 모으면 나옴"]), ...(noiseE.length ? [] : [`소음 — 대지에 닿은 폭 ${LOUD}m 이상 길이 없음`]), ...(pass ? [] : ["가로지르는 길 — ④에서 '대중교통'을 모으거나 길이 두 곳 넘게 닿으면 나옴"])]
     if (no.length) summary.push(`넣지 않은 것: ${no.join(' · ')}`)
-    if (m.overBcr) summary.push('비운 곳을 넓혀도 건폐율 상한보다 큼 — 매스를 더 덜어야 함')
     summary.push(`가정: 비우는 폭은 대지 크기에 맞춤(${w1}m) · 층고 ${fmt(floorH, 1)}m${law.plan.use ? '' : ' · 주용도를 고르지 않음'}`)
 
     return {
-      layers: [{ id: '매스_네_컷', svg, noClip: true }],
+      layers: [{ id: '매스_네_컷', svg, noClip: true }, { id: '3D_방위', svg: north, noClip: true }],
       legend: [
         { color: mix(pal.paper, pal.accent, 0.45), label: sc ? '덜어 내는 덩어리 · 설계안' : '덜어 내는 덩어리' },
         ...(m.did.wind ? [{ color: windC, label: '여름 바람길' }] : []),

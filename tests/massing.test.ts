@@ -2,6 +2,8 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { buildDiagramData, type DiagramData } from '../src/diagrams/data'
 import { ORDERED_PANELS } from '../src/diagrams/panels'
+import { drawsOnMain } from '../src/diagrams/panelJob'
+import { DEFAULT_RULES } from '../src/diagrams/panelRules'
 import { passOf } from '../src/diagrams/panelsMassing'
 import { DEFAULT_SETTINGS, renderPanel } from '../src/diagrams/render'
 import { computeEnvelope } from '../src/law/envelope'
@@ -56,6 +58,12 @@ describe('덜어 내기', () => {
     expect(m.skipped[0]).toContain('2층까지라')
     expect(m.steps[3].footprint).toBeLessThanOrEqual(40 * 30 * 0.6)
   })
+  test.each([[8, 6], [10, 10], [20, 15]])('%d × %dm, 비운 규칙이 없으면 가장자리를 조금씩 물려 상한에 가깝게', (w, d) => {
+    const m = massSteps(input(w, d, { windFrom: null, noiseEdges: [], pass: null }))!
+    expect(m.fit).toBe('edge')
+    expect(m.steps[3].footprint).toBeLessThanOrEqual(w * d * 0.6)
+    expect(m.steps[3].footprint).toBeGreaterThan(w * d * 0.35)
+  })
   test('폭이 좁은 대지에서 비우면 바닥이 안 남는 규칙은 건너뜀', () => {
     const m = massSteps(input(60, 5, { windFrom: 90, pass: null, noiseEdges: [] }))!
     expect(m.did.wind).toBe(false)
@@ -84,6 +92,30 @@ describe('도판', () => {
     expect(b.svg).toMatch(/여름 남동풍 25% → 폭 [\d.]+m 바람길/)
     expect(b.out.legend.map((l) => l.label)).toContain('여름 바람길')
     expect(b.svg).not.toMatch(/NaN|undefined|Infinity/)
+  })
+  test('상한을 모르거나 못 지키면 그렇게 적음', async () => {
+    const none = await draw((d) => void (d.zoning = []))
+    expect(none.svg).toContain('용도지역을 몰라')
+    expect(none.svg).not.toContain('안으로 맞춤')
+    const green = await draw((d) => {
+      d.wind = wind
+      d.zoning = d.zoning.map((z) => ({ ...z, name: '자연녹지지역' }))
+    })
+    const [, bcr] = /4 출발 매스:.*건폐율 (\d+)%/.exec(green.out.summary.join('\n'))!
+    expect(green.svg.includes('상한(건폐율 20%·용적률 100%) 안으로 맞춤')).toBe(Number(bcr) <= 20)
+    expect(green.svg.includes('을 넘음')).toBe(Number(bcr) > 20)
+  })
+  test('조례 표를 읽어야 하므로 화면 쪽에서 그림 (일꾼에서는 표 주소가 달라 못 읽음)', () => {
+    expect(drawsOnMain('massing', ['massing'], '')).toBe(true)
+  })
+  test('방위표는 따로 둬 패널 모드에서 끌 수 있고, 큰 글자도 위로 잘리지 않음', async () => {
+    const p = fakeSiteProject()
+    const go = (north: boolean) => renderPanel(def, buildDiagramData(p) as DiagramData, DEFAULT_SETTINGS, '', '2026-12-01', null, { law: lawCtxAlways(p), panel: { ...DEFAULT_RULES, mapMM: 60, north } })
+    expect((await go(false)).svg).not.toContain('방위표_3D')
+    const on = (await go(true)).svg
+    expect(on).toContain('방위표_3D')
+    const [, y, fs] = /y="([\d.]+)" font-size="([\d.]+)"[^>]*><tspan[^>]*>1<\/tspan>/.exec(on)!
+    expect(Number(y)).toBeGreaterThan(Number(fs))
   })
   test('걷는 길은 대지를 곧게 가로질러 양 끝이 경계에', () => {
     const p = fakeSiteProject()
