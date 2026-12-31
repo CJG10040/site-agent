@@ -116,6 +116,7 @@ def fetch(url: str, tries: int = 4) -> bytes:
         except (OSError, http.client.HTTPException) as e:  # URLError·시간 넘김·연결 끊김·덜 받음
             last = e
             GATE.note(False, e)
+            GATE.check()
             if k + 1 < tries:
                 time.sleep(3 * 2 ** k)  # 3·6·12초
     raise RuntimeError(redact(f'받기 실패: {last}'))
@@ -879,6 +880,7 @@ def main() -> int:
     ap.add_argument('--out', required=True)
     ap.add_argument('--prev', default='')
     ap.add_argument('--max-age-days', type=float, default=7)
+    ap.add_argument('--keep', action='store_true', help='지난 표가 있으면 새로 받지 않음 (보통 배포)')
     ap.add_argument('--force', action='store_true')
     ap.add_argument('--only', default='', help='지자체 이름(쉼표) — 시험용')
     ap.add_argument('--budget-min', type=float, default=30, help='이 시간이 지나면 받은 데까지 저장하고 멈춤')
@@ -890,24 +892,27 @@ def main() -> int:
     prev = None
     if a.prev and os.path.exists(a.prev):
         try:
-            prev = json.load(open(a.prev, encoding='utf-8'))
+            with open(a.prev, encoding='utf-8') as f:
+                prev = json.load(f)
             if prev.get('version') != VERSION:
                 prev = None
         except (ValueError, OSError):
             prev = None
 
     now = dt.datetime.now(dt.timezone.utc)
-    if prev and not a.force and not a.only:
-        age = (now - dt.datetime.fromisoformat(prev['checkedAt'])).total_seconds() / 86400
-        if age < a.max_age_days:
-            print(f'지난 표가 {age:.1f}일 전 것 — 그대로 씀')
-            json.dump(prev, open(a.out, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
-            return 0
+    def save(table: dict) -> None:
+        with open(a.out, 'w', encoding='utf-8', errors='replace') as f:
+            json.dump(table, f, ensure_ascii=False, separators=(',', ':'))
+
+    if prev and a.keep and not a.force and not a.only:
+        print(f"지난 표({prev['checkedAt'][:10]})를 그대로 씀")
+        save(prev)
+        return 0
 
     if not OC:
         print('LAW_OC가 없어 새로 받지 않음' + (' — 지난 표를 그대로 씀' if prev else ''))
         if prev:
-            json.dump(prev, open(a.out, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
+            save(prev)
         return 0
 
     prev_by_id = {r['id']: r for r in (prev or {}).get('regions', [])}
@@ -917,12 +922,18 @@ def main() -> int:
     def seen_at(r: dict) -> str:
         return (prev_by_id.get(r['id']) or {}).get('checkedAt') or ''
 
-    def fresh(r: dict) -> bool:
-        at = seen_at(r)
+    def young(at: str) -> bool:
         return bool(at) and (now - dt.datetime.fromisoformat(at)).total_seconds() / 86400 < a.max_age_days
 
     # 오래된 곳부터 — 도중에 멈춰도 다음번에 남은 곳을 먼저 받게
-    todo = sorted((r for r in wanted if a.force or a.only or not fresh(r)), key=seen_at)
+    todo = sorted((r for r in wanted if a.force or a.only or not young(seen_at(r))), key=seen_at)
+    # 법령(조문·별표·특별법)을 받은 날도 따로 — 지자체만 새로 받고 법령은 옛것인데 다 새것처럼 보이지 않게
+    laws_at = (prev or {}).get('lawsCheckedAt') or (prev or {}).get('checkedAt') or ''
+    need_laws = a.force or not young(laws_at)
+    if prev and not todo and not need_laws:
+        print('모두 새것 — 그대로 씀')
+        save(prev)
+        return 0
     GATE.reset(time.monotonic() + a.budget_min * 60)
     print(f'받을 곳 {len(todo)}곳 (넉넉잡아 {a.budget_min:g}분)')
 
@@ -949,44 +960,40 @@ def main() -> int:
             with lock:
                 print(f"{r['org']}: 실패 — {msg}")
             old = prev_by_id.get(r['id'])
-            return {**old, 'stale': True, 'staleReason': msg} if old else {**{k: v for k, v in r.items()}, 'issues': [f'받지 못함: {msg}'], 'stale': True}
+            return {**old, 'stale': True, 'staleReason': msg} if old else {**{k: v for k, v in r.items() if k != 'newer'}, 'issues': [f'받지 못함: {msg}'], 'stale': True}
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         got = {r['id']: e for r, e in zip(todo, pool.map(one, todo))}
     # 순서는 REGIONS 그대로, 받지 않은 곳은 지난 표 그대로
     regions = [got.get(r['id']) or prev_by_id[r['id']] for r in wanted]
 
-    try:
-        trans = transition_note()
-    except Exception as ex:
-        print('특별법 경과조치 받기 실패:', redact(str(ex)))
-        trans = (prev or {}).get('transition')
-
-    try:
-        laws = law_articles((prev or {}).get('laws'))
-    except Exception as ex:
-        print('법령 조문 받기 실패:', redact(str(ex)))
-        laws = (prev or {}).get('laws')
-
-    try:
-        tables = law_tables((prev or {}).get('lawTables'))
-    except Exception as ex:
-        print('법령 별표 받기 실패:', redact(str(ex)))
-        tables = (prev or {}).get('lawTables')
+    old = prev or {}
+    law_parts = {'transition': old.get('transition'), 'laws': old.get('laws'), 'lawTables': old.get('lawTables')}
+    law_fails: list[str] = []
+    if need_laws:
+        for key, label, get in (('transition', '특별법 경과조치', transition_note), ('laws', '법령 조문', lambda: law_articles(old.get('laws'))),
+                                ('lawTables', '법령 별표', lambda: law_tables(old.get('lawTables')))):
+            try:
+                law_parts[key] = get()
+            except Exception as ex:
+                law_fails.append(label)
+                print(f'{label} 받기 실패:', redact(str(ex)))
+        if not law_fails:
+            laws_at = now.isoformat(timespec='seconds')
 
     out = {
         'version': VERSION,
-        # 표의 받은 날 = 가장 오래된 곳의 받은 날 (일부만 새로 받고 다 새것처럼 보이지 않게)
-        'checkedAt': min((x['checkedAt'] for x in regions if x.get('checkedAt')), default=now.isoformat(timespec='seconds')),
+        # 표의 받은 날 = 가장 오래된 것의 받은 날 (일부만 새로 받고 다 새것처럼 보이지 않게)
+        'checkedAt': min([x['checkedAt'] for x in regions if x.get('checkedAt')] + ([laws_at] if laws_at else []), default=now.isoformat(timespec='seconds')),
+        'lawsCheckedAt': laws_at,
         'source': SOURCE,
-        'transition': trans,
-        'laws': laws,
-        'lawTables': tables,
+        **law_parts,
         'regions': regions,
     }
-    with open(a.out, 'w', encoding='utf-8', errors='replace') as f:
-        json.dump(out, f, ensure_ascii=False, separators=(',', ':'))
+    save(out)
     ok = sum(1 for x in got.values() if not x.get('stale'))
+    if law_fails:
+        print(f"::warning::{'·'.join(law_fails)}을(를) 받지 못해 지난 것을 씀")
     lost = [f"{x['name']}: {i.split(' (같은')[0]}" for x in got.values() for i in x.get('issues', []) if re.search(r'^(도시계획|건축|주차장) 조례를', i)]
     if lost:
         print(f"::warning::찾지 못한 조례 — {' / '.join(lost)}")

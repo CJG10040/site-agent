@@ -138,6 +138,44 @@ class Refresh(unittest.TestCase):
         out, _ = self.run_main(prev, ['--max-age-days', '5'], find_ordinance=no, transition_note=no, law_articles=no, law_tables=no)
         self.assertEqual(out, prev)
 
+    def test_first_run_cut_short_is_continued(self):
+        """지난 표 없이 일부만 받은 표: 받지 못한 곳이 있으면 다음에 이어받고, 결과에 찾기용 칸이 남지 않음"""
+        find = self.finder()
+
+        def some(name, org, queries, pattern):
+            if org.endswith(('목포시', '여수시')) or '광주광역시' in org:
+                raise RuntimeError('끊김')
+            return find(name, org, queries, pattern)
+        first, _ = self.run_main({'version': -1}, find_ordinance=some, body=lambda mst: U.ET.fromstring('<a/>'))
+        self.assertEqual([r['name'] for r in first['regions'] if not r.get('checkedAt')], ['광주광역시', '목포시', '여수시'])
+        self.assertNotIn('newer', json.dumps(first))
+        asked = set()
+
+        def rest(name, *a):
+            asked.add(name)
+            return find(name, *a)
+        second, _ = self.run_main(first, ['--max-age-days', '5'], find_ordinance=rest, body=lambda mst: U.ET.fromstring('<a/>'))
+        self.assertEqual(asked, {'전남광주통합특별시', '광주광역시', '목포시', '여수시'})
+        self.assertTrue(all(r.get('checkedAt') for r in second['regions']))
+
+    def test_laws_failing_keeps_old_date_and_retries(self):
+        def no(*a, **k):
+            raise RuntimeError('끊김')
+        prev = table()
+        first, log = self.run_main(prev, ['--max-age-days', '5'], find_ordinance=self.finder(), law_tables=no)
+        self.assertEqual(first['checkedAt'], prev['checkedAt'])
+        self.assertEqual(first['lawTables'], prev['lawTables'])
+        self.assertIn('::warning::법령 별표', log)
+        second, _ = self.run_main(first, ['--max-age-days', '5'], find_ordinance=no)  # 지자체는 새것이라 안 부르고 법령만
+        self.assertGreater(second['checkedAt'], ago(1))
+
+    def test_ordinary_deploy_keeps_table(self):
+        def no(*a, **k):
+            raise AssertionError('부르면 안 됨')
+        prev = table(400)
+        out, _ = self.run_main(prev, ['--max-age-days', '5', '--keep'], find_ordinance=no, transition_note=no, law_articles=no, law_tables=no)
+        self.assertEqual(out, prev)
+
     def test_deadline(self):
         U.GATE.reset(time.monotonic() - 1)
         with self.assertRaises(U.Stopped):

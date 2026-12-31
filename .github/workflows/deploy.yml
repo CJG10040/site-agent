@@ -136,8 +136,8 @@ jobs:
           mkdir -p public/law
           curl -sf https://cjg10040.github.io/site-agent/law/ordinances.json -o "$RUNNER_TEMP/prev.json" || echo "지난 표 없음"
           # 보통 배포(합치기·미리보기)는 표가 오래됐어도 새로 받지 않음 — 매주 받기가 실패하면 배포마다 60분씩 멈췄음 (2026-12-31). 지난 표가 없을 때만 받음
-          DAYS=36500; if [ "$WEEKLY" = "true" ]; then DAYS=5; fi
-          ARGS="--out public/law/ordinances.json --prev $RUNNER_TEMP/prev.json --max-age-days $DAYS"
+          ARGS="--out public/law/ordinances.json --prev $RUNNER_TEMP/prev.json --max-age-days 5"
+          if [ "$WEEKLY" != "true" ]; then ARGS="$ARGS --keep"; fi
           if [ "$FORCE" = "true" ]; then ARGS="$ARGS --force"; fi
           python3 tools/law/update_ordinances.py $ARGS
       - name: 조례 표가 없으면 지난 표로 (받기가 실패하거나 시간이 넘었을 때)
