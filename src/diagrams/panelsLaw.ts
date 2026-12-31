@@ -139,7 +139,12 @@ export const LAW_PANEL: PanelDef = {
       const name = `${z.name}${zones.length > 1 ? ` (대지의 ${Math.round(z.share * 100)}%)` : ''}`
       const b = rowOf(bcr, z)
       const f = rowOf(far, z)
-      if (b && f) return `${name}: 건폐율 ${b.pct}% 이하, 용적률 ${fmt(f.pct)}% 이하 — ${c.region?.urban?.name ?? '도시계획 조례'} ${[...new Set([b.article, f.article])].filter(Boolean).join('·')}`
+      if (b || f) {
+        // 한쪽만 조례 표에 있으면 다른 쪽은 법 상한 (아래 넓이 셈과 같은 숫자로)
+        const bt = b ? `건폐율 ${b.pct}% 이하` : z.rule ? `건폐율 ${z.rule.bcr}% 이하(법 상한)` : '건폐율은 토지이음에서 확인'
+        const ft = f ? `용적률 ${fmt(f.pct)}% 이하` : z.rule ? `용적률 ${fmt(z.rule.farMax)}% 이하(법 상한)` : '용적률은 토지이음에서 확인'
+        return `${name}: ${bt}, ${ft} — ${c.region?.urban?.name ?? '도시계획 조례'} ${[...new Set([b?.article, f?.article])].filter(Boolean).join('·')}`
+      }
       return z.rule ? `${name}: 건폐율 ${z.rule.bcr}% 이하, 용적률 ${z.rule.farMin}~${z.rule.farMax}% 범위에서 조례로 정함` : `${z.name}: 건폐율·용적률 표를 찾지 못함 — 토지이음에서 확인`
     }
     const sunZones = zones.filter((z) => z.rule?.sunlight)

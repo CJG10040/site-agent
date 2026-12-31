@@ -147,13 +147,13 @@ export default function BoardView({ project, defs, panels, busy, data, terrain, 
             <span className="muted small">
               {s.paper} {s.landscape ? '가로' : '세로'} ({w}×{h}mm) · 도판 {order.length}장 · {pages ? `${pages.length}쪽` : '보드를 만드는 중…'}
             </span>
-            <button type="button" className="btn primary" onClick={printBoard} disabled={busy || !!working || !defs.length}>
+            <button type="button" className="btn primary" onClick={printBoard} disabled={busy || !!working || !defs.length || ordinances === undefined}>
               {working === 'print' ? '인쇄 준비 중…' : '인쇄 / PDF로 저장'}
             </button>
-            <button type="button" className="btn" onClick={() => void download('png')} disabled={busy || !!working || !defs.length}>
+            <button type="button" className="btn" onClick={() => void download('png')} disabled={busy || !!working || !defs.length || ordinances === undefined}>
               {working === 'png' ? '만드는 중…' : 'PNG (300dpi)'}
             </button>
-            <button type="button" className="btn" onClick={() => void download('svg')} disabled={busy || !!working || !defs.length}>
+            <button type="button" className="btn" onClick={() => void download('svg')} disabled={busy || !!working || !defs.length || ordinances === undefined}>
               {working === 'svg' ? '만드는 중…' : 'SVG'}
             </button>
           </>,

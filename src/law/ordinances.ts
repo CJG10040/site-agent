@@ -154,6 +154,15 @@ export function ordinanceStamp(r: RegionTable | null): string {
   return r ? [r.urban?.mst ?? '', r.building?.mst ?? ''].join('/') : ''
 }
 
+/**
+ * 도판 열쇠에 넣을 조례의 판. 표를 받는 중(undefined)이면 지난번에 본 판으로 봐 '바뀜'이 깜빡이지 않게 하고,
+ * 받지 못했으면(null) 비움 — 법 상한으로 그린 그림이 조례 값 그림으로 저장되지 않게
+ */
+export function stampFor(table: OrdinanceTable | null | undefined, project: Project, remembered: string | null): string {
+  if (!regionIdOf(project) || table === null) return ''
+  return table ? ordinanceStamp(regionOf(table, project)) : (remembered ?? '')
+}
+
 /** 용도지역 이름 맞추기 (띄어쓰기·가운뎃점 빼고) */
 export function zoneKey(name: string): string {
   return name.replace(/[\s·ㆍ]/g, '')

@@ -29,7 +29,7 @@ import { isCancelled } from '../lib/jobCancel'
 import { panelRulesKey, rulesFor } from './panelRules'
 import { fontStyleBlob, svgBlobWithFont } from '../lib/fonts'
 import { lawCtxAlways } from '../law/envelopeData'
-import { limitRegion, loadOrdinances, ordinanceStamp, regionOf } from '../law/ordinances'
+import { limitRegion, loadOrdinances, regionOf, stampFor } from '../law/ordinances'
 import { useOrdinances } from '../law/useOrdinances'
 import { getPanelImage, listPanelImageIds, putPanelImage } from '../model/db'
 import { idle, makeThumb } from './thumb'
@@ -194,6 +194,16 @@ function usesOf(id: string, s: DiagramSettings): string[] {
   if (id === EXPLODED_ID) return explodedLayers(s)
   const o = isOverlayId(id) ? overlaySpec(s, id) : null
   return o ? [o.base, o.top] : [id]
+}
+
+/** 건폐율·용적률 글이 실리는 도판: 9번과, 9번을 고른 겹쳐 보기 */
+export const showsLaw = (id: string, s: DiagramSettings): boolean => id === LAW_ID || (isOverlayId(id) && usesOf(id, s).includes(LAW_ID))
+
+/** 조례가 개정되면 다시 그려야 하는 도판의 열쇠 조각 (9번·겹쳐 보기 = 도시계획 조례, 10번 = 도시계획·건축 조례). 표에 없는 지역은 빈 글 */
+export function ordinanceKey(id: string, s: DiagramSettings, stamp: string, parcelArea: number | null): string {
+  if (!stamp) return ''
+  if (id === ENVELOPE_ID) return `|ord:${hashOf(stamp)}`
+  return showsLaw(id, s) ? `|ord:${hashOf(`${stamp.split('/')[0]}|${parcelArea ?? ''}`)}` : ''
 }
 
 async function analyze(data: DiagramData): Promise<TerrainAnalysis | null> {
@@ -372,7 +382,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
   // 조례 표 (2026-12-31): 이 대지의 조례가 개정되면 9·10번에 '바뀜'이 뜨게. 표를 받는 동안은 지난번에 본 판으로 봄(잠깐 '바뀜'이 깜빡이지 않게)
   const table = useOrdinances()
   const stampKey = `site-agent:ordinance-stamp:${law.regionId ?? ''}`
-  const lawStamp = !law.regionId ? '' : table ? ordinanceStamp(regionOf(table, project)) : (readSetting(stampKey) ?? '')
+  const lawStamp = stampFor(table, project, readSetting(stampKey))
   useEffect(() => {
     if (table && law.regionId) writeSetting(stampKey, lawStamp)
   }, [table, stampKey, lawStamp, law.regionId])
@@ -391,7 +401,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
       const lKey = labels.length ? `|labels:${hashOf(labels.map((l) => `${l.key}:${l.dx.toFixed(1)},${l.dy.toFixed(1)}:${l.hidden ? 1 : 0}`).join('|'))}` : ''
       // 설계안 비교: 고른 안들의 서명(안·위치·환경 계산 시각)
       const cKey = COMPARE_IDS.includes(def.id) ? `|cmp:${hashOf(compareSig)}` : ''
-      const oKey = lawStamp && (def.id === ENVELOPE_ID || def.id === LAW_ID) ? `|ord:${hashOf(def.id === LAW_ID ? `${lawStamp.split('/')[0]}|${law.parcelArea ?? ''}` : lawStamp)}` : ''
+      const oKey = ordinanceKey(def.id, settings, lawStamp, law.parcelArea)
       const wKey = (def.id === ENVELOPE_ID ? `|law:${hashOf(lawSig)}` : '') + oKey
       const pKey = panel ? `|panel:${hashOf(panelRulesKey(settings, def.id))}${rulesFor(settings, def.id).font ? `|f:${hashOf(fSig)}` : ''}` : ''
       const key = `r${DRAW_REV}|${dKey}|${def.id}|${settingsKey(def.id, settings)}|${vworldKey ? 'k' : '-'}${sKey}${yKey}${lKey}${cKey}${wKey}${pKey}`
@@ -513,7 +523,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
         if (!alive) return
         try {
           const pr = panel ? rulesFor(settings, def.id) : null
-          const extra = isSynthId(def.id) ? { synth, labels, panel: pr } : COMPARE_IDS.includes(def.id) ? { labels, scenarios: compareScenarios(), panel: pr } : { labels, panel: pr, law, region: def.id === LAW_ID ? limitRegion(regionOf(await loadOrdinances(), project)) : null }
+          const extra = isSynthId(def.id) ? { synth, labels, panel: pr } : COMPARE_IDS.includes(def.id) ? { labels, scenarios: compareScenarios(), panel: pr } : { labels, panel: pr, law, region: showsLaw(def.id, settings) ? limitRegion(regionOf(await loadOrdinances(), project)) : null }
           let r: RenderedPanel
           if (drawsOnMain(def.id, usesOf(def.id, settings), synth.state.base)) r = await renderPanel(def, data, settings, vworldKey, date, t, extra)
           else {

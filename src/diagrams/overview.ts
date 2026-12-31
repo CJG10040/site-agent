@@ -38,13 +38,14 @@ export function siteOverview(project: Project, d: DiagramData, terrain: TerrainA
     else if (bcr && far) {
       const rows = [...bcr.zones, ...far.zones]
       const articles = [...new Set(rows.filter((r) => r.fromOrdinance).map((r) => r.article).filter(Boolean))].join('·')
+      const mark = rows.every((r) => r.fromOrdinance) ? '' : rows.some((r) => r.fromOrdinance) ? ' (일부 법 상한)' : ' (법 상한)'
       const from = rows.every((r) => r.fromOrdinance)
         ? `${region?.urban?.name} ${articles}`.trim()
         : rows.some((r) => r.fromOrdinance)
           ? `${region?.urban?.name} ${articles}, 조례 표에 없는 용도지역은 법 상한`
           : '국토계획법 시행령 상한 — 조례로 더 낮을 수 있음'
       const land = parcelAreaOf(project) ?? a
-      site.push({ label: LIMIT_LABEL, value: `${fmt(bcr.pct, 1)}% · ${fmt(far.pct, 1)}%`, note: `${from}${zones.length > 1 ? ' · 여러 용도지역이라 면적 비율로 나눈 평균' : ''} · 지구단위계획이 있으면 그것이 먼저` })
+      site.push({ label: LIMIT_LABEL, value: `${fmt(bcr.pct, 1)}% · ${fmt(far.pct, 1)}%${mark}`, note: `${from}${zones.length > 1 ? ' · 여러 용도지역이라 면적 비율로 나눈 평균' : ''} · 지구단위계획이 있으면 그것이 먼저` })
       site.push({ label: '최대 건축면적·연면적 (상한 기준)', value: `${fmt((land * bcr.pct) / 100)}㎡ · ${fmt((land * far.pct) / 100)}㎡`, note: '대지 면적 × 상한, 지상층만 · 참고용' })
     }
   }
