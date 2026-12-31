@@ -117,7 +117,7 @@ export const EXPLODED_PANEL: PanelDef = {
           const ex = cx + k * halfW
           const lx = ex + LEAD
           const ly = cy + k * rightY
-          return `<path d="M${(ex + 4).toFixed(1)} ${ly.toFixed(1)}H${(lx - 6).toFixed(1)}" stroke="${c.pal.subtle}" stroke-width="1"/><text x="${lx.toFixed(1)}" y="${(ly + 6 * c.ty.k('label')).toFixed(1)}" font-size="${c.ty.v('label', nameFs)}" font-weight="600" fill="${c.pal.ink}"><tspan fill="${c.pal.subtle}" font-weight="400">${String(i + 1).padStart(2, '0')}  </tspan>${esc(label(p.id))}</text>`
+          return `<path d="M${(ex + 4).toFixed(1)} ${ly.toFixed(1)}H${(lx - 6).toFixed(1)}" stroke="${c.pal.subtle}" stroke-width="1"/><text x="${lx.toFixed(1)}" y="${(ly + (nameFs / 3) * c.ty.k('label')).toFixed(1)}" font-size="${c.ty.v('label', nameFs)}" font-weight="600" fill="${c.pal.ink}"><tspan fill="${c.pal.subtle}" font-weight="400">${String(i + 1).padStart(2, '0')}  </tspan>${esc(label(p.id))}</text>`
         })() +
         `</g>`
       tops.push(corners.map(([x, y]) => pl.P(x, y)))

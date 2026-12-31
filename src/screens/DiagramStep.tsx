@@ -995,7 +995,7 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
                       const on = core.includes(p.id)
                       return (
                         <label key={p.id} className="check-row small">
-                          <input type="checkbox" checked={on} disabled={on && core.length === 1} onChange={() => setCore(writeCore(on ? core.filter((x) => x !== p.id) : [...core, p.id]))} />
+                          <input type="checkbox" checked={on} disabled={on && tabDefs(tab).length === 1} onChange={() => setCore(writeCore(on ? core.filter((x) => x !== p.id) : [...core, p.id]))} />
                           {String(panelNumber(p.id)).padStart(2, '0')} {p.title}
                         </label>
                       )
