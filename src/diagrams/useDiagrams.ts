@@ -506,6 +506,12 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
     void (async () => {
       setBusy(true)
       setDrawError(null)
+      // 조례 값을 쓰는 도판은 표를 받은 뒤에 — 받는 중에 정한 열쇠와 실제 표가 다르면(개정·받지 못함) 그만두고, 표가 화면에 들어온 뒤 새 열쇠로 다시 시작함
+      if (wantDraw.some((j) => j.def.id === ENVELOPE_ID || showsLaw(j.def.id, settings))) {
+        const now = stampFor(await loadOrdinances(), project, null)
+        // 그릴 도판의 열쇠가 달라질 때만 (열쇠가 바뀌면 이 차례가 저절로 다시 시작됨)
+        if (!alive || wantDraw.some((j) => ordinanceKey(j.def.id, settings, now, law.parcelArea) !== ordinanceKey(j.def.id, settings, lawStamp, law.parcelArea))) return
+      }
       setQueue(wantDraw.map((j) => j.def.id))
       const needsTerrain = wantDraw.some((j) => usesOf(j.def.id, settings).some((x) => TERRAIN_IDS.has(x)) || (isSynthId(j.def.id) && TERRAIN_IDS.has(synth.state.base)))
       if (needsTerrain) setProgress({ done: 0, total: wantDraw.length, label: '지형 분석' })
