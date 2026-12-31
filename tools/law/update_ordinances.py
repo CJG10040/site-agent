@@ -900,6 +900,7 @@ def main() -> int:
             prev = None
 
     now = dt.datetime.now(dt.timezone.utc)
+
     def save(table: dict) -> None:
         with open(a.out, 'w', encoding='utf-8', errors='replace') as f:
             json.dump(table, f, ensure_ascii=False, separators=(',', ':'))
@@ -915,6 +916,13 @@ def main() -> int:
             save(prev)
         return 0
 
+    if prev and 'lawsCheckedAt' not in prev:
+        # 예전 모양의 표: 받은 날이 표에 하나뿐 — 지자체와 법령에 나눠 적음
+        prev['lawsCheckedAt'] = prev['checkedAt']
+        for r in prev.get('regions', []):
+            if not r.get('stale'):
+                r.setdefault('checkedAt', prev['checkedAt'])
+
     prev_by_id = {r['id']: r for r in (prev or {}).get('regions', [])}
     only = {x.strip() for x in a.only.split(',') if x.strip()}
     wanted = [r for r in REGIONS if not only or r['name'] in only]
@@ -928,7 +936,7 @@ def main() -> int:
     # 오래된 곳부터 — 도중에 멈춰도 다음번에 남은 곳을 먼저 받게
     todo = sorted((r for r in wanted if a.force or a.only or not young(seen_at(r))), key=seen_at)
     # 법령(조문·별표·특별법)을 받은 날도 따로 — 지자체만 새로 받고 법령은 옛것인데 다 새것처럼 보이지 않게
-    laws_at = (prev or {}).get('lawsCheckedAt') or (prev or {}).get('checkedAt') or ''
+    laws_at = (prev or {}).get('lawsCheckedAt') or ''
     need_laws = a.force or not young(laws_at)
     if prev and not todo and not need_laws:
         print('모두 새것 — 그대로 씀')

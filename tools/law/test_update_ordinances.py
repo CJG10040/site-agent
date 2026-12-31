@@ -169,6 +169,27 @@ class Refresh(unittest.TestCase):
         second, _ = self.run_main(first, ['--max-age-days', '5'], find_ordinance=no)  # 지자체는 새것이라 안 부르고 법령만
         self.assertGreater(second['checkedAt'], ago(1))
 
+    def test_first_run_without_laws_retries_them(self):
+        def no(*a, **k):
+            raise RuntimeError('끊김')
+        first, _ = self.run_main({'version': -1}, find_ordinance=self.finder(), body=lambda mst: U.ET.fromstring('<a/>'), law_tables=no)
+        self.assertIsNone(first['lawTables'])
+        second, _ = self.run_main(first, ['--max-age-days', '5'], find_ordinance=no, law_tables=lambda prev=None: {'b': 2})
+        self.assertEqual(second['lawTables'], {'b': 2})
+
+    def test_old_table_shape_keeps_old_date_when_one_fails(self):
+        prev = table()
+        for r in prev['regions']:
+            del r['checkedAt']
+        find = self.finder()
+
+        def one_fails(name, *a):
+            if name == '목포시':
+                raise RuntimeError('끊김')
+            return find(name, *a)
+        out, _ = self.run_main(prev, ['--max-age-days', '5'], find_ordinance=one_fails)
+        self.assertEqual(out['checkedAt'], prev['checkedAt'])
+
     def test_ordinary_deploy_keeps_table(self):
         def no(*a, **k):
             raise AssertionError('부르면 안 됨')
