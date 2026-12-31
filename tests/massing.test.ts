@@ -120,7 +120,7 @@ describe('도판', () => {
     const on = (await go(true)).svg
     expect(on).toContain('방위표_3D')
     const south = await renderPanel(def, buildDiagramData(p) as DiagramData, { ...DEFAULT_SETTINGS, cam3d: { az: 180 } }, '', '2026-12-01', null, { law: lawCtxAlways(p), panel: { ...DEFAULT_RULES, mapMM: 60, north: true } })
-    const [, ny, nfs] = /id="방위표_3D">.*?<text x="[^"]*" y="([\d.]+)" font-size="([\d.]+)"/.exec(south.svg)!
+    const [, ny, nfs] = /id="방위표_3D">.*?<text [^>]*?\by="([\d.]+)" font-size="([\d.]+)"/.exec(south.svg)!
     expect(Number(ny)).toBeGreaterThan(Number(nfs) * 0.8)
     const [, y, fs] = /y="([\d.]+)" font-size="([\d.]+)"[^>]*><tspan[^>]*>1<\/tspan>/.exec(on)!
     expect(Number(y)).toBeGreaterThan(Number(fs))
