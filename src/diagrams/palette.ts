@@ -15,10 +15,11 @@
 //   ④ 새 묶음의 범주색은 차분하게(채도를 낮춤) — 이웃 칸은 그대로 보통 눈 ΔE ≥ 15, 색약 ΔE ≥ 15. 용도 색은 관례(주거 노랑 · 상업 빨강 ·
 //      공공 파랑 · 공장 보라)를 지킨 차분한 7색(use)
 
-import type { DiagramSettings, PaletteEdit, PaletteId, RampId } from '../model/types'
+import type { DiagramSettings, PaletteEdit, PaletteId, RampId, SynthTone, ThemeSpec } from '../model/types'
+import { fieldSteps, oneColor } from './oneColor'
 import { contrast, deNormal, hexToOklch, oklchToHex, themePalette } from './themePalette'
 
-export type PaletteGroup = '기본' | '예전 기본' | '종이톤' | '파스텔' | '재료' | '어두운 바탕' | '선명한 대비' | '테마색'
+export type PaletteGroup = '단색' | '기본' | '예전 기본' | '종이톤' | '파스텔' | '재료' | '어두운 바탕' | '선명한 대비' | '테마색'
 
 export interface Palette {
   id: PaletteId
@@ -54,6 +55,12 @@ export interface Palette {
   use?: string[]
   /** 따로 고른 단계색 (덮었을 때만) */
   rampId?: Exclude<RampId, 'auto'>
+  /** 단색: 색 하나의 농담과 회색만으로 짠 묶음 (oneColor.ts) — 묶음 전용 색을 쓰지 않음 */
+  single?: boolean
+  /** 종합 다이어그램 방향색 (단색만) */
+  tones?: Record<SynthTone, string>
+  /** 용도지역 묶음별 색 (단색만 — 그 밖은 관례 색) */
+  zones?: Record<'residential' | 'commercial' | 'industrial' | 'green' | 'other', string>
   /** 학생이 색을 고친 묶음 (기본 묶음 전용 색 대신 묶음 색을 씀) */
   custom?: boolean
 }
@@ -81,7 +88,22 @@ export function fitRamp(stops: string[], paper: string, dark: boolean): string[]
 const CAT_CALM = ['#f1d680', '#e5905a', '#bb4f5c', '#5a89be', '#57b9a1', '#6d4886', '#c8c7c4', '#68482c']
 const USE_CALM = ['#f3eab0', '#f2b966', '#de7f4b', '#b64656', '#5b96c1', '#684f8c', '#a1adb5']
 
+/** 단색 묶음: 바탕·글자·단계색(약함 → 강함)·대지 강조만 정하고 나머지는 oneColor가 짬 */
+function single(id: PaletteId, label: string, paper: string, ink: string, subtle: string, seq: string[], accent: string, dark = false): Palette {
+  return oneColor({ id, label, group: '단색', kind: 'color', dark, paper, ink, subtle, base: paper, unknown: paper, water: paper, green: paper, accent, cat: [], seq, div: [] })
+}
+
 export const PALETTES: Palette[] = [
+  // ── 단색 (2026-12-31, 학생이 모은 핀터레스트 패널 223장 가운데 단색 78장의 색을 재서 정함 — 값은 직접 다듬음)
+  single('oneCobalt', '코발트', '#fbfaf8', '#1a2042', '#6a6f8a', ['#dde3f5', '#a9b7e4', '#6c84cd', '#3853a9', '#1b2b6a'], '#e8472b'),
+  single('oneRed', '레드라인', '#fcfaf8', '#231b1a', '#756a67', ['#fadfd7', '#f2a896', '#e2674f', '#c42f1d', '#7a1711'], '#1c1a1a'),
+  single('oneTerra', '테라코타', '#f8f0e8', '#38221e', '#7d665e', ['#f1d7c8', '#e0a994', '#c6765e', '#994636', '#5a251e'], '#11505a'),
+  single('oneForest', '숲', '#f8f8f3', '#18251f', '#647068', ['#dce8da', '#a8c6ad', '#679a80', '#2f6955', '#113c32'], '#e0552b'),
+  single('oneOchre', '황토', '#fcfaf4', '#2b2419', '#776d5c', ['#f9e9c4', '#ecc97f', '#d69c37', '#a16c1b', '#5c3c13'], '#23211f'),
+  single('oneSepia', '바랜 종이', '#f3ebd8', '#33291c', '#776a55', ['#e5d3ad', '#c9af80', '#a08555', '#6e5636', '#40301f'], '#cc3316'),
+  single('oneFog', '안개', '#f1f3f4', '#1e2a31', '#66747d', ['#d8e0e5', '#aebdc6', '#7d94a1', '#4d6574', '#243743'], '#d8612a'),
+  single('oneBlack', '먹', '#fafaf8', '#1d1d1b', '#6f6e6a', ['#e2e1de', '#b6b5b1', '#84837f', '#4e4d4a', '#1f1f1d'], '#df3f2b'),
+  single('oneBlueprint', '청사진', '#1b2e69', '#eef1fa', '#a9b5da', ['#34509b', '#5a75bf', '#8ca2da', '#c1cdf0', '#ffffff'], '#ffb347', true),
   // ── 기본 (5판, 2026-12-03)
   {
     // 따뜻한 연회색 건물 + 빨간 대지 + 따뜻한 단계색, 범주색은 차분하게
@@ -459,20 +481,29 @@ export const PALETTES: Palette[] = [
   },
 ]
 
-export const PALETTE_GROUPS: PaletteGroup[] = ['기본']
+export const PALETTE_GROUPS: PaletteGroup[] = ['단색', '기본']
 /** 예전 묶음 (2026-11 판) — 화면에서 접어 둠, 고른 프로젝트는 그대로 */
 export const LEGACY_GROUPS: PaletteGroup[] = ['예전 기본', '종이톤', '파스텔', '재료', '어두운 바탕', '선명한 대비']
 
 export const isLegacy = (id: PaletteId | undefined) => LEGACY_GROUPS.includes(paletteOf(id).group)
 
 export function paletteOf(id: PaletteId | undefined): Palette {
-  return PALETTES.find((p) => p.id === id) ?? PALETTES[0]
+  return PALETTES.find((p) => p.id === id) ?? PALETTES.find((p) => p.id === 'std')!
 }
 
-/** 단계색 덮기 (흑백 묶음은 명도로 구분하므로 그대로) */
-export function withRamp(pal: Palette, ramp: RampId | undefined): Palette {
-  if (!ramp || ramp === 'auto' || pal.kind === 'mono') return pal
-  return { ...pal, seq: fitRamp(RAMPS[ramp], pal.paper, !!pal.dark), rampId: ramp }
+/** 단계색 덮기 (흑백 묶음은 명도로 구분하므로 그대로).
+ *  2026-12-31: 처음 값은 '모든 도판에' — 고른 색의 농담으로 용도·업종·소음까지 모두. scope 'seq'면 예전처럼 층수·밀도 같은 단계 도판만 */
+export function withRamp(pal: Palette, ramp: RampId | undefined, scope?: 'seq'): Palette {
+  // 단색 묶음은 그 색이 곧 단계색
+  if (!ramp || ramp === 'auto' || pal.kind === 'mono' || pal.single) return pal
+  const out = { ...pal, seq: fitRamp(RAMPS[ramp], pal.paper, !!pal.dark), rampId: ramp }
+  return scope === 'seq' ? out : oneColor(out)
+}
+
+/** 테마색 묶음 — '한 색으로'면 테마색의 농담만으로 */
+export function themeOf(spec: ThemeSpec): Palette {
+  const p = themePalette(spec)
+  return spec.one ? oneColor(p) : p
 }
 
 export type SingleColorKey = 'paper' | 'ink' | 'subtle' | 'base' | 'unknown' | 'water' | 'green' | 'accent'
@@ -505,6 +536,15 @@ export function isHex(v: string | undefined): v is string {
 /** 묶음에 학생이 고친 색을 얹는다 (빈 칸·잘못된 값은 묶음 색 그대로) */
 export function applyPaletteEdit(pal: Palette, edit: PaletteEdit | undefined): Palette {
   if (!edit) return pal
+  if (pal.single) {
+    // 단색은 바탕·글자·단계색·강조를 고치면 나머지 색도 거기서 다시 짬
+    const one = editColors(pal, { paper: edit.paper, ink: edit.ink, accent: edit.accent, seq: edit.seq })
+    return editColors(one === pal ? pal : { ...oneColor(one), custom: true }, edit)
+  }
+  return editColors(pal, edit)
+}
+
+function editColors(pal: Palette, edit: PaletteEdit): Palette {
   let changed = false
   const out: Palette = { ...pal }
   for (const { key } of EDIT_FIELDS) {
@@ -530,11 +570,11 @@ export function applyPaletteEdit(pal: Palette, edit: PaletteEdit | undefined): P
   return out
 }
 
-type ColorSettings = Pick<DiagramSettings, 'palette' | 'colors' | 'panelStyles' | 'theme' | 'ramp'>
+type ColorSettings = Pick<DiagramSettings, 'palette' | 'colors' | 'panelStyles' | 'theme' | 'ramp' | 'rampScope'>
 
 /** 보드 전체의 고치기 전 묶음 (테마색 조합이 있으면 그것) */
 export function boardBase(settings: ColorSettings): Palette {
-  return settings.theme ? themePalette(settings.theme) : paletteOf(settings.palette)
+  return settings.theme ? themeOf(settings.theme) : paletteOf(settings.palette)
 }
 
 /** 이 도판에 쓸 색: 도판 덮어쓰기에 테마색·묶음이 있으면 그것 + 도판 색, 없으면 보드 전체(묶음 또는 테마색) + 전체 고친 색 + 도판 색.
@@ -542,20 +582,27 @@ export function boardBase(settings: ColorSettings): Palette {
 export function paletteFor(settings: ColorSettings, panelId?: string): Palette {
   const ps = panelId ? settings.panelStyles?.[panelId] : undefined
   const r = settings.ramp
-  if (ps?.theme) return applyPaletteEdit(withRamp(themePalette(ps.theme), r), ps.colors)
-  if (ps?.palette) return applyPaletteEdit(withRamp(paletteOf(ps.palette), r), ps.colors)
-  return applyPaletteEdit(applyPaletteEdit(withRamp(boardBase(settings), r), settings.colors), ps?.colors)
+  const sc = settings.rampScope
+  if (ps?.theme) return applyPaletteEdit(withRamp(themeOf(ps.theme), r, sc), ps.colors)
+  if (ps?.palette) return applyPaletteEdit(withRamp(paletteOf(ps.palette), r, sc), ps.colors)
+  return applyPaletteEdit(applyPaletteEdit(withRamp(boardBase(settings), r, sc), settings.colors), ps?.colors)
 }
 
 /** 다시 그려야 하는지 가리는 색 열쇠 */
 export function paletteKey(settings: ColorSettings, panelId?: string): string {
   const p = paletteFor(settings, panelId)
-  return p.custom ? `${p.id}~${[p.paper, p.ink, p.subtle, p.base, p.unknown, p.water, p.green, p.accent, ...p.cat, ...p.seq, ...p.div].join('').replace(/#/g, '')}` : p.rampId ? `${p.id}~${p.rampId}` : p.id
+  const one = p.single ? '1' : ''
+  return p.custom ? `${p.id}${one}~${[p.paper, p.ink, p.subtle, p.base, p.unknown, p.water, p.green, p.accent, ...p.cat, ...p.seq, ...p.div].join('').replace(/#/g, '')}` : p.rampId ? `${p.id}${one}~${p.rampId}` : p.id
+}
+
+/** 패널의 글자·선·배경을 도판과 같은 색으로 맞출 때 쓰는 색 코드 (한 줄에 하나) */
+export function paletteCodes(p: Palette): string {
+  return [`바탕 ${p.paper}`, `글자·선 ${p.ink}`, `보조 글자 ${p.subtle}`, `단계색 ${p.seq.join(' ')}`, `옅은 회색(바탕 건물) ${p.base}`, `포인트(대지) ${p.accent}`].join('\n')
 }
 
 /** 기본 묶음을 고치지 않고 그대로 쓰는지 (그 묶음 전용 색을 쓸 때) */
 export function isStock(pal: Palette, id: PaletteId): boolean {
-  return pal.id === id && !pal.custom
+  return pal.id === id && !pal.custom && !pal.single
 }
 
 function hex(c: string): [number, number, number] {
@@ -646,6 +693,7 @@ export function speedColors(pal: Palette): string[] {
 /** 더위 (약함 → 강함). stockRamp = 기본 묶음 전용 단계 */
 export function heatColors(pal: Palette, n: number, stockRamp: (n: number) => string[]): string[] {
   if (pal.kind === 'mono') return monoShades(pal, n)
+  if (pal.single) return fieldSteps(pal, n)
   if (isStock(pal, 'default')) return stockRamp(n)
   if (isStock(pal, 'cvd')) return steps(pal, n)
   return ramp([mix(pal.paper, pal.div[3], 0.35), pal.div[3], pal.div[4], mix(pal.div[4], pal.dark ? '#ffffff' : '#000000', 0.3)], n)
@@ -694,6 +742,7 @@ export function zoningColor(name: string, pal: Palette): string {
   const group: ZoneGroup = hit?.[1] ?? 'other'
   const level = hit?.[2] ?? 1
   const max = group === 'residential' ? 5 : group === 'other' ? 2 : 3
+  if (pal.zones) return mix(pal.paper, pal.zones[group], 0.55 + 0.45 * (level / max))
   // 용도지역은 관례 색(주거 노랑·상업 빨강·공업 보라·녹지 초록)을 지킨다. 흑백·색약만 따로
   const base = (ZONE_BASE[pal.kind === 'mono' ? 'mono' : pal.id === 'cvd' ? 'cvd' : 'default'] ?? ZONE_BASE.default)[group]
   return mix(pal.paper, base, 0.35 + 0.65 * (level / max))

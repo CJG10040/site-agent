@@ -13,6 +13,7 @@ import { HEIGHT_SHORT, type DiagramData } from './data'
 import { projOf, siteRingsXY } from './move'
 import { arealRings, toXY } from '../lib/xy'
 import { sampleGrid, streamlineSvg, traceStreamlines, type Pt } from './raster'
+import { fieldSteps } from './oneColor'
 import { heatColors, isStock, mix, monoShades, ramp, steps, sunPathColors } from './palette'
 import type { PanelCtx, PanelDef } from './panels'
 import { newPixels, pngHref } from './rasterPng'
@@ -157,7 +158,7 @@ function sunPanel(scope: 'site' | 'wide'): PanelDef {
       const sunColors =
         c.pal.kind === 'mono'
           ? monoShades(c.pal, bins.length).reverse()
-          : isStock(c.pal, 'cvd')
+          : isStock(c.pal, 'cvd') || c.pal.single
             ? [...steps(c.pal, bins.length)].reverse()
             : sunRamp(bins.length)
       const keyOf = (h: number) => bins.filter((b) => h >= b).length - 1
@@ -566,6 +567,7 @@ const NOISE_MAX_D = 220
 
 function noiseColors(c: PanelCtx, n: number): string[] {
   if (c.pal.kind === 'mono') return monoShades(c.pal, n)
+  if (c.pal.single) return fieldSteps(c.pal, n)
   const p = c.pal
   return ramp([mix(p.paper, p.div[1], 0.55), p.div[1], mix(p.div[2], p.cat[0], 0.55), p.div[3], p.div[4], mix(p.div[4], p.dark ? '#ffffff' : '#000000', 0.35)], n)
 }

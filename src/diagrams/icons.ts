@@ -24,7 +24,7 @@ const GROUP_COLORS: Record<string, string[]> = {
 }
 
 export function poiGroups(pal: Palette): PoiGroup[] {
-  const cs = pal.custom || !GROUP_COLORS[pal.id] ? [pal.cat[3], pal.cat[0], pal.cat[2], pal.cat[4], pal.cat[5], pal.cat[6]] : GROUP_COLORS[pal.id]
+  const cs = pal.custom || pal.single || !GROUP_COLORS[pal.id] ? [pal.cat[3], pal.cat[0], pal.cat[2], pal.cat[4], pal.cat[5], pal.cat[6]] : GROUP_COLORS[pal.id]
   return GROUPS.map((g, i) => ({ ...g, color: cs[i] }))
 }
 

@@ -1,12 +1,12 @@
 // 도판 색: 묶음 고르기 + 테마색으로 만들기 + 색 직접 고치기 + 도판별 덮어쓰기 (14-A, 2026-11-12 사용자 결정).
 // 보드 전체에 한 묶음(또는 테마색 조합)을 쓰고, 고친 색은 전체(settings.colors) 또는 도판 하나(settings.panelStyles[id])에 저장한다.
 
-import { RotateCcw } from 'lucide-react'
+import { Copy, RotateCcw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { EDIT_FIELDS, EDIT_LISTS, LEGACY_GROUPS, PALETTE_GROUPS, PALETTES, RAMP_LABEL, boardBase, isLegacy, paletteFor, paletteOf, withRamp, type Palette } from '../diagrams/palette'
+import { EDIT_FIELDS, EDIT_LISTS, LEGACY_GROUPS, PALETTE_GROUPS, PALETTES, RAMP_LABEL, boardBase, isLegacy, paletteCodes, paletteFor, paletteOf, themeOf, withRamp, type Palette } from '../diagrams/palette'
 import { ORDERED_PANELS } from '../diagrams/panels'
 import { panelLabel } from '../diagrams/render'
-import { THEME_PAIRS, TONE_LABEL, themePalette } from '../diagrams/themePalette'
+import { THEME_PAIRS, TONE_LABEL } from '../diagrams/themePalette'
 import type { DiagramSettings, PaletteEdit, PaletteId, PanelStyle, RampId, ThemeSpec } from '../model/types'
 
 interface Props {
@@ -19,7 +19,7 @@ const DEFAULT_THEME: ThemeSpec = { color: THEME_PAIRS[0].color, point: THEME_PAI
 
 /** 묶음 단추에 보이는 색 띠: 바탕 · 바탕 건물 · 단계 · 범주 · 강조 */
 function Strip({ pal, wide = false }: { pal: Palette; wide?: boolean }) {
-  const cs = wide ? [pal.paper, pal.base, ...pal.seq, pal.cat[0], pal.cat[1], pal.cat[2], pal.cat[3], pal.cat[4], pal.cat[5], pal.div[0], pal.div[4], pal.accent] : [pal.paper, pal.base, pal.seq[1], pal.seq[3], pal.cat[3], pal.cat[0], pal.accent]
+  const cs = pal.single ? [pal.paper, ...pal.seq, pal.accent] : wide ? [pal.paper, pal.base, ...pal.seq, pal.cat[0], pal.cat[1], pal.cat[2], pal.cat[3], pal.cat[4], pal.cat[5], pal.div[0], pal.div[4], pal.accent] : [pal.paper, pal.base, pal.seq[1], pal.seq[3], pal.cat[3], pal.cat[0], pal.accent]
   return (
     <span className={`pal-strip${wide ? ' wide' : ''}`} aria-hidden="true">
       {cs.map((c, i) => (
@@ -35,7 +35,7 @@ function isEmptyEdit(e: PaletteEdit | undefined): boolean {
 }
 
 const sameTheme = (a: ThemeSpec | undefined, b: ThemeSpec) =>
-  !!a && a.color.toLowerCase() === b.color.toLowerCase() && (a.point ?? '').toLowerCase() === (b.point ?? '').toLowerCase() && a.tone === b.tone && (!!a.point || (a.harmony === b.harmony && a.variant === b.variant))
+  !!a && a.color.toLowerCase() === b.color.toLowerCase() && (a.point ?? '').toLowerCase() === (b.point ?? '').toLowerCase() && a.tone === b.tone && !!a.one === !!b.one && (!!a.point || (a.harmony === b.harmony && a.variant === b.variant))
 
 /** 예전 방식(포인트색 없음)으로 저장된 테마는 포인트색을 채워 새 방식 초안으로 */
 const asDraft = (t: ThemeSpec | undefined): ThemeSpec => (t ? { ...t, point: t.point ?? DEFAULT_THEME.point } : DEFAULT_THEME)
@@ -81,16 +81,18 @@ export default function StylePanel({ settings, setSettings }: Props) {
   const ps: PanelStyle | undefined = target === 'all' ? undefined : styles[target]
   const ownPalette = target !== 'all' && !!(ps?.palette || ps?.theme)
   const ramp = settings.ramp ?? 'auto'
-  const boardOnly = { palette: settings.palette, colors: settings.colors, theme: settings.theme, ramp }
+  const scope = settings.rampScope
+  const [copied, setCopied] = useState(false)
+  const boardOnly = { palette: settings.palette, colors: settings.colors, theme: settings.theme, ramp, rampScope: scope }
 
   // 지금 고치는 대상의 '고치기 전' 묶음과 고친 값 (따로 고른 단계색은 고치기 전 묶음에 들어감)
   const basePal: Palette =
     target === 'all'
-      ? withRamp(boardBase(settings), ramp)
+      ? withRamp(boardBase(settings), ramp, scope)
       : ps?.theme
-        ? withRamp(themePalette(ps.theme), ramp)
+        ? withRamp(themeOf(ps.theme), ramp, scope)
         : ps?.palette
-          ? withRamp(paletteOf(ps.palette), ramp)
+          ? withRamp(paletteOf(ps.palette), ramp, scope)
           : paletteFor(boardOnly)
   const edit: PaletteEdit = (target === 'all' ? settings.colors : ps?.colors) ?? {}
   const eff = target === 'all' ? paletteFor(boardOnly) : paletteFor(settings, target)
@@ -102,7 +104,7 @@ export default function StylePanel({ settings, setSettings }: Props) {
     setDraft((d) => (currentTheme ? asDraft(currentTheme) : d))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target])
-  const draftPal = themePalette(draft)
+  const draftPal = themeOf(draft)
   const draftInUse = sameTheme(currentTheme, draft)
 
   const savePanel = (next: PanelStyle | undefined) => {
@@ -126,7 +128,8 @@ export default function StylePanel({ settings, setSettings }: Props) {
   const pickPalette = (id: PaletteId) => {
     if (target === 'all') {
       // 묶음을 바꾸면 전체에서 고친 색·테마색은 비움 (다른 묶음 위에 얹으면 어색함)
-      setSettings({ palette: id, theme: undefined, colors: undefined })
+      // 단색은 그 색이 곧 단계색이라 따로 고른 단계색도 비움
+      setSettings({ palette: id, theme: undefined, colors: undefined, ...(paletteOf(id).single ? { ramp: undefined, rampScope: undefined } : {}) })
     } else savePanel(id === settings.palette && !settings.theme && isEmptyEdit(ps?.colors) ? undefined : { palette: id })
   }
   const useTheme = () => {
@@ -146,7 +149,8 @@ export default function StylePanel({ settings, setSettings }: Props) {
   }
   const palButton = (p: Palette) => (
     <button key={p.id} type="button" role="radio" aria-checked={activeId === p.id} className={`pal-btn${activeId === p.id ? ' on' : ''}`} onClick={() => pickPalette(p.id)}>
-      <Strip pal={withRamp(p, ramp)} />
+      {/* 묶음 견본은 그 묶음 자신의 색으로 (단계 도판만 덮을 때만 고른 단계색) */}
+      <Strip pal={scope === 'seq' ? withRamp(p, ramp, scope) : p} />
       <span>{p.label}</span>
     </button>
   )
@@ -191,11 +195,12 @@ export default function StylePanel({ settings, setSettings }: Props) {
         )}
         {PALETTE_GROUPS.map((g) => (
           <div key={g} className="pal-group" role="radiogroup" aria-label={`${g} 묶음`}>
-            <span className="pal-group-label">묶음</span>
+            <span className="pal-group-label">{g === '단색' ? '단색' : '여러 색'}</span>
             {PALETTES.filter((p) => p.group === g).map(palButton)}
+            {g === '단색' && <span className="muted small pal-note">색 하나의 농담과 회색으로 모든 도판을 그립니다. 대지만 포인트색입니다.</span>}
           </div>
         ))}
-        {target === 'all' && (
+        {target === 'all' && !rampBase.single && (
           <div className="pal-group" role="radiogroup" aria-label="단계색">
             <span className="pal-group-label">단계색</span>
             {(Object.keys(RAMP_LABEL) as RampId[]).map((r) => {
@@ -211,7 +216,10 @@ export default function StylePanel({ settings, setSettings }: Props) {
                 </button>
               )
             })}
-            <span className="muted small pal-note">층수·연대·밀도처럼 약함 → 강함을 칠하는 색. 묶음을 바꿔도 그대로입니다{rampBase.kind === 'mono' ? ' (흑백 묶음은 명도로만 구분해 단계색을 쓰지 않음)' : ''}.</span>
+            {ramp !== 'auto' && rampBase.kind !== 'mono' && (
+              <Mini label="단계색을 칠할 곳" value={scope ?? 'all'} options={[['all', '모든 도판에'], ['seq', '단계 도판만']]} onChange={(v) => setSettings({ rampScope: v === 'seq' ? 'seq' : undefined })} />
+            )}
+            <span className="muted small pal-note">'모든 도판에'는 용도·업종·소음·녹지까지 이 색의 농담으로, '단계 도판만'은 층수·연대·밀도처럼 약함 → 강함을 칠하는 도판에만 씁니다{rampBase.kind === 'mono' ? ' (흑백 묶음은 명도로만 구분해 단계색을 쓰지 않음)' : ''}.</span>
           </div>
         )}
         <details className="pal-legacy" open={legacyOn || undefined}>
@@ -251,6 +259,7 @@ export default function StylePanel({ settings, setSettings }: Props) {
               <code className="small">{draft.point}</code>
             </label>
             <Mini label="바탕" value={draft.tone} options={Object.entries(TONE_LABEL) as [ThemeSpec['tone'], string][]} onChange={(v) => setDraft({ ...draft, tone: v })} />
+            <Mini label="색 쓰는 방식" value={draft.one ? 'one' : 'many'} options={[['many', '여러 색'], ['one', '한 색으로']]} onChange={(v) => setDraft({ ...draft, one: v === 'one' ? true : undefined })} />
             <span className="theme-preview">
               <Strip pal={draftPal} wide />
             </span>
@@ -265,6 +274,22 @@ export default function StylePanel({ settings, setSettings }: Props) {
           이 검사를 모두 통과한 조합입니다. 물·녹지는 파랑·초록을 유지하고, 만든 뒤 아래 '색 직접 고치기'로 더 다듬을 수 있습니다.
         </p>
       </div>
+
+      <p className="small pal-copy">
+        <button
+          type="button"
+          className="btn small"
+          onClick={() => {
+            void navigator.clipboard.writeText(paletteCodes(eff)).then(() => {
+              setCopied(true)
+              window.setTimeout(() => setCopied(false), 2000)
+            })
+          }}
+        >
+          <Copy aria-hidden="true" /> {copied ? '복사했습니다' : '패널용 색 코드 복사'}
+        </button>{' '}
+        <span className="muted">패널의 글자·선·배경을 도판과 같은 색으로 맞출 때 씁니다.</span>
+      </p>
 
       <details className="color-edit" open={editedCount > 0 || undefined}>
         <summary className="small">
@@ -292,7 +317,8 @@ export default function StylePanel({ settings, setSettings }: Props) {
             </div>
           ))}
           <p className="muted small">
-            원칙: 도판 하나에 주제색 한 계열, 모르는 값은 '미상' 회색, 강조색은 대지 하나. 용도지역은 관례 색(주거 노랑·상업 빨강·공업 보라·녹지 초록)을 지킵니다.
+            원칙: 도판 하나에 주제색 한 계열, 모르는 값은 '미상' 회색, 강조색은 대지 하나. 용도지역은 관례 색(주거 노랑·상업 빨강·공업 보라·녹지 초록)을 지키고, 단색일 때만 그 색의 농담으로 칠합니다.
+            {eff.single && ' 단색에서는 바탕·글자·단계색·대지 강조를 고치면 나머지 색도 거기서 다시 만들어집니다.'}
             {editedCount > 0 && (
               <>
                 {' '}

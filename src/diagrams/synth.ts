@@ -207,8 +207,9 @@ function synthPanel(scale: SynthScale): PanelDef {
     // 범례: 색(방향 / 조건 먹색) → 기호 모양(먹색으로) → 굵기
     const used = TONE_ORDER.filter((t) => items.some((i) => i.tone === t))
     // 어두운 바탕에서는 먹색 대신 묶음의 글자색
-    const ink = c.pal.dark ? c.pal.ink : TONES.neutral.color
-    const legend: LegendItem[] = used.map((t) => ({ color: t === 'neutral' ? ink : TONES[t].color, label: t === 'neutral' ? '조건 (방향 없음, 먹색)' : TONES[t].label }))
+    const ink = c.pal.dark || c.pal.single ? c.pal.ink : TONES.neutral.color
+    const tones = c.pal.tones
+    const legend: LegendItem[] = used.map((t) => ({ color: t === 'neutral' ? ink : (tones?.[t] ?? TONES[t].color), label: t === 'neutral' ? '조건 (방향 없음, 먹색)' : TONES[t].label }))
     const syms = new Set(items.map(symOf))
     for (const sym of SYM_ORDER) if (syms.has(sym) && sym !== 'note' && sym !== 'card') legend.push({ color: ink, label: SYMS[sym].label, glyph: legendGlyph(sym, ink, sketch) })
     const weights = new Set(items.filter((i) => SYMS[symOf(i)].weighted).map((i) => i.weight ?? 2))
@@ -223,7 +224,7 @@ function synthPanel(scale: SynthScale): PanelDef {
     const judged = items.filter(needsEvidence)
     const nEv = { total: judged.length, linked: judged.filter((i) => hasEvidence(evidenceOf(i, s.cards))).length }
     return {
-      layers: [...base, { id: '종합_기호', svg: synthItemsSvg(items, c.f, s.cards, null, false, ink, c.ty, { sketch, findings }) }],
+      layers: [...base, { id: '종합_기호', svg: synthItemsSvg(items, c.f, s.cards, null, false, ink, c.ty, { sketch, findings, tones }) }],
       legendTitle: hasCond && hasDir ? '먹색 = 대지의 조건 · 색 = 설계 방향' : hasDir ? '색 = 설계 방향' : '먹색 = 대지의 조건',
       legend,
       summary: summaryOf(items, s.cards, c.panelLabel),

@@ -253,6 +253,8 @@ function midOf(px: P[]): P {
 
 /** 그리는 동안의 글자 단계 배율 (synthItemsSvg가 정함 — 동기라 섞이지 않음) */
 let TY: TypeScale = UNIT_TYPE
+/** 방향색 (단색 묶음이면 그 색에서) — synthItemsSvg 한 번 동안 */
+let TC: Partial<Record<SynthTone, string>> | undefined
 const halo = () => `paint-order="stroke" stroke="#ffffff" stroke-width="${TY.v('label', 4.5)}" stroke-linejoin="round"`
 
 /** 이미 놓은 기호 글의 자리 (synthItemsSvg 한 번 동안) — 글끼리 겹치지 않게 비켜 놓음 (2026-12-13 사용자 지적) */
@@ -368,7 +370,7 @@ function dashOf(it: SynthItem, W: number): string {
 
 function itemBody(it: SynthItem, f: Frame, cards: Record<string, SynthCard>, sel: boolean, hit: boolean, ink: string): string {
   const sym = symOf(it)
-  const color = it.tone === 'neutral' ? ink : (TONES[it.tone]?.color ?? ink)
+  const color = it.tone === 'neutral' ? ink : (TC?.[it.tone] ?? TONES[it.tone]?.color ?? ink)
   const W = wOf(it)
   const px = clean(it.pts.map(([lo, la]) => f.pt(lo, la)))
   const def = SYMS[sym]
@@ -694,6 +696,8 @@ export interface SynthDrawOpts {
   sketch?: boolean
   /** 핵심 발견 — 이은 기호 옆에 발견 번호 */
   findings?: SynthFinding[]
+  /** 방향색 (단색 묶음) — 없으면 TONES */
+  tones?: Partial<Record<SynthTone, string>>
 }
 
 /** 기호들 (편집 화면과 완성 도판이 함께 씀) — 기호마다 data-id */
@@ -709,6 +713,8 @@ export function synthItemsSvg(
   opts: SynthDrawOpts = {},
 ): string {
   const prev = TY
+  const prevTc = TC
+  TC = opts.tones
   const prevPlaced = PLACED
   TY = ty
   PLACED = []
@@ -716,6 +722,7 @@ export function synthItemsSvg(
     return itemsSvg(items, f, cards, selectedId, hit, ink, opts) + findingMarks(items, opts.findings ?? [], f, ink)
   } finally {
     TY = prev
+    TC = prevTc
     PLACED = prevPlaced
   }
 }
