@@ -11,7 +11,7 @@ import { DEFAULT_SETTINGS, renderPanel } from '../src/diagrams/render'
 import { makeFrame } from '../src/diagrams/frame'
 import { synthItemsSvg } from '../src/diagrams/synthSymbols'
 import { contrast, deCvd, deNormal, hexToOklch, themePalette } from '../src/diagrams/themePalette'
-import { combosFor, isOldChoice, mixOf, mixPalette, mixToTheme, presetOf, seedMixes, suggestPoints, TONES, type Mix } from '../src/diagrams/colorMix'
+import { combosFor, isOldChoice, keepRamp, mixOf, mixPalette, mixToTheme, presetOf, seedMixes, suggestPoints, TONES, type Mix } from '../src/diagrams/colorMix'
 import type { DiagramSettings } from '../src/model/types'
 import { fakeSiteProject } from './fixtures/fakeSite'
 
@@ -77,7 +77,7 @@ describe('읽히는지', () => {
 // 검토(2026-12-31)에서 나온 것: 밝기가 거꾸로이거나 꺾임, 칸이 겹침, 흰 기호가 안 보임
 const EVERY: [string, Palette][] = [
   ...SINGLES.map((p) => [p.label, p] as [string, Palette]),
-  ...[...combosFor(true), ...combosFor(false)].flatMap((c) => TONES.map(([tone, t]) => [`${c.name} ${t}`, mixPalette({ ...c.mix, tone, one: true })] as [string, Palette])).filter(([, p]) => p.kind !== 'mono'),
+  ...[...combosFor(true), ...combosFor(false)].flatMap((c) => TONES.map(([tone, t]) => [`${c.name} ${t}`, mixPalette({ ...c.mix, tone, one: true })] as [string, Palette])),
   ...FREE.map((m) => [`${m.color} ${m.tone}`, mixPalette(m)] as [string, Palette]),
 ]
 const L = (c: string) => hexToOklch(c)[0]
@@ -127,6 +127,26 @@ test('예전에 고른 색은 그대로: 단계색은 단계 도판만, 예전 �
   expect(paletteFor({ ...s, panelStyles: { use: { theme: mixToTheme(seedMixes().get('std')!) } } }, 'use')).toEqual(paletteOf('std'))
 })
 
+test('전체의 예전 단계색을 지워도 따로 고른 도판은 그림이 그대로', () => {
+  const old = { color: '#2f4b7c', point: '#e8713a', harmony: 'complement', tone: 'light', variant: 0 } as const
+  for (const ps of [{ palette: 'std' as const }, { theme: old }, { palette: 'vivid' as const, colors: { seq: ['', '#123456', '', '', ''] } }]) {
+    const was = paletteFor({ ...DEFAULT_SETTINGS, ramp: 'plum', panelStyles: { use: ps } }, 'use')
+    const now = paletteFor({ ...DEFAULT_SETTINGS, ramp: 'auto', panelStyles: { use: keepRamp(ps, 'plum') } }, 'use')
+    expect([now.seq, now.cat, now.accent, now.paper]).toEqual([was.seq, was.cat, was.accent, was.paper])
+  }
+})
+
+test('한 색 견본은 모두 정말 한 색: 단계색의 색상이 한 갈래, 흑백은 색이 없음', () => {
+  for (const m of [...combosFor(true).map((c) => c.mix), { ...seedMixes().get('cvd')!, one: true }]) {
+    const p = mixPalette(m)
+    expect(p.single).toBe(true)
+    const hs = p.seq.map(hexToOklch).filter((c) => c[1] > 0.03).map((c) => c[2])
+    expect(Math.max(0, ...hs.flatMap((a) => hs.map((b) => hueGap(a, b))))).toBeLessThan(45)
+  }
+  const bw = mixPalette(combosFor(true).find((c) => c.name === '흑백')!.mix)
+  for (const c of [bw.paper, bw.accent, ...bw.seq, ...bw.cat, ...Object.values(bw.tones!)]) expect(hexToOklch(c)[1]).toBeLessThan(0.01)
+})
+
 describe('색 조합 하나로', () => {
   test('다듬은 묶음은 조합으로 바꿔도 같은 색', () => {
     for (const [id, m] of seedMixes()) {
@@ -142,7 +162,7 @@ describe('색 조합 하나로', () => {
     expect(presetOf({ ...std, one: false })).toBe('std')
   })
   test('포인트색만 바꾸면 나머지 색은 그대로', () => {
-    for (const id of ['std', 'oneCobalt', 'cvd', 'mono'] as const) {
+    for (const id of ['std', 'oneCobalt', 'cvd'] as const) {
       const p = mixPalette({ ...seedMixes().get(id)!, point: '#008060' })
       expect(p.accent).toBe('#008060')
       expect([p.paper, p.seq, p.cat, p.kind]).toEqual([paletteOf(id).paper, paletteOf(id).seq, paletteOf(id).cat, paletteOf(id).kind])

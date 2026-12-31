@@ -5,10 +5,10 @@
 // - 손으로 다듬은 묶음(SEEDS)의 주색·바탕이면 다듬은 값을 그대로 쓰고, 그 밖의 색은 계산으로 짠다
 // 예전에 저장된 테마(one이 없음)는 여기를 지나지 않고 themePalette로 예전 그대로 그린다.
 
-import type { DiagramSettings, PaletteId, ThemeSpec } from '../model/types'
+import type { DiagramSettings, PaletteId, PanelStyle, ThemeSpec } from '../model/types'
 import { mix } from './colorMath'
 import { oneColor } from './oneColor'
-import { PALETTES, paletteOf, type Palette } from './palette'
+import { PALETTES, paletteOf, themeOf, withRamp, type Palette } from './palette'
 import { contrast, deNormal, hexToOklch, oklchToHex } from './themePalette'
 
 export type Tone = ThemeSpec['tone']
@@ -45,7 +45,6 @@ export function seedMixes(): Map<PaletteId, Mix> {
     seed('oneFog', 'pastel', true),
     seed('oneBlack', 'light', true),
     seed('oneBlueprint', 'dark', true, '#34509b'),
-    seed('mono', 'light', true),
     seed('std', 'light', false),
     seed('vivid', 'light', false),
     seed('cream', 'paper', false),
@@ -69,6 +68,8 @@ const EXTRA: { name: string; color: string; point: string; tone: Tone }[] = [
   { name: '청록', color: '#1f7a7a', point: '#ec6a50', tone: 'light' },
   { name: '세이지', color: '#6f8f72', point: '#c4673f', tone: 'paper' },
   { name: '와인', color: '#7a2e4a', point: '#d99a2b', tone: 'light' },
+  // 인쇄용: 대지까지 검정. 예전 묶음 '흑백(인쇄)'은 종합 기호·항공사진에 색이 남아 이것으로 바꿈
+  { name: '흑백', color: '#5a5a5a', point: '#000000', tone: 'light' },
 ]
 const ONE_IDS: PaletteId[] = ['oneCobalt', 'oneRed', 'oneTerra', 'oneForest', 'oneOchre', 'oneSepia', 'oneFog', 'oneBlack', 'oneBlueprint']
 
@@ -81,7 +82,7 @@ export interface Combo {
 export function combosFor(one: boolean): Combo[] {
   const named = (id: PaletteId): Combo => ({ name: paletteOf(id).label, mix: seedMixes().get(id)! })
   if (!one) return (['std', 'vivid', 'cream', 'dark', 'cvd'] as PaletteId[]).map(named)
-  return [...ONE_IDS.map(named), ...EXTRA.map(({ name, ...m }) => ({ name, mix: { ...m, one } })), named('mono')]
+  return [...ONE_IDS.map(named), ...EXTRA.map(({ name, ...m }) => ({ name, mix: { ...m, one } }))]
 }
 
 /** 포인트색: 고른 색 그대로, 바탕에서 안 보일 때만 밝기를 옮김 */
@@ -134,13 +135,14 @@ function toneBase(color: string, tone: Tone): Pick<Palette, 'paper' | 'ink' | 's
 /** 조합 → 도판 색 묶음 */
 export function mixPalette(m: Mix): Palette {
   const near = [...seedMixes()].filter(([, s]) => same(s.color, m.color) && s.tone === m.tone)
-  const hit = near.find(([, s]) => s.one === m.one) ?? near[0]
+  // '색약 친화'의 단계색은 노랑 → 보라 여러 색이라 한 색으로는 쓰지 않음
+  const hit = near.find(([, s]) => s.one === m.one) ?? near.find(([id]) => id !== 'cvd')
   const from = hit && paletteOf(hit[0])
   if (from && hit[1].one === m.one) {
     if (same(from.accent, m.point)) return from
     const p = { ...from, accent: fitPoint(m.point, from.paper, !!from.dark), custom: true }
-    // 흑백(인쇄)은 명도로만 가르는 묶음 그대로, 단색은 종합 방향색이 포인트색을 따라가게 다시
-    return m.one && p.kind !== 'mono' ? oneColor(p) : p
+    // 단색은 종합 방향색이 포인트색을 따라가게 다시
+    return m.one ? oneColor(p) : p
   }
   const label = `${m.color} + ${m.point}`
   if (m.one) {
@@ -191,4 +193,13 @@ export function suggestPoints(m: Mix): string[] {
     if ([m.color, p.seq[1], p.seq[2], p.seq[3]].every((o) => deNormal(c, o) >= 12) && out.every((o) => deNormal(o, c) >= 9)) out.push(c)
   }
   return out
+}
+
+/** 보드 전체의 예전 단계색을 지울 때, 그 단계색을 물려받던 도판(예전 방식으로 따로 고른 것)의 그림이 바뀌지 않게 단계색을 그 도판에 적어 둠 */
+export function keepRamp(ps: PanelStyle, ramp: DiagramSettings['ramp']): PanelStyle {
+  if (!ramp || ramp === 'auto' || !(ps.palette || ps.theme) || (ps.theme && ps.theme.one !== undefined)) return ps
+  const own = ps.theme ? themeOf(ps.theme) : paletteOf(ps.palette)
+  const seq = withRamp(own, ramp).seq
+  if (seq === own.seq) return ps
+  return { ...ps, colors: { ...ps.colors, seq: seq.map((c, i) => ps.colors?.seq?.[i] || c) } }
 }
