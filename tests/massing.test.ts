@@ -98,6 +98,14 @@ describe('도판', () => {
     expect(b.out.legend.map((l) => l.label)).toContain('여름 바람길')
     expect(b.svg).not.toMatch(/NaN|undefined|Infinity/)
   })
+  test('틀 밖의 길은 그림에 넣지 않고, 걸친 길은 남김', async () => {
+    const count = (svg: string) => svg.match(/stroke-linejoin="round"\/>/g)!.length
+    const a = await draw()
+    const b = await draw((d) => void d.roads.push(...Array.from({ length: 50 }, (_, i) => ({ ...d.roads[0], geom: { type: 'LineString' as const, coordinates: [[d.center[0] + 0.01, d.center[1] + i * 1e-4], [d.center[0] + 0.02, d.center[1] + i * 1e-4]] } }))))
+    expect(count(b.svg)).toBe(count(a.svg))
+    // 가로지르는 두 길은 양 끝이 틀 밖이어도 보임
+    expect(a.svg.match(/<g id="도로">(.*?)<\/g>/)![1].match(/<path/g)!.length).toBeGreaterThanOrEqual(2)
+  })
   test('상한을 모르거나 못 지키면 그렇게 적음', async () => {
     const none = await draw((d) => void (d.zoning = []))
     expect(none.svg).toContain('용도지역을 몰라')

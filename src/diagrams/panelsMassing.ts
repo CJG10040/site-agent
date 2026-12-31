@@ -138,7 +138,15 @@ export const MASSING_PANEL: PanelDef = {
     const { pal, f } = c
     const X = (q: XY) => `${(MAP_CX + q[0] * f.s).toFixed(1)} ${(MAP_CY - q[1] * f.s).toFixed(1)}`
     const roadC = mix(pal.paper, pal.ink, pal.dark ? 0.2 : 0.1)
-    const roads = c.d.roads.map((rd) => `<path d="${f.path(rd.geom)}" fill="none" stroke="${roadC}" stroke-width="${(Math.max(2, rd.width ?? 4) * f.s).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`).join('')
+    // 틀에 걸치는 길만 (컷이 넷이라 반경 밖 길까지 넣으면 큰 대지에서 그림이 10MB를 넘음)
+    const proj = projOf(c.d)
+    const inFrame = (geom: DiagramData['roads'][number]['geom'], w: number) => {
+      const pts = (geom.type === 'LineString' ? geom.coordinates : geom.coordinates.flat()).map((q) => toXY(proj, q))
+      const xs = pts.map((q) => q[0])
+      const ys = pts.map((q) => q[1])
+      return Math.max(Math.min(...xs), -Math.max(...xs), Math.min(...ys), -Math.max(...ys)) <= f.R + w
+    }
+    const roads = c.d.roads.filter((rd) => inFrame(rd.geom, (rd.width ?? 4) / 2)).map((rd) => `<path d="${f.path(rd.geom)}" fill="none" stroke="${roadC}" stroke-width="${(Math.max(2, rd.width ?? 4) * f.s).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`).join('')
     const windC = pal.single ? pal.seq[3] : pal.div[0]
     const loudC = pal.single ? pal.seq[4] : pal.div[4]
     const line = (a: XY, b: XY, color: string, w: number, dash = '') => `<path d="M${X(a)}L${X(b)}" fill="none" stroke="${color}" stroke-width="${w}"${dash ? ` stroke-dasharray="${dash}"` : ''} stroke-linecap="round"/>`
