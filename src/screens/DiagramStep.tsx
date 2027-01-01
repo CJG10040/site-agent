@@ -10,6 +10,7 @@ import StepPage, { SideGroup, type SideView } from '../components/StepPage'
 import { COMPARE_IDS } from '../diagrams/panelsCompare'
 import { svgBlob, svgToPng, zipBlob } from '../diagrams/export'
 import { siteOverview } from '../diagrams/overview'
+import { useOrdinances } from '../law/useOrdinances'
 import { ORDERED_PANELS, PANEL_GROUP_ORDER, panelNumber, type PanelDef, type PanelGroup } from '../diagrams/panels'
 import { buildPanelPrompt, parsePanelAnswer } from '../diagrams/prompt'
 import { DEFAULT_SETTINGS, panelFileName, settingsOf } from '../diagrams/render'
@@ -145,7 +146,8 @@ export default function DiagramStep({ project, update, config, keys, onGoData, o
     if (box && bar && pageTop.current) box.scrollTop = Math.min(box.scrollTop, pageTop.current.offsetTop - bar.offsetHeight - 12)
   }
 
-  const overview = useMemo(() => (data ? siteOverview(project, data, terrain) : null), [data, project, terrain])
+  const ordinances = useOrdinances()
+  const overview = useMemo(() => (data ? siteOverview(project, data, terrain, ordinances) : null), [data, project, terrain, ordinances])
 
   const applySettings = (patch: Partial<DiagramSettings>) =>
     update((d) => {

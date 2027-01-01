@@ -7,6 +7,7 @@ import { boardOrder, boardPngWidth, boardSettingsOf, buildBoard, paperSize } fro
 import type { DiagramData } from '../diagrams/data'
 import { svgBlob, svgToPng, zipBlob } from '../diagrams/export'
 import { siteOverview } from '../diagrams/overview'
+import { useOrdinances } from '../law/useOrdinances'
 import type { PanelDef } from '../diagrams/panels'
 import type { CachedPanel } from '../diagrams/useDiagrams'
 import type { TerrainAnalysis } from '../lib/terrainSite'
@@ -43,7 +44,8 @@ export default function BoardView({ project, defs, panels, busy, data, terrain, 
   const title = s.title.trim() || project.brief.projectName || '대지해석'
   const addr = project.site.address?.road || project.site.address?.parcel || project.site.parcels[0]?.addr || ''
 
-  const overview = useMemo(() => (data ? siteOverview(project, data, terrain).site.map((o) => ({ label: o.label, value: o.value })) : []), [data, project, terrain])
+  const ordinances = useOrdinances()
+  const overview = useMemo(() => (data ? siteOverview(project, data, terrain, ordinances).site.map((o) => ({ label: o.label, value: o.value })) : []), [data, project, terrain, ordinances])
   const conclusionOf = (id: string) => project.diagrams?.panels[id]?.conclusion ?? ''
   const sig = JSON.stringify([s, title, addr, overview, order.map((id) => [id, panels[id]?.key, conclusionOf(id)])])
 
@@ -145,13 +147,13 @@ export default function BoardView({ project, defs, panels, busy, data, terrain, 
             <span className="muted small">
               {s.paper} {s.landscape ? '가로' : '세로'} ({w}×{h}mm) · 도판 {order.length}장 · {pages ? `${pages.length}쪽` : '보드를 만드는 중…'}
             </span>
-            <button type="button" className="btn primary" onClick={printBoard} disabled={busy || !!working || !defs.length}>
+            <button type="button" className="btn primary" onClick={printBoard} disabled={busy || !!working || !defs.length || ordinances === undefined}>
               {working === 'print' ? '인쇄 준비 중…' : '인쇄 / PDF로 저장'}
             </button>
-            <button type="button" className="btn" onClick={() => void download('png')} disabled={busy || !!working || !defs.length}>
+            <button type="button" className="btn" onClick={() => void download('png')} disabled={busy || !!working || !defs.length || ordinances === undefined}>
               {working === 'png' ? '만드는 중…' : 'PNG (300dpi)'}
             </button>
-            <button type="button" className="btn" onClick={() => void download('svg')} disabled={busy || !!working || !defs.length}>
+            <button type="button" className="btn" onClick={() => void download('svg')} disabled={busy || !!working || !defs.length || ordinances === undefined}>
               {working === 'svg' ? '만드는 중…' : 'SVG'}
             </button>
           </>,

@@ -2,7 +2,7 @@
 // 용도지역 → 건폐율·용적률 법 상한(국토계획법 시행령 제84·85조), 대지 면적 기준 최대 건축면적·연면적,
 // 정북 일조(건축법 제61조 ①, 2026-08-11 개정: 전용·일반주거지역, 높이 10m 이하 부분 1.5m 이상 · 10m 초과 17m 이하 부분 5m 이상 ·
 // 17m 초과 부분은 그 높이의 1/2 이상 띄움 — 예전 시행령 제86조 ①은 2026-11-10 삭제)을 대지 안 높이 단계로. 2026-11-21 조례 표와 함께 받은 현행 조문으로 확인해 고침.
-// 실제 값은 시·군 도시계획조례와 지구단위계획으로 더 낮을 수 있어 '조례 확인 필요'를 늘 함께 적는다.
+// 광주·전남·전북은 조례 표의 값으로(2026-12-31 사용자 결정 — ⑪과 같은 숫자), 표에 없으면 법 상한과 '조례로 정함'을 적는다.
 
 import { area, feature, featureCollection, intersect } from '@turf/turf'
 import type { XY } from '../lib/network'
@@ -14,6 +14,7 @@ import { projOf, siteRingsXY } from './move'
 import { mix, monoShades, steps, zoningColor } from './palette'
 import type { PanelDef } from './panels'
 import { newPixels, pngHref } from './rasterPng'
+import { limitOf } from '../law/plan'
 
 const fmt = (n: number, digits = 0) => n.toLocaleString('ko-KR', { maximumFractionDigits: digits })
 
@@ -112,8 +113,10 @@ function siteFar(d: DiagramData): number {
   return Math.max(0, ...siteRingsXY(d).flat().map(([x, y]) => Math.hypot(x, y)))
 }
 
+export const LAW_ID = 'law'
+
 export const LAW_PANEL: PanelDef = {
-  id: 'law',
+  id: LAW_ID,
   title: '법규 개요 (건폐율·용적률·정북 일조)',
   group: '땅의 조건',
   needs: "공간정보에서 '규제·계획'(또는 토지이용계획)을 수집하세요.",
@@ -124,9 +127,26 @@ export const LAW_PANEL: PanelDef = {
     const zones = siteZones(d)
     if (!zones.length) return { layers: [], legend: [], summary: [], caption: '', empty: '대지의 용도지역 자료가 없습니다' }
     const A = area(feature(d.boundary))
-    const ruled = zones.filter((z) => z.rule)
-    const maxBA = ruled.reduce((s, z) => s + A * z.share * (z.rule!.bcr / 100), 0)
-    const maxGFA = ruled.reduce((s, z) => s + A * z.share * (z.rule!.farMax / 100), 0)
+    // ⑪ 법규 검토와 같은 셈: 조례 값(없으면 법 상한) × 대지 면적(필지로 정했으면 토지대장)
+    const land = c.law?.parcelArea ?? A
+    const bcr = limitOf('bcr', zones, c.region ?? null)
+    const far = limitOf('far', zones, c.region ?? null)
+    const rowOf = (l: typeof bcr, z: (typeof zones)[number]) => l?.zones.find((r) => r.zone === (z.rule?.label ?? z.name) && r.fromOrdinance)
+    const byOrdinance = [...(bcr?.zones ?? []), ...(far?.zones ?? [])]
+    const allOrdinance = byOrdinance.length > 0 && byOrdinance.every((r) => r.fromOrdinance)
+    const someOrdinance = byOrdinance.some((r) => r.fromOrdinance)
+    const zoneLine = (z: (typeof zones)[number]) => {
+      const name = `${z.name}${zones.length > 1 ? ` (대지의 ${Math.round(z.share * 100)}%)` : ''}`
+      const b = rowOf(bcr, z)
+      const f = rowOf(far, z)
+      if (b || f) {
+        // 한쪽만 조례 표에 있으면 다른 쪽은 법 상한 (아래 넓이 셈과 같은 숫자로)
+        const bt = b ? `건폐율 ${b.pct}% 이하` : z.rule ? `건폐율 ${z.rule.bcr}% 이하(법 상한)` : '건폐율은 토지이음에서 확인'
+        const ft = f ? `용적률 ${fmt(f.pct)}% 이하` : z.rule ? `용적률 ${fmt(z.rule.farMax)}% 이하(법 상한)` : '용적률은 토지이음에서 확인'
+        return `${name}: ${bt}, ${ft} — ${c.region?.urban?.name ?? '도시계획 조례'} ${[...new Set([b?.article, f?.article])].filter(Boolean).join('·')}`
+      }
+      return z.rule ? `${name}: 건폐율 ${z.rule.bcr}% 이하, 용적률 ${z.rule.farMin}~${z.rule.farMax}% 범위에서 조례로 정함` : `${z.name}: 건폐율·용적률 표를 찾지 못함 — 토지이음에서 확인`
+    }
     const sunZones = zones.filter((z) => z.rule?.sunlight)
 
     // ── 정북 일조: 대지 안 높이 단계 (주거지역 부분만)
@@ -223,19 +243,20 @@ export const LAW_PANEL: PanelDef = {
       legend,
       summary: [
         `대지 면적 약 ${fmt(A)}㎡ (경계 도형으로 계산)${d.officialArea ? ` · 토지대장 합계 ${fmt(d.officialArea, 1)}㎡ (설계 기준은 토지대장)` : ''}`,
-        ...zones.map((z) =>
-          z.rule
-            ? `${z.name}${zones.length > 1 ? ` (대지의 ${Math.round(z.share * 100)}%)` : ''}: 건폐율 ${z.rule.bcr}% 이하, 용적률 ${z.rule.farMin}~${z.rule.farMax}% 범위에서 조례로 정함`
-            : `${z.name}: 건폐율·용적률 표를 찾지 못함 — 토지이음에서 확인`,
-        ),
-        ruled.length ? `법 상한으로 보면 최대 건축면적 약 ${fmt(maxBA)}㎡, 최대 연면적(지상) 약 ${fmt(maxGFA)}㎡ — 조례·지구단위계획으로 더 작을 수 있음` : '',
+        ...zones.map(zoneLine),
+        bcr && far
+          ? `${allOrdinance ? '조례' : someOrdinance ? '조례(없는 곳은 법)' : '법'} 상한으로 보면 최대 건축면적 약 ${fmt((land * bcr.pct) / 100)}㎡, 최대 연면적(지상) 약 ${fmt((land * far.pct) / 100)}㎡ — ${allOrdinance ? '' : '조례·'}지구단위계획으로 더 작을 수 있음`
+          : '',
         sunZones.length
           ? `정북 일조: 북쪽 경계에서 높이 10m까지는 1.5m, 10~17m 부분은 5m, 17m 넘는 부분은 그 높이의 절반만큼 띄움 → 대지 안에서 가장 높이 지을 수 있는 곳 약 ${fmt(maxH)}m`
           : '정북 일조 사선 대상 아님 (전용·일반주거지역이 아님)',
         ...warn,
       ].filter(Boolean),
       caption:
-        '국토의 계획 및 이용에 관한 법률 시행령 제84조(건폐율)·제85조(용적률), 건축법 제61조 ①(정북 일조, 2026-08-11 개정: 높이 10m 이하 1.5m · 10~17m 5m · 17m 초과 부분은 높이의 1/2 — 조례로 더 띄울 수 있음) · 실제 값은 시·군 도시계획조례·지구단위계획으로 더 낮을 수 있음 · 북쪽이 도로·공원·하천이면 완화, 공동주택은 채광 기준이 따로 있음 · 토지이음에서 확인 · 참고용',
+        (someOrdinance ? `건폐율·용적률은 ${c.region?.urban?.name ?? '도시계획 조례'} · ` : '') +
+        '국토의 계획 및 이용에 관한 법률 시행령 제84조(건폐율)·제85조(용적률), 건축법 제61조 ①(정북 일조, 2026-08-11 개정: 높이 10m 이하 1.5m · 10~17m 5m · 17m 초과 부분은 높이의 1/2 — 조례로 더 띄울 수 있음) · ' +
+        (allOrdinance ? '지구단위계획으로 더 낮을 수 있음' : '실제 값은 시·군 도시계획조례·지구단위계획으로 더 낮을 수 있음') +
+        ' · 북쪽이 도로·공원·하천이면 완화, 공동주택은 채광 기준이 따로 있음 · 토지이음에서 확인 · 참고용',
     }
   },
 }

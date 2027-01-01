@@ -3,7 +3,7 @@
 // 사용자 결정(2026-11-21): 모르는 값은 가정하고 판정 + 가정 표시(눌러서 고침).
 
 import type { ZoneRule } from '../diagrams/panelsLaw'
-import { zoneKey, type RegionTable } from './ordinances'
+import { zoneKey, type LimitRegion, type RegionTable } from './ordinances'
 import { USE_CLASSES, type UsePick } from './uses'
 
 export interface PlanValue {
@@ -45,7 +45,7 @@ export interface Plan {
 type Zone = { name: string; share: number; rule: ZoneRule | null }
 
 /** 용도지역마다 조례 값(없으면 법 상한) → 면적 비율로 나눈 평균 */
-export function limitOf(kind: 'bcr' | 'far', zones: Zone[], region: RegionTable | null): { pct: number; zones: ZoneLimit[] } | null {
+export function limitOf(kind: 'bcr' | 'far', zones: Zone[], region: LimitRegion | RegionTable | null): { pct: number; zones: ZoneLimit[] } | null {
   const rows: ZoneLimit[] = []
   for (const z of zones) {
     const label = z.rule?.label ?? z.name

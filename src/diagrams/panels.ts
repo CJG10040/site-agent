@@ -27,6 +27,7 @@ import { ENV_PANELS } from './panelsEnv'
 import { LAW_PANEL } from './panelsLaw'
 import { ENVELOPE_PANEL } from './panelsEnvelope'
 import type { LawCtx } from '../law/envelopeData'
+import type { LimitRegion } from '../law/ordinances'
 import { RESEARCH_PANEL } from './panelsResearch'
 import { OVERLAY_PANELS } from './overlay'
 import { EXPLODED_PANEL } from './exploded'
@@ -66,6 +67,8 @@ export interface PanelCtx {
   sy: SymScale
   /** ⑪ 법규 검토 입력 (2026-11-21 묶음 E6 건축 가능 영역 도판) — 정하지 않았으면 null */
   law?: LawCtx | null
+  /** 대지가 속한 시·군의 건폐율·용적률 조례 (법규 개요) — 모르면 null */
+  region?: LimitRegion | null
 }
 
 export type PanelGroup = '위치' | '땅의 조건' | '지형' | '주변 현황' | '연계와 접근' | '환경' | '사회·경제' | '현장' | '겹쳐 보기' | '종합' | '설계안 비교'

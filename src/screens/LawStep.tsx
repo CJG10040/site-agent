@@ -5,11 +5,12 @@
 
 import { point, pointToPolygonDistance } from '@turf/turf'
 import { ExternalLink } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { diagramDataOf } from '../diagrams/dataCache'
 import { siteZones } from '../diagrams/panelsLaw'
 import { buildReview, planAssumed, reviewSummary, type Basis, type PlanKey, type ReviewRow } from '../law/checklist'
-import { LAW_SOURCE, loadOrdinances, regionIdOf, regionOf, siteAddress, type OrdinanceTable } from '../law/ordinances'
+import { LAW_SOURCE, regionIdOf, regionOf, siteAddress, type OrdinanceTable } from '../law/ordinances'
+import { useOrdinances } from '../law/useOrdinances'
 import { USE_CLASSES, USE_SOURCE, useLabel } from '../law/uses'
 import EnvelopePanel, { envelopeChanged, EnvelopeInputs, useEnvelope } from '../components/EnvelopePanel'
 import StepPage, { OpenSide, type SideView } from '../components/StepPage'
@@ -165,14 +166,7 @@ function ReviewLine({ r, plan, mine, memo, onMine, onMemo, table }: { r: ReviewR
 }
 
 export default function LawStep({ project, update, onGoData, onGoDiagrams }: Props) {
-  const [table, setTable] = useState<OrdinanceTable | null | undefined>(undefined)
-  useEffect(() => {
-    let alive = true
-    void loadOrdinances().then((t) => alive && setTable(t))
-    return () => {
-      alive = false
-    }
-  }, [])
+  const table = useOrdinances()
 
   // 대지 자료 (용도지역·지구·구역·면적) — 수집 자료가 바뀔 때만
   // eslint-disable-next-line react-hooks/exhaustive-deps
