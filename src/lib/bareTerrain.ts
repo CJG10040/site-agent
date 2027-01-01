@@ -382,6 +382,8 @@ function* bareSteps(g: TerrainGrid, bldgs: Areal[]): Generator<void, TerrainGrid
     cut.set(next)
   }
   if (pit) for (let k = 0; k < cut.length; k++) cut[k] -= pit[k]
+  // 고친 뒤의 30m 땅 (cut에는 메운 양이 들어 있고 z에는 이미 더해져 있음)
+  const fixed = z.map((v, k) => v - cut[k] - (pit ? pit[k] : 0))
   const out = new Float32Array(g.z)
   for (let r = 0; r < g.ny; r++) {
     yield
@@ -393,13 +395,20 @@ function* bareSteps(g: TerrainGrid, bldgs: Areal[]): Generator<void, TerrainGrid
       const i = Math.floor(fx)
       const j = Math.floor(fy)
       let m = 0
+      let much = 0
+      let flat = 0
       for (let v = 0; v < 2; v++)
         for (let u = 0; u < 2; u++) {
           const ii = Math.min(nx - 1, Math.max(0, i + u))
           const jj = Math.min(ny - 1, Math.max(0, j + v))
-          m += (u ? fx - i : 1 - fx + i) * (v ? fy - j : 1 - fy + j) * cut[jj * nx + ii]
+          const w = (u ? fx - i : 1 - fx + i) * (v ? fy - j : 1 - fy + j)
+          m += w * cut[jj * nx + ii]
+          much += w * Math.abs(cut[jj * nx + ii])
+          flat += w * fixed[jj * nx + ii]
         }
-      out[q] -= m
+      // 많이 고친 곳은 고친 30m 땅을 매끈하게 이은 높이로 — 원자료의 30m 계단이 줄무늬로 남지 않게
+      const t = Number.isNaN(flat) ? 0 : Math.min(1, much / 2)
+      out[q] = (out[q] - m) * (1 - t) + (t ? flat * t : 0)
     }
   }
   return { ...g, z: out, ...(built ? { bare: true } : {}) }
