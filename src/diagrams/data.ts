@@ -22,7 +22,8 @@ import { checkContours, checkSpots } from '../model/spotCheck'
 import { isPlaceholderStop } from '../sources/transit'
 import type { WindResult } from '../sources/wind'
 import { footprintsOf } from '../lib/bareTerrain'
-import { coverIndexFor, dedupeBuildings, DUP_COVER } from '../lib/dupBuildings'
+import { coverIndexFor, dedupeBuildings, DUP_COVER, TWIN_FLOORS } from '../lib/dupBuildings'
+import { isUnderground } from '../lib/underground'
 import { centroidOf } from './frame'
 import { singleParks, type ParkSource } from './parkOverlap'
 import { wgs84ToUtmk, utmkToWgs84 } from '../lib/proj'
@@ -518,15 +519,7 @@ export interface DiagramData {
   } | null
 }
 
-/**
- * 지하만 있는 시설(지하상가·지하철역 등): 지상층이 없고, 이름에 '지하'가 있거나 '역'으로 끝나거나,
- * 지하층은 있는데 건축면적이 0. (예: 금남지하상가·충금지하상가·문화전당역 — 건물통합정보와 도로명주소 건물 양쪽에 있음)
- */
-export function isUnderground(floors: number | null, name: string, ugrnd: number | null, archarea: number | null): boolean {
-  if (floors && floors > 0) return false
-  if (/지하/.test(name) || /역$/.test(name.trim())) return true
-  return (ugrnd ?? 0) > 0 && !((archarea ?? 0) > 0)
-}
+export { isUnderground }
 
 /** 표준노드링크 링크 ID 속성 (브이월드 소문자) */
 export function linkIdOf(p: Record<string, unknown>): string {
@@ -627,7 +620,10 @@ export function buildDiagramData(project: Project): DiagramData | null {
   const buildings: Bld[] = []
   const index = new GridIndex<Bld>(0.0006)
   // 같은 건물이 두 번 든 것은 하나로 (2027-01-02, lib/dupBuildings.ts)
-  const gis = dedupeBuildings(feats('LT_C_BLDGINFO')).keep
+  const single1 = dedupeBuildings(feats('LT_C_BLDGINFO'))
+  const gis = single1.keep
+  /** 같은 건물이라 뺀 도형 — 학생이 예전에 이것을 빼 두었으면 남긴 건물까지 빠지지 않게 */
+  const goneBld: { geom: Areal; name: string }[] = single1.gone.flatMap((f) => (isAreal(f.geometry) ? [{ geom: f.geometry, name: str(f.properties?.bld_nm) }] : []))
   const cover = coverIndexFor(gis)
   const byGis: Bld[] = []
   for (const [i, f] of gis.entries()) {
@@ -636,7 +632,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
     const foot = safeArea(f.geometry)
     // 엉뚱한 대장 (2026-12-03): 대장 건축면적이 발자국의 절반도 안 되면 다른(작은) 건물의 대장이 붙은 것 — 층수·높이를 믿지 않음
     const arch = num(p.archarea)
-    const wrongReg = arch !== null && arch > 0 && foot > 30 && arch < foot * WRONG_REG_RATIO
+    const wrongReg = !p[TWIN_FLOORS] && arch !== null && arch > 0 && foot > 30 && arch < foot * WRONG_REG_RATIO
     const floors = wrongReg ? null : num(p.grnd_flr)
     const yr = Number(str(p.useapr_day).slice(0, 4))
     const c = centroidOf(f.geometry)
@@ -665,7 +661,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
     buildings.push(b)
     index.add(b, bboxOf(f.geometry))
     byGis[i] = b
-    const s = cover.shape(f.geometry, i)
+    const s = cover.shape(f.geometry, i, '', b.underground)
     if (s) cover.add(s)
   }
   /** 같은 건물: 층수가 비어 있으면 도로명주소 건물의 지상층수로 채운다 */
@@ -686,16 +682,19 @@ export function buildDiagramData(project: Project): DiagramData | null {
     const c = centroidOf(f.geometry)
     if (!c) continue
     const floors = num(f.properties.gro_flo_co)
-    const host = index.at(c[0], c[1]).find((b) => inside(c[0], c[1], b.geom))
+    const under = isUnderground(floors, str(f.properties.buld_nm), null, null)
+    const own = cover.shape(f.geometry, 0, '', under)
+    // 지하상가·지하철역 위에 선 훨씬 작은 건물은 다른 건물
+    const host = index.at(c[0], c[1]).find((b) => inside(c[0], c[1], b.geom) && (under || !b.underground || !own || own.area > b.area / 2))
     if (host) {
       fillFloors(host, floors)
       continue
     }
     // 가운데 점은 밖이어도(ㄱ자 건물 등) 이미 있는 건물들이 덮은 도형이면 같은 건물
-    const own = cover.shape(f.geometry)
     const over = own && cover.cover(own)
     if (over && over.share >= DUP_COVER) {
       if (over.host && over.hostShare * own.area >= over.host.area / 2) fillFloors(byGis[over.host.i], floors)
+      goneBld.push({ geom: f.geometry, name: str(f.properties.buld_nm) })
       continue
     }
     addedFromAddr++
@@ -710,7 +709,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
       floorsFromAddr: !!floors,
       hGrade: floors && floors > 0 ? 'C' : 'D',
       hNote: floors && floors > 0 ? '도로명주소 건물 층수' : '층수 모름',
-      underground: isUnderground(floors, str(f.properties.buld_nm), null, null),
+      underground: under,
       onSite: inside(c[0], c[1], boundary),
     })
   }
@@ -1217,7 +1216,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
     ...(surveyActive(project.survey) ? { survey: project.survey } : {}),
   }
   // 학생이 뺀 자료 (다시 수집해도 위치·이름으로 다시 찾아 뺌)
-  out.hidden = applyHides(out, project.edits?.hides ?? [], single.dropped.map(parkOf))
+  out.hidden = applyHides(out, project.edits?.hides ?? [], single.dropped.map(parkOf), goneBld)
   // 학생이 더한 건물 (자료에 아직 없는 새 건물 — 지도에서 그리거나 라이노 '주변 변경' 레이어에서)
   for (const a of project.edits?.adds ?? []) {
     if (a.ring.length < 4) continue
@@ -1337,7 +1336,7 @@ export function featuresAt(d: DiagramData, lon: number, lat: number, tolM: numbe
 }
 
 /** 뺀 자료를 지금 자료에서 찾아 뺀다. 못 찾은 것은 missing (다시 수집으로 자료가 바뀐 경우 등) */
-function applyHides(d: DiagramData, hides: HideEdit[], twins: DiagramData['parks'] = []): { applied: number; missing: HideEdit[] } {
+function applyHides(d: DiagramData, hides: HideEdit[], twins: DiagramData['parks'] = [], goneBld: { geom: Areal; name: string }[] = []): { applied: number; missing: HideEdit[] } {
   if (!hides.length) return { applied: 0, missing: [] }
   let applied = 0
   const missing: HideEdit[] = []
@@ -1367,13 +1366,15 @@ function applyHides(d: DiagramData, hides: HideEdit[], twins: DiagramData['parks
   }
   // 도형: 가운데 점이 6m 안 (또는 기억한 점을 품은 도형 중 이름이 같은 것)
   // gone: 겹쳐서 이미 뺀 것 — 학생이 겹친 것을 저마다 빼 두었으면 '못 찾음'이 아니라 뺀 것으로
-  const dropAreas = <T extends { geom: Areal; name: string }>(layer: HideLayer, list: T[], gone: T[] = []): T[] => {
+  // same: 가장 가까운 것이 이미 뺀 도형이면 남긴 것은 그대로 둠 (건물 — 겹친 둘 중 하나만 빼 두었으면 예전에도 하나는 남았음)
+  type Area = { geom: Areal; name: string }
+  const dropAreas = <T extends Area>(layer: HideLayer, list: T[], gone: Area[] = [], same = false): T[] => {
     const hs = byLayer(layer)
     if (!hs.length) return list
-    const drop = new Set<T>()
+    const drop = new Set<Area>()
     for (const h of hs) {
-      const nearest = (from: T[]): T | null => {
-        let best: T | null = null
+      const nearest = (from: Area[]): Area | null => {
+        let best: Area | null = null
         let bd = Infinity
         for (const a of from) {
           if (drop.has(a)) continue
@@ -1388,7 +1389,7 @@ function applyHides(d: DiagramData, hides: HideEdit[], twins: DiagramData['parks
         }
         return best
       }
-      const best = nearest(list) ?? nearest(gone)
+      const best = same ? nearest([...list, ...gone]) : (nearest(list) ?? nearest(gone))
       if (best) {
         drop.add(best)
         applied++
@@ -1409,7 +1410,7 @@ function applyHides(d: DiagramData, hides: HideEdit[], twins: DiagramData['parks
   const poiHides = byLayer('poi')
   if (stHides.length) d.pois = d.pois.filter((p) => p.kind !== 'SW8' || !stHides.some((h) => sameStation(h, p)))
   if (poiHides.length) d.stations = d.stations.filter((p) => !poiHides.some((h) => sameStation(h, p)))
-  d.buildings = dropAreas('building', d.buildings)
+  d.buildings = dropAreas('building', d.buildings, goneBld, true)
   d.parks = dropAreas('park', d.parks, twins)
   d.facilities = dropAreas('facility', d.facilities)
   return { applied, missing }

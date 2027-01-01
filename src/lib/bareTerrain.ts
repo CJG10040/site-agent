@@ -1,6 +1,7 @@
 // 공개 지형에서 건물 높이 거르기 (2027-01-02).
 // 공개 지형(Copernicus GLO-30)은 위에서 본 겉면 높이라 큰 건물이 있으면 땅이 지붕까지 솟는다
-// (유스퀘어: 평지인데 대지 안 높낮이 차 28m). 건물이 닿은 30m 칸을 둘레의 빈 땅에 맞춘 비스듬한 면과 견줘, 튄 만큼 깎는다.
+// (유스퀘어: 평지인데 대지 안 높낮이 차 28m). 건물이 닿은 30m 칸을 둘레의 빈 땅에 맞춘 비스듬한 면과 견줘, 솟은 만큼 깎는다 (들어 올리지는 않음).
+//  - 네 방향 모두에서 양옆보다 솟았을 때만, 그 높이까지만 — 집이 빽빽한 비탈·능선·골짜기를 건드리지 않게.
 //  - 큰 건물(1,000㎡부터)은 튄 만큼 모두, 작은 건물은 4m를 넘는 만큼만 (집이 늘어선 언덕의 땅 모양을 지키려고).
 //  - 건물이 닿지 않은 곳은 거의 그대로.
 //  - 면은 가까운 빈 칸일수록 크게 보고, 튀는 칸(도형에 없는 건물·나무)은 덜 봄.
@@ -23,7 +24,9 @@ export const BARE = {
   /** 둘레 땅에서 이만큼(m)까지는 튄 것으로 보지 않음 — 작은 집이 늘어선 언덕의 땅 모양을 지키려고 */
   keep: 4,
   /** 되풀이 (앞에서 깎은 땅으로 둘레를 다시 봄) */
-  turns: 2,
+  turns: 4,
+  /** 건물을 벗어난 뒤 이만큼(칸) 더 나가며 견줌 — 영상에서 번진 가장자리를 땅으로 보지 않게 */
+  out: 1,
   /** 이보다 넓은 건물(㎡, 30m 칸 하나쯤)은 지붕이 칸을 차지하므로 튄 만큼 모두 깎음 */
   big: 1000,
 }
@@ -151,6 +154,33 @@ function planeAt(z: Float32Array, share: Float32Array, nx: number, ny: number, i
   return a
 }
 
+const WAYS = [[1, 0], [0, 1], [1, 1], [1, -1]]
+
+/**
+ * 양옆보다 솟은 높이: 네 방향마다 건물을 벗어난 양쪽 두 칸(같은 거리)을 이은 선과 견준 것 중 가장 작은 값.
+ * 고른 비탈은 어느 방향이든 0이라, 집이 한쪽에 몰린 비탈도 깎이지 않음
+ */
+function riseOf(z: Float32Array, h: number, share: Float32Array, nx: number, ny: number, i: number, j: number): number {
+  let low = Infinity
+  for (const [u, v] of WAYS) {
+    let rise = NaN
+    let past = 0
+    for (let L = 1; L <= BARE.reach; L++) {
+      const i0 = i - u * L, i1 = i + u * L, j0 = j - v * L, j1 = j + v * L
+      if (i0 < 0 || i1 >= nx || Math.min(j0, j1) < 0 || Math.max(j0, j1) >= ny) break
+      const a = j0 * nx + i0
+      const b = j1 * nx + i1
+      const r = h - (z[a] + z[b]) / 2
+      if (Number.isNaN(r)) break
+      if (past) rise = Math.max(rise, r)
+      else rise = r
+      if ((past || (share[a] <= BARE.open && share[b] <= BARE.open)) && past++ >= BARE.out) break
+    }
+    if (!Number.isNaN(rise)) low = Math.min(low, rise)
+  }
+  return low === Infinity ? 0 : low
+}
+
 const isPublic = (g: TerrainGrid) => g.source === 'mapterhorn' || g.source === 'terrarium'
 
 /** 공개 지형 격자(10m 칸)에서 건물 높이를 거른 새 격자. 건물이 없으면 받은 격자 그대로 */
@@ -191,12 +221,13 @@ export function bareGroundAsync(g: TerrainGrid, bldgs: Areal[]): Promise<Terrain
 interface Feats {
   features: { geometry: Geometry | null }[]
 }
+const NONE: Areal[] = []
 const prints = new WeakMap<object, { addr: object | undefined; list: Areal[] }>()
 
 /** 공개 지형을 거를 건물 도형: 수집한 건물 자료 둘 다 (고치거나 뺀 것과 상관없이 — 지형을 잰 때 서 있던 건물). 같은 자료면 같은 배열 */
 export function footprintsOf(bldg: Feats | undefined, addr: Feats | undefined): Areal[] {
   const key = bldg?.features ?? addr?.features
-  if (!key) return []
+  if (!key) return NONE
   const hit = prints.get(key)
   if (hit && hit.addr === addr?.features) return hit.list
   const list = [...(bldg?.features ?? []), ...(addr?.features ?? [])].flatMap((f) => (isAreal(f.geometry) ? [f.geometry] : []))
@@ -212,6 +243,8 @@ function* bareSteps(g: TerrainGrid, bldgs: Areal[]): Generator<void, TerrainGrid
   const nx = Math.ceil((g.x0 + g.nx * g.cell - x0) / STEP)
   const ny = Math.ceil((y0 - (g.y0 - g.ny * g.cell)) / STEP)
   const share = yield* builtShare(bldgs, x0, y0, nx, ny)
+  // 이 범위에 닿은 건물이 없으면(다른 대지의 자료 등) 거르지 않은 것
+  if (!share.some((v) => v > 0)) return g
   const large = yield* builtShare(bldgs.filter((b) => footM2(b) >= BARE.big), x0, y0, nx, ny)
   const sum = new Float32Array(nx * ny)
   const cnt = new Uint16Array(nx * ny)
@@ -235,11 +268,14 @@ function* bareSteps(g: TerrainGrid, bldgs: Areal[]): Generator<void, TerrainGrid
       for (let i = 0; i < nx; i++) {
         const k = j * nx + i
         if (!share[k] || Number.isNaN(z[k])) continue
-        const d = z[k] - planeAt(cur, share, nx, ny, i, j)
-        if (Number.isNaN(d)) continue
+        // 솟은 곳만 깎음 — 골짜기·평지를 들어 올리지 않게, 비탈·언덕은 양옆과 견줘 정말 튄 높이까지만
+        const top = riseOf(cur, z[k], share, nx, ny, i, j)
+        if (!(top > (large[k] ? 0 : BARE.keep))) continue
+        const d = Math.min(top, z[k] - planeAt(cur, share, nx, ny, i, j))
+        if (!(d > 0)) continue
         const all = Math.min(1, large[k] / BARE.full)
         const part = Math.min(1, share[k] / BARE.full)
-        next[k] = d * all + Math.sign(d) * Math.max(0, Math.abs(d) - BARE.keep) * Math.max(0, part - all)
+        next[k] = d * all + Math.max(0, d - BARE.keep) * Math.max(0, part - all)
       }
     }
     cut.set(next)

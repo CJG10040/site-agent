@@ -371,7 +371,8 @@ export function applyCollection(project: Project, outcome: CollectOutcome, bound
   const bOut = layer('LT_C_BLDGINFO')
   if (bOut?.state === 'ok') {
     const raw = project.collected.LT_C_BLDGINFO.features
-    const once = dedupeBuildings(raw).keep.filter((f) => inCircle(f.geometry))
+    const { keep, gone } = dedupeBuildings(raw)
+    const once = keep.filter((f) => inCircle(f.geometry))
     drafts.push(
       ...buildingDrafts({
         features: once,
@@ -379,6 +380,7 @@ export function applyCollection(project: Project, outcome: CollectOutcome, bound
         truncated: !!bOut.truncated,
         total: bOut.total ?? bOut.features.length,
         merged: raw.filter((f) => inCircle(f.geometry)).length - once.length,
+        gone,
         sources: [layerSource.LT_C_BLDGINFO],
         hides: project.edits?.hides ?? [],
         adds: project.edits?.adds ?? [],

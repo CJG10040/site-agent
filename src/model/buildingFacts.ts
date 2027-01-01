@@ -27,6 +27,8 @@ export interface BuildingFactInput {
   radiusM: number
   truncated: boolean
   total: number
+  /** 그 겹친 도형 */
+  gone?: Feature<Geometry | null>[]
   /** 같은 건물이 두 번 들어 하나로 센 도형 수 (반경 안) */
   merged?: number
   sources: string[]
@@ -42,8 +44,10 @@ function meters(lon1: number, lat1: number, lon2: number, lat2: number): number 
 }
 
 /** 뺀 건물 찾기: 도판과 같은 규칙(가운데 점이 6m 안)으로, 한 기록에 한 동 */
-function hiddenSet(features: Feature<Geometry | null>[], hides: HideEdit[]): Set<number> {
+function hiddenSet(kept: Feature<Geometry | null>[], gone: Feature<Geometry | null>[], hides: HideEdit[]): Set<number> {
   const drop = new Set<number>()
+  // 겹쳐서 이미 뺀 도형이 더 가까우면 남긴 건물은 그대로 (번호가 kept를 넘어 아무것도 빼지 않음)
+  const features = [...kept, ...gone]
   const cs = features.map((f) => centroidOf(f.geometry))
   for (const h of hides) {
     if (h.layer !== 'building') continue
@@ -64,7 +68,7 @@ function hiddenSet(features: Feature<Geometry | null>[], hides: HideEdit[]): Set
 
 export function buildingDrafts(x: BuildingFactInput): DraftFact[] {
   const thisYear = new Date().getFullYear()
-  const drop = hiddenSet(x.features, x.hides)
+  const drop = hiddenSet(x.features, x.gone ?? [], x.hides)
   const rows: Row[] = []
   x.features.forEach((f, i) => {
     if (drop.has(i)) return
@@ -159,7 +163,8 @@ export function refreshBuildingFacts(project: Project): boolean {
   if (!raw || !radiusM || !boundary || !srcRec) return false
   const inCircle = circleFilter(centerOf(boundary as Areal), radiusM)
   const all = raw.features.filter((f) => inCircle(f.geometry)).length
-  const features = dedupeBuildings(raw.features).keep.filter((f) => inCircle(f.geometry))
+  const once = dedupeBuildings(raw.features)
+  const features = once.keep.filter((f) => inCircle(f.geometry))
   const m = /전체 (\d+)건 중 (\d+)건만/.exec(srcRec.limitations ?? '')
   const drafts = buildingDrafts({
     features,
@@ -167,6 +172,7 @@ export function refreshBuildingFacts(project: Project): boolean {
     truncated: !!m,
     total: m ? Number(m[1]) : features.length,
     merged: all - features.length,
+    gone: once.gone,
     sources: [srcRec.source_id],
     hides: project.edits?.hides ?? [],
     adds: project.edits?.adds ?? [],

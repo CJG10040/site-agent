@@ -2,7 +2,7 @@
 // 결과는 프로젝트에 넣기 전 단계의 원자료이며, 출처 기록과 사실 카드는 model/applyCollection.ts가 만든다.
 
 import { areaToAreaDistanceM, centerOf, expandedBoxFilter, queryPolygonWkt, radiusSquare, intersects, SQUARE_AREA_RATIO, type Areal } from '../lib/geo'
-import type { ParcelRef } from '../model/types'
+import type { ParcelRef, Project } from '../model/types'
 import { hubRun, registerForParcel, type RegisterParcel } from './buildingRegister'
 import type { DataCategory } from './categories'
 import type { ApiKeys } from './keys'
@@ -182,8 +182,8 @@ interface CollectInput {
   parcels: ParcelRef[]
   radiusM: number
   selection: DataCategory[]
-  /** 전에 받은 건물 도형 — 이번에 건물을 받지 않을 때 지형 거르기에 씀 */
-  footprints?: Areal[]
+  /** 같은 대지·반경에서 전에 받은 자료 — 건물을 이번에 받지 않거나 못 받았을 때 지형 거르기에 씀 */
+  prior?: Project['collected']
 }
 
 export async function collectSiteData(input: CollectInput, onProgress: (p: CollectProgress[]) => void): Promise<CollectOutcome> {
@@ -568,9 +568,11 @@ export async function collectSiteData(input: CollectInput, onProgress: (p: Colle
       // 공개 지형은 건물 높이가 섞여 있어, 건물 도형을 받은 뒤 거름 (타일은 먼저 받기 시작)
       void terrainAround(center[0], center[1], radiusM).catch(() => null)
       await layerTask
-      const got = (id: string) => layerOutcomes.find((o) => o.layer.id === id)
-      const now = footprintsOf(got('LT_C_BLDGINFO'), got('LT_C_SPBD'))
-      const t = await analyzeTerrain(center, boundary, radiusM, null, now.length ? now : (input.footprints ?? []))
+      const got = (id: string) => {
+        const o = layerOutcomes.find((x) => x.layer.id === id)
+        return o && o.state !== 'error' ? o : input.prior?.[id]
+      }
+      const t = await analyzeTerrain(center, boundary, radiusM, null, footprintsOf(got('LT_C_BLDGINFO'), got('LT_C_SPBD')))
       if (!t) throw new Error('지형 자료를 받지 못했습니다')
       return { source: t.grid.source, version: t.grid.version, ...(t.grid.bare ? { bare: true } : {}), coverage: t.coverage, high: t.high, low: t.low, site: t.site, slopeShare: t.slopeShare }
     },

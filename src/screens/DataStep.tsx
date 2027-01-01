@@ -85,7 +85,7 @@ export default function DataStep(props: Props) {
   const [shown, setShown] = useState<OverlayId[]>([])
   const [info, setInfo] = useState<{ name: string; sub: string } | null>(null)
   const [showContours, setShowContours] = useState(false)
-  const [contours, setContours] = useState<{ key: string; features: GeoFeature[]; note: string } | null>(null)
+  const [contours, setContours] = useState<{ key: string; prints: object; features: GeoFeature[]; note: string } | null>(null)
   const [contourBusy, setContourBusy] = useState(false)
   /** 판에 숨은 '정밀 자료'가 하는 일 (자료 폴더에서 스스로 넣기 등) */
   const [ngii, setNgii] = useState<NgiiStatus>({ busy: null, msg: null, todo: null })
@@ -113,21 +113,22 @@ export default function DataStep(props: Props) {
   const toggleOverlay = (id: OverlayId) => setShown((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
 
   // 등고선: 켤 때 지형 격자를 받아 그린다 (대지·반경이 바뀌면 다시)
-  const contourKey = center ? `${center[0].toFixed(6)},${center[1].toFixed(6)},${site.radiusM},${footprints.length}` : ''
+  const contourKey = center ? `${center[0].toFixed(6)},${center[1].toFixed(6)},${site.radiusM}` : ''
   useEffect(() => {
-    if (!showContours || !boundary || !center || contours?.key === contourKey) return
+    if (!showContours || !boundary || !center || (contours?.key === contourKey && contours.prints === footprints)) return
     let alive = true
     setContourBusy(true)
     void analyzeTerrain(center, boundary, site.radiusM, null, footprints)
       .then((t) => {
         if (!alive) return
         if (!t) {
-          setContours({ key: contourKey, features: [], note: '지형 자료를 받지 못했습니다' })
+          setContours({ key: contourKey, prints: footprints, features: [], note: '지형 자료를 받지 못했습니다' })
           return
         }
         const lines = contourLonLatLines(t)
         setContours({
           key: contourKey,
+          prints: footprints,
           features: lines.map((l) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: l.coords }, properties: { major: l.major, level: l.level } })),
           note: lines.length ? terrainSourceLabel(t.grid.source, null, t.grid.bare) : '기복 3m 미만 평지',
         })
@@ -136,7 +137,7 @@ export default function DataStep(props: Props) {
     return () => {
       alive = false
     }
-  }, [showContours, boundary, center, contourKey, contours?.key, site.radiusM])
+  }, [showContours, boundary, center, contourKey, contours, footprints, site.radiusM])
 
   const fitted = useRef(false)
   useEffect(() => {
@@ -196,7 +197,7 @@ export default function DataStep(props: Props) {
     let last: CollectProgress[] = []
     try {
       const outcome = await collectSiteData(
-        { config, keys, boundary, parcels: site.parcels, radiusM: site.radiusM, selection: runnable, footprints },
+        { config, keys, boundary, parcels: site.parcels, radiusM: site.radiusM, selection: runnable, prior: canKeep ? project.collected : undefined },
         (p) => {
           last = p
           setProgress(p)

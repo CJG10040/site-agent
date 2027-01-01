@@ -2020,6 +2020,6 @@ export function compositeGrid(base: TerrainGrid | null, fine: TerrainGrid | null
       z[k] = bz[k] + off + (Number.isFinite(dist[k]) ? val[k] * t * t * (3 - 2 * t) : 0)
     }
   }
-  const g: TerrainGrid = { x0, y0, cell, nx, ny, z, source: fine.source, version: fine.version, smoothShare: fine.smoothShare, altShare: fine.altShare, roadFitShare: fine.roadFitShare, roadSpotShare: fine.roadSpotShare }
+  const g: TerrainGrid = { x0, y0, cell, nx, ny, z, source: fine.source, version: fine.version, ...(fine.bare ? { bare: true } : {}), smoothShare: fine.smoothShare, altShare: fine.altShare, roadFitShare: fine.roadFitShare, roadSpotShare: fine.roadSpotShare }
   return surveyIn ? { ...g, surveyIn } : g
 }

@@ -39,12 +39,12 @@ const bump = (x: number, y: number) => {
 }
 
 describe('공개 지형의 건물 높이', () => {
-  test('평지의 큰 건물: 20m 솟은 땅이 건물 안쪽은 2m 안으로, 30m 간격이라 뭉개진 가장자리도 반 아래로', () => {
+  test('평지의 큰 건물: 20m 솟은 땅이 건물 안쪽은 2m 안으로, 30m 간격이라 뭉개진 가장자리는 덜 깎임(12m 안)', () => {
     const g = grid((x, y) => 30 + bump(x, y))
     const b = bareGround(g, [big])
     expect(worst(g, () => 30)).toBe(20)
     expect(worst(b, () => 30, 30)).toBeLessThan(2)
-    expect(worst(b, () => 30)).toBeLessThan(10)
+    expect(worst(b, () => 30)).toBeLessThan(12)
     expect(b.bare).toBe(true)
   })
 
@@ -62,6 +62,23 @@ describe('공개 지형의 건물 높이', () => {
     let m = 0
     for (let r = 25; r < 50; r++) for (let c = 25; c < 60; c++) m = Math.max(m, Math.abs(b.z[r * N + c] - slope((c + 0.5) * 10)))
     expect(m).toBeLessThan(0.3)
+  })
+
+  test('집·아파트가 한쪽에 빽빽한 비탈, 숲 옆 평지, 골짜기, 능선: 솟지 않았으면 깎지도 들어 올리지도 않음', () => {
+    const row = (dx: number, dy: number, w: number, h: number) => {
+      const l: ReturnType<typeof rect>[] = []
+      for (let x = 450; x < 800; x += dx) for (let y = 200; y < 700; y += dy) l.push(rect(x, y, x + w, y + h))
+      return l
+    }
+    const homes = row(20, 20, 12, 12)
+    const flats = row(60, 40, 50, 22)
+    const lands: ((x: number) => number)[] = [(x) => 30 + x * 0.0875, (x) => 30 + x * 0.18, (x) => (x < 440 ? 40 : 30), (x) => 30 + (x - 450) ** 2 / 1200, (x) => 60 - Math.abs(x - 620) * 0.15]
+    for (const f of lands) for (const b of [homes, flats]) expect(worst(bareGround(grid(f), b), f)).toBeLessThan(0.1)
+  })
+
+  test('범위 밖 건물만 있으면 거르지 않은 것으로', () => {
+    const g = grid(() => 30)
+    expect(bareGround(g, [rect(5000, 5000, 5100, 5100)])).toBe(g)
   })
 
   test('국토지리정보원·수치지도 지형, 건물이 없는 곳은 받은 격자 그대로', () => {

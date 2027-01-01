@@ -1,13 +1,17 @@
 // GIS건물통합정보(LT_C_BLDGINFO)에 같은 건물이 두 번 든 것 거르기 (2027-01-02).
 // 이 자료에는 건축물대장이 붙은 도형과, 도로명주소 건물을 옮겨 온 듯 층수만 있는 도형이 함께 들어 있다.
-// 둘은 같은 건물을 조금 다르게 그린 것이라 겹친다 — 광주 네 곳에서 건물 열에 하나둘꼴. 건물 수·면적·층수 통계가 부풀고 모형이 겹친다.
+// 둘은 같은 건물을 조금 다르게 그린 것이라 겹친다 — 광주 네 곳에서 건물 열에 하나~셋꼴. 건물 수·면적·층수 통계가 부풀고 모형이 겹친다.
 // 규칙: 대장이 붙은 도형을 먼저 받고, 나머지는 큰 것부터 — 이미 받은 도형들이 60% 넘게 덮으면 같은 건물로 보고 뺀다.
 //  - 대장이 서로 다른 두 건물은 겹쳐도 둘 다 둔다 (같은 대장이 두 번 든 것만 하나로).
+//  - 지하상가·지하철역처럼 지하만 있는 시설은 그 위 건물과 견주지 않음 (서로 다른 건물).
 //  - 남긴 도형에 층수가 없거나 엉뚱한 대장이 붙었으면 뺀 도형의 층수를 물려준다.
 
 import type { Geometry, Position } from 'geojson'
 import { WRONG_REG_RATIO } from './heightRule'
+import { isUnderground } from './underground'
 
+/** 겹친 도형의 층수를 물려받은 표시 — 엉뚱한 대장이라도 이 층수는 믿음 */
+export const TWIN_FLOORS = '_twin_floors'
 /** 이만큼 덮이면 같은 건물 */
 export const DUP_COVER = 0.6
 
@@ -21,6 +25,8 @@ export interface DupResult<F> {
   keep: F[]
   /** 뺀 수 */
   dropped: number
+  /** 뺀 도형 */
+  gone: F[]
 }
 
 const numOf = (v: unknown) => {
@@ -36,6 +42,8 @@ interface Shape {
   box: [number, number, number, number]
   area: number
   reg: string
+  /** 지하만 있는 시설 */
+  under: boolean
 }
 
 function inPolys(x: number, y: number, polys: Ring[][]): boolean {
@@ -89,7 +97,7 @@ export class CoverIndex {
   }
 
   /** 경위도 도형 → 미터 도형 (면이 아니거나 1㎡가 안 되면 null) */
-  shape(g: Geometry | null, i = 0, reg = ''): Shape | null {
+  shape(g: Geometry | null, i = 0, reg = '', under = false): Shape | null {
     if (!g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) return null
     const src = (g.type === 'Polygon' ? [g.coordinates] : g.coordinates) as Position[][][]
     const polys = src.map((p) => p.map((r) => r.map((c) => [(c[0] - this.lon0) * this.kx, (c[1] - this.lat0) * 110574] as [number, number])))
@@ -105,7 +113,7 @@ export class CoverIndex {
         box[3] = Math.max(box[3], y)
       }
     }
-    return area > 1 ? { i, polys, box, area, reg } : null
+    return area > 1 ? { i, polys, box, area, reg, under } : null
   }
 
   private eachCell(b: Shape['box'], fn: (k: string) => void) {
@@ -120,11 +128,11 @@ export class CoverIndex {
     })
   }
 
-  /** 덮인 몫(0~1)과 가장 많이 덮은 도형. 대장이 붙은 도형은 같은 대장끼리만 견줌 */
+  /** 덮인 몫(0~1)과 가장 많이 덮은 도형. 대장이 붙은 도형은 같은 대장끼리, 지하 시설은 지하 시설끼리만 견줌 */
   cover(s: Shape): { share: number; host: Shape | null; hostShare: number } {
     const near = new Set<Shape>()
     this.eachCell(s.box, (k) => {
-      for (const t of this.cells.get(k) ?? []) if (t.box[0] < s.box[2] && t.box[2] > s.box[0] && t.box[1] < s.box[3] && t.box[3] > s.box[1] && (!s.reg || s.reg === t.reg)) near.add(t)
+      for (const t of this.cells.get(k) ?? []) if (t.box[0] < s.box[2] && t.box[2] > s.box[0] && t.box[1] < s.box[3] && t.box[3] > s.box[1] && s.under === t.under && (!s.reg || s.reg === t.reg)) near.add(t)
     })
     if (!near.size) return { share: 0, host: null, hostShare: 0 }
     const pts = samples(s)
@@ -159,7 +167,10 @@ export function dedupeBuildings<F extends BldFeat>(features: F[]): DupResult<F> 
   const hit = memo.get(features)
   if (hit) return hit as DupResult<F>
   const index = coverIndexFor(features)
-  const shapes = features.flatMap((f, i) => index.shape(f.geometry, i, regOf(f.properties ?? {})) ?? [])
+  const shapes = features.flatMap((f, i) => {
+    const p = f.properties ?? {}
+    return index.shape(f.geometry, i, regOf(p), isUnderground(numOf(p.grnd_flr), txt(p.bld_nm), numOf(p.ugrnd_flr), numOf(p.archarea))) ?? []
+  })
   shapes.sort((a, b) => Number(!!b.reg) - Number(!!a.reg) || b.area - a.area || a.i - b.i)
   const drop = new Set<number>()
   /** 남긴 건물 번호 → 뺀 도형의 층수 (가장 넓게 덮은 것) */
@@ -184,9 +195,9 @@ export function dedupeBuildings<F extends BldFeat>(features: F[]): DupResult<F> 
     const arch = numOf(p.archarea)
     const wrong = arch > 0 && h.foot > 30 && arch < h.foot * WRONG_REG_RATIO
     if (numOf(p.grnd_flr) > 0 && !wrong) return [f]
-    return [{ ...f, properties: { ...p, grnd_flr: String(h.floors), ...(wrong ? { height: '0' } : {}) } }]
+    return [{ ...f, properties: { ...p, grnd_flr: String(h.floors), ...(wrong ? { height: '0', [TWIN_FLOORS]: true } : {}) } }]
   })
-  const out: DupResult<F> = { keep: drop.size ? keep : features, dropped: drop.size }
+  const out: DupResult<F> = { keep: drop.size ? keep : features, dropped: drop.size, gone: features.filter((_, i) => drop.has(i)) }
   memo.set(features, out)
   return out
 }

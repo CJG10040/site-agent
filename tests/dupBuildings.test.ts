@@ -44,6 +44,11 @@ describe('겹친 건물 도형', () => {
     expect(floors(reg(0, 780), f(rect(0, 0, 8, 8), bare(1)))).toEqual(['0'])
   })
 
+  test('지하상가는 그 위 건물을 덮지 않음', () => {
+    const l = [f(rect(0, 0, 100, 50), { ...bare(0), bld_nm: '시험지하상가', ugrnd_flr: '2' }), f(rect(10, 10, 30, 30), bare(4)), f(rect(50, 10, 70, 30), bare(3))]
+    expect(dedupeBuildings(l).keep).toHaveLength(3)
+  })
+
   test('받은 자료는 고치지 않음', () => {
     const l = [f(rect(0, 0, 40, 20), reg(0, 780)), f(rect(0, 0, 40, 20), bare(6))]
     const before = structuredClone(l)
@@ -62,6 +67,29 @@ describe('도판 자료', () => {
 
   test('겹친 도형은 한 건물로 셈', () => {
     expect(buildDiagramData(withTwin())!.buildings).toHaveLength(buildDiagramData(fakeSiteProject())!.buildings.length)
+  })
+
+  test('엉뚱한 대장이 붙은 건물도 겹친 도형의 층수를 도판에서 씀', () => {
+    const p = fakeSiteProject()
+    const col = p.collected.LT_C_BLDGINFO
+    p.collected.LT_C_BLDGINFO = { ...col, features: [f(rect(-200, -200, -160, -180), { ...reg(1, 50), height: '4' }), f(rect(-200, -200, -160, -180), bare(6))] as typeof col.features }
+    const [b, ...rest] = buildDiagramData(p)!.buildings
+    expect(rest).toHaveLength(0)
+    expect([b.floors, b.heightM]).toEqual([6, null])
+  })
+
+  test('예전에 겹친 둘 중 하나만 빼 두었으면 남긴 건물은 그대로, 둘 다 빼 두었으면 빠짐', () => {
+    const all = buildDiagramData(fakeSiteProject())!.buildings.length
+    const hide = (x: number, y: number) => ({ id: `h${x}`, layer: 'building' as const, lon: ll(x, y)[0], lat: ll(x, y)[1], name: '', at: '2026-12-01T00:00:00Z' })
+    const count = (hides: ReturnType<typeof hide>[]) => {
+      const p = withTwin()
+      p.edits = { hides, adds: [] } as unknown as typeof p.edits
+      const d = buildDiagramData(p)!
+      expect(d.hidden.missing).toHaveLength(0)
+      return d.buildings.length
+    }
+    expect(count([hide(61, 61)])).toBe(all)
+    expect(count([hide(60, 60), hide(61, 61)])).toBe(all - 1)
   })
 
   test('도로명 건물: 가운데 점이 건물 밖(ㄱ자)이어도 덮였으면 더하지 않고, 정말 없는 건물만 더함', () => {
