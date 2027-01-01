@@ -209,7 +209,7 @@ export function ordinanceKey(id: string, s: DiagramSettings, stamp: string, parc
 async function analyze(data: DiagramData): Promise<TerrainAnalysis | null> {
   // 2m 지형 격자는 일꾼에서 (화면이 멈추지 않게, 2026-12-12)
   const fine = await siteFineAsync(data)
-  return analyzeTerrain(data.center, data.boundary, data.R, fine).catch(() => null)
+  return analyzeTerrain(data.center, data.boundary, data.R, fine, data.footprints).catch(() => null)
 }
 
 /** 같은 자료·같은 지형 출처(공개 / 내 PC)면 지형 분석을 한 번만 (2026-12-13 — 단계를 옮길 때마다 다시 해 멈췄음) */
@@ -339,7 +339,9 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
   // 잰 높이가 바뀌면 지형부터 다시 (없으면 아무 글도 붙이지 않음 — 그려 둔 도판이 그대로 최신)
   const measuredSig = surveySig(project.survey)
   const heightSig = measuredSig ? `|h:${hashOf(measuredSig)}` : ''
-  const dataSig = `${local.index?.dem ? 'L' : 'P'}|${project.collectedAt ?? ''}|${envSig}|${ngiiSig}|${siteKey(project.site)}|${project.collectedRadiusM ?? project.site.radiusM}|${obsSig}|${hashOf(hideSig)}|${srcSig}|${hashOf(researchSig)}|${designSig}${heightSig}`
+  // 공개 자료 거르기(겹친 건물·지형의 건물 높이, 2027-01-02) 전에 그린 도판은 '바뀜'으로
+  const cleanSig = '|clean2'
+  const dataSig = `${local.index?.dem ? 'L' : 'P'}|${project.collectedAt ?? ''}|${envSig}|${ngiiSig}|${siteKey(project.site)}|${project.collectedRadiusM ?? project.site.radiusM}|${obsSig}|${hashOf(hideSig)}|${srcSig}|${hashOf(researchSig)}|${designSig}${heightSig}${cleanSig}`
   const labelEdits = project.edits?.labels ?? []
   const labelSig = labelEdits.map((l) => `${l.panelId}:${l.key}:${l.dx.toFixed(1)},${l.dy.toFixed(1)}:${l.hidden ? 1 : 0}`).join('|')
   // 결론을 고칠 때마다 프로젝트 객체가 바뀌므로, 자료가 실제로 바뀐 때만 다시 만든다

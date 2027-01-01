@@ -2,6 +2,7 @@
 // 1:1,000(예: 2020년)과 1:5,000(예: 2025년)이 겹치는 곳에서 항목마다 어느 파일의 자료를 쓸지 고른다.
 // 바꾼 것은 '적용'을 눌러야 들어간다(환경 계산을 했으면 다시).
 
+import { dedupeBuildings } from '../lib/dupBuildings'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { hdCrosswalk } from '../diagrams/data'
 import { siteBoundary } from '../lib/geo'
@@ -68,7 +69,7 @@ export default function SourcePicker({ project, update, config }: Props) {
       out[k] = { '1000': n1, '5000': n5 }
     }
     out.crosswalk.hd = (project.collected['hd:mark']?.features ?? []).filter((f) => hdCrosswalk(f.properties) && inCov(repPoint(f.geometry))).length
-    out.bldg.vworld = (project.collected['LT_C_BLDGINFO']?.features ?? []).filter((f) => inCov(repPoint(f.geometry))).length
+    out.bldg.vworld = dedupeBuildings(project.collected['LT_C_BLDGINFO']?.features ?? []).keep.filter((f) => inCov(repPoint(f.geometry))).length
     return out
   }, [project.collected, ctx])
 

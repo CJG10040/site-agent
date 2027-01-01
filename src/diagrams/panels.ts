@@ -1613,7 +1613,7 @@ function terrainCaption(t: TerrainAnalysis, extra = '', d?: DiagramData): string
     return `국토지리정보원 수치지도${t.grid.version ? `(${t.grid.version}년)` : ''} 등고선·표고점으로 만든 대지 주변 2m 지형에 옹벽·석축 높이를 단차로 넣음(낮은 쪽은 선 방향 규칙), 그 밖은 10m 격자 · 도판은 5m 칸 · 높이는 대지 중심 = 0m 상대값${extra}${d ? contourDropNote(d) + spotDropNote(d) : ''}${smoothNote(t.grid)}${altNote(t.grid)}${roadFitNote(t.grid)}${surveyNote(t)} · 등고선 사이 1m 안팎은 정확하지 않음 · 참고용`
   return t.grid.source === 'ngii'
     ? `국토지리정보원 연속수치지형도 등고선·표고점으로 만든 10m 격자(${t.grid.version ?? ''}) · 높이는 대지 중심 = 0m 상대값${extra}${surveyNote(t)} · 옹벽·계단처럼 10m보다 작은 지형은 나타나지 않음 · 참고용`
-    : `${terrainSourceNote(t.grid.source)} · 높이는 대지 중심 = 0m 상대값${extra}${surveyNote(t)}`
+    : `${terrainSourceNote(t.grid.source, t.grid.bare)} · 높이는 대지 중심 = 0m 상대값${extra}${surveyNote(t)}`
 }
 
 const signed = (v: number) => `${v > 0 ? '+' : ''}${fmt(v, 0)}`

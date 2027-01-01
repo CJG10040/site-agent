@@ -52,12 +52,12 @@ export async function buildModelFor(
   let grid: TerrainGrid | null
   if (data.ngii || data.survey) {
     // 2m 지형 격자(일꾼)와 바탕 지형을 함께 받음 (잰 높이는 모형 칸에서 땅을 다듬은 뒤에 맞춤 — siteModel)
-    const [fine, base] = await Promise.all([siteFineAsync(data), terrainAround(data.center[0], data.center[1], data.R).catch(() => null)])
+    const [fine, base] = await Promise.all([siteFineAsync(data), terrainAround(data.center[0], data.center[1], data.R, data.footprints).catch(() => null)])
     // 칸: 보통이면 반경 300m까지 2m · 600m까지 4m · 1km까지 5m · 그보다 넓으면 10m, 품질을 올리면 더 잘게 (modelQuality.ts)
     grid = compositeGrid(base, fine, data.center, half + 20, groundCell(half, opts.quality?.ground))
   } else {
     // 수치지도가 없으면 공개 지형 (예전엔 buildSiteModel 안에서 같은 값으로 받음 — 일꾼은 타일을 받지 않아 여기서)
-    grid = await terrainAround(data.center[0], data.center[1], data.R).catch(() => null)
+    grid = await terrainAround(data.center[0], data.center[1], data.R, data.footprints).catch(() => null)
   }
   if (opts.signal?.aborted) throw new JobCancelled()
   opts.onStep?.('지형·도로·건물 모형 계산')

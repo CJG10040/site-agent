@@ -68,9 +68,9 @@ export function relAt(t: TerrainAnalysis, x: number, y: number): number {
   return sampleAt(t.grid, t.rel, x, y)
 }
 
-const gridIds = new WeakMap<TerrainGrid, number>()
+const gridIds = new WeakMap<object, number>()
 let gridSeq = 0
-function gridId(g: TerrainGrid | null): string {
+function gridId(g: object | null): string {
   if (!g) return '-'
   let id = gridIds.get(g)
   if (id === undefined) {
@@ -111,12 +111,12 @@ function analyzeInWorker(base: TerrainGrid | null, fine: TerrainGrid | null, cen
   })
 }
 
-export function analyzeTerrain(center: [number, number], boundary: Areal, radiusM: number, fine: TerrainGrid | null = null): Promise<TerrainAnalysis | null> {
-  const key = `${center[0].toFixed(6)},${center[1].toFixed(6)},${radiusM},${JSON.stringify(boundary).length},${gridId(fine)}`
+export function analyzeTerrain(center: [number, number], boundary: Areal, radiusM: number, fine: TerrainGrid | null = null, bldgs: Areal[] = []): Promise<TerrainAnalysis | null> {
+  const key = `${bldgs.length ? gridId(bldgs) : '-'},${center[0].toFixed(6)},${center[1].toFixed(6)},${radiusM},${JSON.stringify(boundary).length},${gridId(fine)}`
   let p = cache.get(key)
   if (!p) {
     p = (async () => {
-      const base = await terrainAround(center[0], center[1], radiusM)
+      const base = await terrainAround(center[0], center[1], radiusM, bldgs)
       // 계산은 일꾼에서 (2026-12-12 — 화면이 멈추지 않게). 격자는 화면에 있는 것을 그대로 다시 붙임 (예전과 같은 객체)
       return attachGrids(await analyzeInWorker(base, fine, center, boundary, radiusM), base, fine)
     })()

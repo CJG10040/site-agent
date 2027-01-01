@@ -24,6 +24,8 @@ export function drawsOnMain(id: string, uses: string[], synthBase: string | null
   return MAIN_ONLY.has(id) || uses.some((u) => MAIN_ONLY.has(u)) || ((id === 'synth' || id === 'synthSite') && !!synthBase && MAIN_ONLY.has(synthBase))
 }
 
+const light = (d: DiagramData): DiagramData => ({ ...d, footprints: [] })
+
 export class PanelWorker {
   private readonly w: Worker
   private readonly ids = new WeakMap<object, number>()
@@ -56,12 +58,12 @@ export class PanelWorker {
   }
 
   /** 큰 자료: 이 일꾼에 처음이면 값을 붙이고, 아니면 번호만 */
-  private ref<T extends object>(o: T): Ref<T> {
+  private ref<T extends object>(o: T, send: T = o): Ref<T> {
     const id = this.ids.get(o)
     if (id !== undefined) return { id }
     const n = ++this.seq
     this.ids.set(o, n)
-    return { id: n, value: o }
+    return { id: n, value: send }
   }
 
   /** renderPanel과 같은 결과를 일꾼에서 (한 번에 하나씩) */
@@ -71,12 +73,13 @@ export class PanelWorker {
       const { scenarios, ...rest } = extra
       const job: PanelJob = {
         panelId: def.id,
-        data: this.ref(data),
+        // 지형 거르기용 건물 도형은 화면에서만 씀 — 일꾼에는 보내지 않음
+        data: this.ref(data, light(data)),
         settings,
         vworldKey,
         date,
         terrain: terrain ? this.ref(terrain) : null,
-        extra: scenarios ? { ...rest, scenarios: scenarios.map((s) => ({ ...s, d: this.ref(s.d) })) } : rest,
+        extra: scenarios ? { ...rest, scenarios: scenarios.map((s) => ({ ...s, d: this.ref(s.d, light(s.d)) })) } : rest,
       }
       const reply = await new Promise<PanelReply>((resolve, reject) => {
         this.waiting = { resolve, reject }

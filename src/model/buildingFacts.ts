@@ -5,6 +5,7 @@
 import type { Feature, Geometry } from 'geojson'
 import { centroidOf } from '../diagrams/frame'
 import { centerOf, circleFilter, siteBoundary, type Areal } from '../lib/geo'
+import { dedupeBuildings } from '../lib/dupBuildings'
 import type { DraftFact } from './applyCollection'
 import { useName } from './codes'
 import { makeCard, nowIso } from './project'
@@ -26,6 +27,10 @@ export interface BuildingFactInput {
   radiusM: number
   truncated: boolean
   total: number
+  /** 그 겹친 도형 */
+  gone?: Feature<Geometry | null>[]
+  /** 같은 건물이 두 번 들어 하나로 센 도형 수 (반경 안) */
+  merged?: number
   sources: string[]
   hides: HideEdit[]
   adds: AddEdit[]
@@ -39,8 +44,10 @@ function meters(lon1: number, lat1: number, lon2: number, lat2: number): number 
 }
 
 /** 뺀 건물 찾기: 도판과 같은 규칙(가운데 점이 6m 안)으로, 한 기록에 한 동 */
-function hiddenSet(features: Feature<Geometry | null>[], hides: HideEdit[]): Set<number> {
+function hiddenSet(kept: Feature<Geometry | null>[], gone: Feature<Geometry | null>[], hides: HideEdit[]): Set<number> {
   const drop = new Set<number>()
+  // 겹쳐서 이미 뺀 도형이 더 가까우면 남긴 건물은 그대로 (번호가 kept를 넘어 아무것도 빼지 않음)
+  const features = [...kept, ...gone]
   const cs = features.map((f) => centroidOf(f.geometry))
   for (const h of hides) {
     if (h.layer !== 'building') continue
@@ -61,7 +68,7 @@ function hiddenSet(features: Feature<Geometry | null>[], hides: HideEdit[]): Set
 
 export function buildingDrafts(x: BuildingFactInput): DraftFact[] {
   const thisYear = new Date().getFullYear()
-  const drop = hiddenSet(x.features, x.hides)
+  const drop = hiddenSet(x.features, x.gone ?? [], x.hides)
   const rows: Row[] = []
   x.features.forEach((f, i) => {
     if (drop.has(i)) return
@@ -93,7 +100,7 @@ export function buildingDrafts(x: BuildingFactInput): DraftFact[] {
   const fact = (auto_key: string, text: string) => out.push({ auto_key, type: 'FACT', topic: '주변 건물', text: withNote(text), sources: src, confidence: 'high', human_validation_required: false })
 
   const note = x.truncated ? ` (전체 ${fmt(x.total)}동 중 ${fmt(x.features.length)}동 기준)` : ''
-  fact('bldg-count', `반경 ${x.radiusM}m 안에 건물 ${fmt(n)}동이 있다${note}.`)
+  fact('bldg-count', `반경 ${x.radiusM}m 안에 건물 ${fmt(n)}동이 있다${note}${x.merged ? ` (겹쳐 든 도형 ${fmt(x.merged)}개는 같은 건물로 보고 하나로 셈)` : ''}.`)
 
   const floors = rows.map((r) => r.floors).filter((v): v is number => v !== null)
   if (floors.length > 0) {
@@ -155,13 +162,17 @@ export function refreshBuildingFacts(project: Project): boolean {
   const srcRec = [...project.sources].reverse().find((s) => s.dataset_id === 'LT_C_BLDGINFO' && s.status === 'ok')
   if (!raw || !radiusM || !boundary || !srcRec) return false
   const inCircle = circleFilter(centerOf(boundary as Areal), radiusM)
-  const features = raw.features.filter((f) => inCircle(f.geometry))
+  const all = raw.features.filter((f) => inCircle(f.geometry)).length
+  const once = dedupeBuildings(raw.features)
+  const features = once.keep.filter((f) => inCircle(f.geometry))
   const m = /전체 (\d+)건 중 (\d+)건만/.exec(srcRec.limitations ?? '')
   const drafts = buildingDrafts({
     features,
     radiusM,
     truncated: !!m,
     total: m ? Number(m[1]) : features.length,
+    merged: all - features.length,
+    gone: once.gone,
     sources: [srcRec.source_id],
     hides: project.edits?.hides ?? [],
     adds: project.edits?.adds ?? [],

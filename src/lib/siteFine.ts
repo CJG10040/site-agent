@@ -8,7 +8,7 @@ import { sampleAt, terrainAround, type TerrainGrid } from './terrain'
 import { FINE_CELL, fineHalfFor } from './terrainFine'
 import { fineTerrainAsync, fitSurveyAsync } from './terrainFineAsync'
 
-export type FineFor = Pick<DiagramData, 'center' | 'R' | 'boundary' | 'ngii'> & Pick<Partial<DiagramData>, 'survey'>
+export type FineFor = Pick<DiagramData, 'center' | 'R' | 'boundary' | 'ngii'> & Pick<Partial<DiagramData>, 'survey' | 'footprints'>
 
 const nearCache = new WeakMap<TerrainGrid, Map<string, TerrainGrid>>()
 
@@ -34,18 +34,18 @@ export function finerBase(base: TerrainGrid, d: Pick<FineFor, 'center' | 'bounda
   const n = Math.ceil((2 * half) / cell) + 1
   const z = new Float32Array(n * n)
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) z[j * n + i] = sampleAt(base, base.z, x0 + (i + 0.5) * cell, y0 - (j + 0.5) * cell)
-  const g: TerrainGrid = { x0, y0, cell, nx: n, ny: n, z, source: base.source, version: base.version }
+  const g: TerrainGrid = { x0, y0, cell, nx: n, ny: n, z, source: base.source, version: base.version, ...(base.bare ? { bare: true } : {}) }
   by.set(key, g)
   return g
 }
 
 /** 잰 높이를 얹기 전의 지도 지형 (수치지도 2m, 없으면 공개 지형을 2m로) */
-export async function mapFineAsync(d: Pick<FineFor, 'center' | 'R' | 'boundary' | 'ngii'>): Promise<TerrainGrid | null> {
+export async function mapFineAsync(d: Pick<FineFor, 'center' | 'R' | 'boundary' | 'ngii' | 'footprints'>): Promise<TerrainGrid | null> {
   const map = await fineTerrainAsync(d.ngii, d.center, fineHalfFor(d.R))
   // 올린 도엽이 대지를 덮지 않으면 공개 지형으로
   const [cx, cy] = wgs84ToUtmk(d.center[0], d.center[1])
   if (map && Number.isFinite(sampleAt(map, map.z, cx, cy))) return map
-  const base = await terrainAround(d.center[0], d.center[1], d.R).catch(() => null)
+  const base = await terrainAround(d.center[0], d.center[1], d.R, d.footprints).catch(() => null)
   return base ? finerBase(base, d) : map
 }
 

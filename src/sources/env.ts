@@ -6,6 +6,7 @@ import { diagramDataOf } from '../diagrams/dataCache'
 import type { EnvBuilding, SunStep } from '../lib/env/compute'
 import type { EnvJob, EnvMessage, EnvOutput } from '../lib/env/env.worker'
 import type { LocalTerrain } from '../lib/env/grid'
+import type { Areal } from '../lib/geo'
 import { wgs84ToUtmk } from '../lib/proj'
 import { sunAt, sunAtDate, SUN_DAYS } from '../lib/sun'
 import { sampleAt, terrainAround, terrainSourceLabel, type TerrainGrid } from '../lib/terrain'
@@ -49,8 +50,8 @@ function steps(lon: number, lat: number, day: (typeof SUN_DAYS)[number]['key']):
 }
 
 /** 지형을 대지 중심 기준 미터 10m 칸으로 다시 담는다 (5179 ↔ 지역 좌표는 이 범위에서 1차식으로 충분) */
-async function localTerrain(lon: number, lat: number, halfM: number, fine: TerrainGrid | null = null): Promise<{ t: LocalTerrain; source: string } | null> {
-  const grid = await terrainAround(lon, lat, halfM)
+async function localTerrain(lon: number, lat: number, halfM: number, fine: TerrainGrid | null = null, bldgs: Areal[] = []): Promise<{ t: LocalTerrain; source: string } | null> {
+  const grid = await terrainAround(lon, lat, halfM, bldgs)
   if (!grid) return null
   const p = localProj(lon, lat)
   const P = (x: number, y: number) => wgs84ToUtmk(p.lon0 + x / p.kx, p.lat0 + y / p.ky)
@@ -91,10 +92,10 @@ async function localTerrain(lon: number, lat: number, halfM: number, fine: Terra
       }
     t.fine = f
     const measured = fine.survey ? ' · 실측 높이 반영' : ''
-    if (fine.source !== 'map') return { t, source: `${terrainSourceLabel(grid.source, grid.version)}${measured}` }
+    if (fine.source !== 'map') return { t, source: `${terrainSourceLabel(grid.source, grid.version, grid.bare)}${measured}` }
     return { t, source: `국토지리정보원 수치지도${fine.version ? `(${fine.version}년)` : ''} 2m(대지 주변, 옹벽 단차 반영) + 10m 격자${measured}` }
   }
-  return { t, source: terrainSourceLabel(grid.source, grid.version) }
+  return { t, source: terrainSourceLabel(grid.source, grid.version, grid.bare) }
 }
 
 function run(job: EnvJob, onProgress: (t: string) => void): Promise<EnvOutput> {
@@ -155,7 +156,7 @@ export async function computeEnv(project: Project, config: VWorldConfig | null, 
   const unknownHeights = d.buildings.filter((b) => !b.onSite && !b.underground && bldHeight(b) === null).length
   onProgress('지형 받는 중')
   const fine = await siteFineAsync(d)
-  const terr = await localTerrain(lon, lat, R + 2100, fine).catch(() => null)
+  const terr = await localTerrain(lon, lat, R + 2100, fine, d.footprints).catch(() => null)
   const wind = d.wind
   const winds: EnvJob['winds'] = []
   if (wind) {
