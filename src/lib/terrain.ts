@@ -6,6 +6,8 @@
 // 사용자 결정(2026-11-10): 높이는 '대지 중심 = 0m' 상대 높이로만 보여 준다.
 
 import type { SurveyDone, SurveyInput } from './surveyFit'
+import { bareGroundAsync } from './bareTerrain'
+import type { Areal } from './geo'
 import { utmkToWgs84, wgs84ToUtmk } from './proj'
 
 /** 학생 PC 폴더의 10m 타일 읽기 (묶음 H2에서 폴더를 연결하면 넣음) — 'manifest.json'·'303_611.png' 같은 이름 → 파일 */
@@ -52,6 +54,8 @@ export interface TerrainGrid {
   roadFitShare?: number
   /** 도로 위 표고점끼리 이어 고친 칸의 몫(0~1, terrainFine 도로 위 표고점 잇기) */
   roadSpotShare?: number
+  /** 공개 지형에서 건물 높이를 거른 격자 (lib/bareTerrain.ts) */
+  bare?: boolean
   /** 잰 높이에 맞춘 격자 (z = 맞춘 뒤, survey.raw = 지도 그대로) — lib/surveyFit.ts withSurvey */
   survey?: SurveyDone
   /** 아직 맞추지 않은 잰 높이 (칸 크기를 바꾼 격자 — 쓰는 쪽에서 withSurvey로 한 번만 맞춤) */
@@ -59,7 +63,8 @@ export interface TerrainGrid {
 }
 
 /** 도판·파일 출처 글 */
-export function terrainSourceLabel(source: TerrainGrid['source'] | null | undefined, version?: string | null): string {
+export function terrainSourceLabel(source: TerrainGrid['source'] | null | undefined, version?: string | null, bare = false): string {
+  if (bare && (source === 'mapterhorn' || source === 'terrarium')) return `${terrainSourceLabel(source, version)} · 건물 높이 거름`
   if (source === 'map') return `국토지리정보원 수치지도${version ? `(${version}년)` : ''} 등고선·표고점·옹벽 → 대지 주변 2m + 그 밖 10m 격자`
   if (source === 'ngii') return '국토지리정보원 10m 격자(내 PC 자료)'
   if (source === 'mapterhorn') return '공개 지형 Mapterhorn(Copernicus GLO-30, 30m)'
@@ -68,7 +73,9 @@ export function terrainSourceLabel(source: TerrainGrid['source'] | null | undefi
 }
 
 /** 공개 지형의 한계와 출처 표기 (도판 캡션·모형 메모) */
-export function terrainSourceNote(source: TerrainGrid['source'] | null | undefined): string {
+export function terrainSourceNote(source: TerrainGrid['source'] | null | undefined, bare = false): string {
+  if (bare && (source === 'mapterhorn' || source === 'terrarium'))
+    return `${source === 'mapterhorn' ? 'Copernicus DEM GLO-30(© DLR e.V. 2010-2014, © Airbus 2014-2018, Copernicus·ESA 제공) via Mapterhorn' : 'AWS Terrain Tiles(Mapzen, SRTM 등)'} — 30m, 큰 건물 때문에 솟은 곳은 건물 도형으로 걸러 둘레 땅 높이로 메움, 숲 높이는 남아 산지는 7m 안팎 높게 나올 수 있음, 수치지도를 올리거나 자료 폴더를 연결하면 정밀해짐`
   if (source === 'mapterhorn')
     return 'Copernicus DEM GLO-30(© DLR e.V. 2010-2014, © Airbus 2014-2018, Copernicus·ESA 제공) via Mapterhorn — 30m, 건물·숲 높이가 섞인 표면 모델이라 도심 몇 m·산지 7m 안팎 높게 나옴, 수치지도를 올리거나 자료 폴더를 연결하면 정밀해짐'
   if (source === 'terrarium') return 'AWS Terrain Tiles(Mapzen, SRTM 등) — 약 30m, 건물 높이가 섞여 도심 오차가 큼, 수치지도를 올리거나 자료 폴더를 연결하면 정밀해짐'
@@ -233,8 +240,16 @@ async function fromTerrarium(cx: number, cy: number, radiusM: number, url = TERR
 
 const gridCache = new Map<string, Promise<TerrainGrid | null>>()
 
-/** 대지 중심 반경(+150m) 범위의 10m 격자 */
-export function terrainAround(lon: number, lat: number, radiusM: number): Promise<TerrainGrid | null> {
+/**
+ * 대지 중심 반경(+150m) 범위의 10m 격자.
+ * @param bldgs 수집한 건물 도형 — 공개 지형이면 건물 높이를 거름 (bareTerrain.ts, 2027-01-02)
+ */
+export function terrainAround(lon: number, lat: number, radiusM: number, bldgs: Areal[] = []): Promise<TerrainGrid | null> {
+  const p = rawAround(lon, lat, radiusM)
+  return bldgs.length ? p.then((g) => g && bareGroundAsync(g, bldgs)) : p
+}
+
+function rawAround(lon: number, lat: number, radiusM: number): Promise<TerrainGrid | null> {
   const key = `${lon.toFixed(6)},${lat.toFixed(6)},${radiusM}`
   let p = gridCache.get(key)
   if (!p) {

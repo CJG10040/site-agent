@@ -21,6 +21,8 @@ import { oldKerbs, other5000Terrain, pickSig, pickState, pickText, selectNgii, s
 import { checkContours, checkSpots } from '../model/spotCheck'
 import { isPlaceholderStop } from '../sources/transit'
 import type { WindResult } from '../sources/wind'
+import { footprintsOf } from '../lib/bareTerrain'
+import { coverIndexFor, dedupeBuildings, DUP_COVER } from '../lib/dupBuildings'
 import { centroidOf } from './frame'
 import { singleParks, type ParkSource } from './parkOverlap'
 import { wgs84ToUtmk, utmkToWgs84 } from '../lib/proj'
@@ -452,6 +454,8 @@ export interface DiagramData {
   boundary: Areal
   collectedAt: string | null
   buildings: Bld[]
+  /** 공개 지형에서 건물 높이를 거를 때 쓰는 건물 도형 (수집한 그대로, lib/bareTerrain.ts) */
+  footprints: Areal[]
   /** 건물 자료에서 보강한 건물 수 */
   addedFromAddr: number
   parcels: Parcel[]
@@ -622,7 +626,11 @@ export function buildDiagramData(project: Project): DiagramData | null {
   // ── 건물: GIS건물통합정보 + 도로명주소 건물 보강
   const buildings: Bld[] = []
   const index = new GridIndex<Bld>(0.0006)
-  for (const f of feats('LT_C_BLDGINFO')) {
+  // 같은 건물이 두 번 든 것은 하나로 (2027-01-02, lib/dupBuildings.ts)
+  const gis = dedupeBuildings(feats('LT_C_BLDGINFO')).keep
+  const cover = coverIndexFor(gis)
+  const byGis: Bld[] = []
+  for (const [i, f] of gis.entries()) {
     if (!isAreal(f.geometry)) continue
     const p = f.properties
     const foot = safeArea(f.geometry)
@@ -656,6 +664,21 @@ export function buildDiagramData(project: Project): DiagramData | null {
     }
     buildings.push(b)
     index.add(b, bboxOf(f.geometry))
+    byGis[i] = b
+    const s = cover.shape(f.geometry, i)
+    if (s) cover.add(s)
+  }
+  /** 같은 건물: 층수가 비어 있으면 도로명주소 건물의 지상층수로 채운다 */
+  const fillFloors = (host: Bld, floors: number | null) => {
+    if (host.floors === null && floors && floors > 0) {
+      host.floors = floors
+      host.floorsFromAddr = true
+      host.hGrade = 'C'
+      host.hNote = `도로명주소 건물 층수${host.hNote?.startsWith('엉뚱한') ? ` (${host.hNote})` : ''}`
+    } else if (host.hGrade === 'C' && floors === host.floors) {
+      host.hGrade = 'B'
+      host.hNote = '건물통합정보·도로명주소 건물 층수 같음'
+    }
   }
   let addedFromAddr = 0
   for (const f of feats('LT_C_SPBD')) {
@@ -665,16 +688,14 @@ export function buildDiagramData(project: Project): DiagramData | null {
     const floors = num(f.properties.gro_flo_co)
     const host = index.at(c[0], c[1]).find((b) => inside(c[0], c[1], b.geom))
     if (host) {
-      // 같은 건물: 층수가 비어 있으면 도로명주소 건물의 지상층수로 채운다
-      if (host.floors === null && floors && floors > 0) {
-        host.floors = floors
-        host.floorsFromAddr = true
-        host.hGrade = 'C'
-        host.hNote = `도로명주소 건물 층수${host.hNote?.startsWith('엉뚱한') ? ` (${host.hNote})` : ''}`
-      } else if (host.hGrade === 'C' && floors === host.floors) {
-        host.hGrade = 'B'
-        host.hNote = '건물통합정보·도로명주소 건물 층수 같음'
-      }
+      fillFloors(host, floors)
+      continue
+    }
+    // 가운데 점은 밖이어도(ㄱ자 건물 등) 이미 있는 건물들이 덮은 도형이면 같은 건물
+    const own = cover.shape(f.geometry)
+    const over = own && cover.cover(own)
+    if (over && over.share >= DUP_COVER) {
+      if (over.host && over.hostShare * own.area >= over.host.area / 2) fillFloors(byGis[over.host.i], floors)
       continue
     }
     addedFromAddr++
@@ -1162,6 +1183,7 @@ export function buildDiagramData(project: Project): DiagramData | null {
     collectedAt: project.collectedAt ?? null,
     research,
     buildings,
+    footprints: footprintsOf(col.LT_C_BLDGINFO, col.LT_C_SPBD),
     addedFromAddr,
     parcels,
     landUseYear: [...landChar.values()].map((r) => str(r.year)).filter(Boolean).sort().at(-1) ?? null,

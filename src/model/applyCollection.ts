@@ -4,6 +4,7 @@
 //  3) 사실(FACT)·미확인(UNKNOWN) 카드 초안 생성 — 사용자가 확인해야 확정됨
 // 원칙: 데이터가 없으면 지어내지 않고 UNKNOWN으로 남긴다. 계산값은 계산값이라고 밝힌다.
 
+import { dedupeBuildings } from '../lib/dupBuildings'
 import type { Geometry, LineString, MultiLineString } from 'geojson'
 import { lineToAreaDistanceM, areaToAreaDistanceM, areaM2, circleFilter, isAreal, isLinear, overlapsSite, type Areal } from '../lib/geo'
 import { sunSummaries } from '../lib/sun'
@@ -368,19 +369,23 @@ export function applyCollection(project: Project, outcome: CollectOutcome, bound
 
   // 주변 건물 (학생이 더하거나 뺀 건물까지 넣어 셈 — 2026-12-19, buildingFacts.ts)
   const bOut = layer('LT_C_BLDGINFO')
-  if (bOut?.state === 'ok')
+  if (bOut?.state === 'ok') {
+    const raw = project.collected.LT_C_BLDGINFO.features
+    const once = dedupeBuildings(raw).keep.filter((f) => inCircle(f.geometry))
     drafts.push(
       ...buildingDrafts({
-        features: bOut.features,
+        features: once,
         radiusM,
         truncated: !!bOut.truncated,
         total: bOut.total ?? bOut.features.length,
+        merged: raw.filter((f) => inCircle(f.geometry)).length - once.length,
         sources: [layerSource.LT_C_BLDGINFO],
         hides: project.edits?.hides ?? [],
         adds: project.edits?.adds ?? [],
         inCircle,
       }),
     )
+  }
 
   // 도로
   const rOut = layer('LT_L_MOCTLINK')

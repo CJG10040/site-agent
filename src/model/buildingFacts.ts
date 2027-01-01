@@ -5,6 +5,7 @@
 import type { Feature, Geometry } from 'geojson'
 import { centroidOf } from '../diagrams/frame'
 import { centerOf, circleFilter, siteBoundary, type Areal } from '../lib/geo'
+import { dedupeBuildings } from '../lib/dupBuildings'
 import type { DraftFact } from './applyCollection'
 import { useName } from './codes'
 import { makeCard, nowIso } from './project'
@@ -26,6 +27,8 @@ export interface BuildingFactInput {
   radiusM: number
   truncated: boolean
   total: number
+  /** 같은 건물이 두 번 들어 하나로 센 도형 수 (반경 안) */
+  merged?: number
   sources: string[]
   hides: HideEdit[]
   adds: AddEdit[]
@@ -93,7 +96,7 @@ export function buildingDrafts(x: BuildingFactInput): DraftFact[] {
   const fact = (auto_key: string, text: string) => out.push({ auto_key, type: 'FACT', topic: '주변 건물', text: withNote(text), sources: src, confidence: 'high', human_validation_required: false })
 
   const note = x.truncated ? ` (전체 ${fmt(x.total)}동 중 ${fmt(x.features.length)}동 기준)` : ''
-  fact('bldg-count', `반경 ${x.radiusM}m 안에 건물 ${fmt(n)}동이 있다${note}.`)
+  fact('bldg-count', `반경 ${x.radiusM}m 안에 건물 ${fmt(n)}동이 있다${note}${x.merged ? ` (겹쳐 든 도형 ${fmt(x.merged)}개는 같은 건물로 보고 하나로 셈)` : ''}.`)
 
   const floors = rows.map((r) => r.floors).filter((v): v is number => v !== null)
   if (floors.length > 0) {
@@ -155,13 +158,15 @@ export function refreshBuildingFacts(project: Project): boolean {
   const srcRec = [...project.sources].reverse().find((s) => s.dataset_id === 'LT_C_BLDGINFO' && s.status === 'ok')
   if (!raw || !radiusM || !boundary || !srcRec) return false
   const inCircle = circleFilter(centerOf(boundary as Areal), radiusM)
-  const features = raw.features.filter((f) => inCircle(f.geometry))
+  const all = raw.features.filter((f) => inCircle(f.geometry)).length
+  const features = dedupeBuildings(raw.features).keep.filter((f) => inCircle(f.geometry))
   const m = /전체 (\d+)건 중 (\d+)건만/.exec(srcRec.limitations ?? '')
   const drafts = buildingDrafts({
     features,
     radiusM,
     truncated: !!m,
     total: m ? Number(m[1]) : features.length,
+    merged: all - features.length,
     sources: [srcRec.source_id],
     hides: project.edits?.hides ?? [],
     adds: project.edits?.adds ?? [],

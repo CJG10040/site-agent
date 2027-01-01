@@ -1,6 +1,7 @@
 // 수치지도(국토지리정보원 1:5,000 수치지도 2.0)를 올렸을 때: 원자료 보관, 출처 기록, 사실 카드.
 // 올린 도엽은 다시 수집해도(같은 대지면) 남긴다 — DataStep이 수집 뒤 refreshNgiiFacts를 다시 부른다.
 
+import { dedupeBuildings } from '../lib/dupBuildings'
 import { buildDiagramData, inNgii } from '../diagrams/data'
 import { centroidOf } from '../diagrams/frame'
 import { sheetBounds } from '../lib/mapSheet'
@@ -138,7 +139,7 @@ function ngiiDrafts(project: Project, srcId: string, R: number): DraftFact[] {
     const c = centroidOf(b.geom)
     return !!c && inR(c[0], c[1])
   })
-  const vworldIn = (project.collected['LT_C_BLDGINFO']?.features ?? []).filter((f) => {
+  const vworldIn = dedupeBuildings(project.collected['LT_C_BLDGINFO']?.features ?? []).keep.filter((f) => {
     const c = centroidOf(f.geometry)
     return !!c && inNgii(n, c[0], c[1]) && inR(c[0], c[1])
   }).length

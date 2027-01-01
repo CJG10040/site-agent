@@ -47,6 +47,7 @@ export function analyzeFrom(base: TerrainGrid | null, fine: TerrainGrid | null, 
   let low: TerrainAnalysis['low'] = null
   let siteMin = Infinity
   let siteMax = -Infinity
+  const siteZ: number[] = []
   let slopeSum = 0
   let ex = 0
   let ey = 0
@@ -73,6 +74,7 @@ export function analyzeFrom(base: TerrainGrid | null, fine: TerrainGrid | null, 
         siteCells++
         siteMin = Math.min(siteMin, grid.z[k])
         siteMax = Math.max(siteMax, grid.z[k])
+        siteZ.push(grid.z[k])
         if (!Number.isNaN(sl)) {
           slopeSum += sl
           const a = (aspect[k] * Math.PI) / 180
@@ -90,6 +92,12 @@ export function analyzeFrom(base: TerrainGrid | null, fine: TerrainGrid | null, 
     const a = ((aspect[k] || 0) * Math.PI) / 180
     ex = Math.sin(a) * (slope[k] || 0)
     ey = Math.cos(a) * (slope[k] || 0)
+  }
+  // 공개 지형(30m)은 칸마다 몇 m씩 들쭉날쭉해 큰 대지일수록 가장 높은·낮은 칸의 차가 부풂 → 1만㎡가 넘으면 위아래 5%를 뺀 차 (2027-01-02)
+  if (!fine && grid.bare && siteZ.length >= 100) {
+    siteZ.sort((a, b) => a - b)
+    siteMin = siteZ[Math.round((siteZ.length - 1) * 0.05)]
+    siteMax = siteZ[Math.round((siteZ.length - 1) * 0.95)]
   }
   // 세밀 지형이 있으면 대지 안 높낮이 차는 2m 칸으로 다시 잰다
   if (fine) {

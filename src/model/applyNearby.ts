@@ -5,7 +5,7 @@
 // 원칙: 자료에 있는 것만 문장으로 쓰고, 계산한 값은 기준(대지 중심·직선거리 등)을 밝힌다.
 
 import { centerOf, geometryToAreaDistanceM, pointToAreaDistanceM } from '../lib/geo'
-import { dirName8, PUBLIC_TERRAIN_LIMIT, PUBLIC_TERRAIN_NOTE, terrainSiteText } from './terrainFacts'
+import { BARE_TERRAIN_LIMIT, BARE_TERRAIN_NOTE, dirName8, PUBLIC_TERRAIN_LIMIT, PUBLIC_TERRAIN_NOTE, terrainSiteText } from './terrainFacts'
 import { CLIMATE_PUBLIC_URL, CLIMATE_SERVICE, type ClimateResult, type DailyRow } from '../sources/climate'
 import type { ApiOutcome, LandAreaOutcome, LayerOutcome, TerrainSummary } from '../sources/collect'
 import { KAKAO_PUBLIC_URL, KAKAO_SOURCE, POI_CATEGORIES, type PoiCategoryResult } from '../sources/kakao'
@@ -763,7 +763,9 @@ export function addTerrainFacts(ctx: FactContext, o: ApiOutcome<TerrainSummary>)
       license: ngii ? 'CC BY (출처: 국토지리정보원)' : 'Mapzen/AWS Terrain Tiles 이용 조건에 따름',
       limitations: ngii
         ? '5m 등고선과 표고점으로 보간한 10m 격자라 옹벽·계단·작은 둔덕은 나타나지 않음. 경사도·비탈 방향은 50m로 평활한 값. 참고용이며 측량·인허가 근거가 아님.'
-        : PUBLIC_TERRAIN_LIMIT,
+        : r?.bare
+          ? BARE_TERRAIN_LIMIT
+          : PUBLIC_TERRAIN_LIMIT,
       original_url: ngii ? 'https://www.vworld.kr/dtmk/dtmk_ntads_s002.do?svcCde=MK&dsId=30185' : r?.source === 'mapterhorn' ? 'https://mapterhorn.com/' : 'https://registry.opendata.aws/terrain-tiles/',
       reliability: ngii ? 'computed' : 'secondary',
       feature_count: null,
@@ -824,7 +826,7 @@ export function addTerrainFacts(ctx: FactContext, o: ApiOutcome<TerrainSummary>)
       auto_key: 'terrain-fallback',
       type: 'UNKNOWN',
       topic: '지형',
-      text: PUBLIC_TERRAIN_NOTE,
+      text: r.bare ? BARE_TERRAIN_NOTE : PUBLIC_TERRAIN_NOTE,
       sources: [src],
       confidence: 'low',
       human_validation_required: true,

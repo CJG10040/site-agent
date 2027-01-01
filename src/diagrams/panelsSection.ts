@@ -356,7 +356,7 @@ function sectionPanel(which: 'A' | 'B'): PanelDef {
         ],
         legendTitle: `${which}–${which}′ 단면 · ${dir8(leftAz)} → ${dir8(rightAz)}${rot ? ` (${rot}° 돌림)` : ''} · ${wide ? '수집 반경 전체' : '대지와 주변'} ${fmt(2 * L)}m · 높이 ${vexShown >= 0.95 && vexShown <= 1.05 ? '실제 비율' : `×${fmt(vexShown, 1)}`}`,
         summary,
-        caption: `지형: ${c.t ? terrainSourceLabel(c.t.grid.source, c.t.grid.version) + surveyNote(c.t) : '자료 없음(평지로 그림)'} · 건물: ${d.ngii ? '수치지도·GIS건물통합정보' : 'GIS건물통합정보'} ${HEIGHT_SHORT}${unknown ? `(층수 모름 ${unknown}동은 ${UNKNOWN_H}m, 점선)` : ''} · 높이는 대지 중심 지반 = 0m · 거리 치수는 대지 경계에서 단면에 잘린 첫 건물까지 · ${c.date} 수집 · 방향·범위·높이 과장은 도판 설정에서`,
+        caption: `지형: ${c.t ? terrainSourceLabel(c.t.grid.source, c.t.grid.version, c.t.grid.bare) + surveyNote(c.t) : '자료 없음(평지로 그림)'} · 건물: ${d.ngii ? '수치지도·GIS건물통합정보' : 'GIS건물통합정보'} ${HEIGHT_SHORT}${unknown ? `(층수 모름 ${unknown}동은 ${UNKNOWN_H}m, 점선)` : ''} · 높이는 대지 중심 지반 = 0m · 거리 치수는 대지 경계에서 단면에 잘린 첫 건물까지 · ${c.date} 수집 · 방향·범위·높이 과장은 도판 설정에서`,
         hideBase: true,
         noFrame: true,
       }

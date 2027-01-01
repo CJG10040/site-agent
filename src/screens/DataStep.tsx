@@ -25,6 +25,8 @@ import { collectSiteData, type CollectProgress } from '../sources/collect'
 import { computeEnv } from '../sources/env'
 import type { ApiKeys } from '../sources/keys'
 import { effectiveDomain, type BaseMap, type GeoFeature, type VWorldConfig } from '../sources/vworld'
+import { footprintsOf } from '../lib/bareTerrain'
+import { dedupeBuildings } from '../lib/dupBuildings'
 import { terrainSourceLabel } from '../lib/terrain'
 
 interface Props {
@@ -96,7 +98,9 @@ export default function DataStep(props: Props) {
     () => (showSun && center ? (sunPathFeatures(center[0], center[1], Math.min(site.radiusM * 0.6, 220)) as GeoFeature[]) : []),
     [showSun, center, site.radiusM],
   )
-  const buildings = (project.collected.LT_C_BLDGINFO?.features ?? []) as GeoFeature[]
+  const rawBuildings = project.collected.LT_C_BLDGINFO?.features
+  const buildings = useMemo(() => dedupeBuildings(rawBuildings ?? []).keep as GeoFeature[], [rawBuildings])
+  const footprints = footprintsOf(project.collected.LT_C_BLDGINFO, project.collected.LT_C_SPBD)
   const roads = (project.collected.LT_L_MOCTLINK?.features ?? []) as GeoFeature[]
   const statsAreas = (project.collected['sgis:statsarea']?.features ?? []) as GeoFeature[]
   const statsYear = statsAreas[0]?.properties?.year as number | undefined
@@ -109,12 +113,12 @@ export default function DataStep(props: Props) {
   const toggleOverlay = (id: OverlayId) => setShown((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
 
   // 등고선: 켤 때 지형 격자를 받아 그린다 (대지·반경이 바뀌면 다시)
-  const contourKey = center ? `${center[0].toFixed(6)},${center[1].toFixed(6)},${site.radiusM}` : ''
+  const contourKey = center ? `${center[0].toFixed(6)},${center[1].toFixed(6)},${site.radiusM},${footprints.length}` : ''
   useEffect(() => {
     if (!showContours || !boundary || !center || contours?.key === contourKey) return
     let alive = true
     setContourBusy(true)
-    void analyzeTerrain(center, boundary, site.radiusM)
+    void analyzeTerrain(center, boundary, site.radiusM, null, footprints)
       .then((t) => {
         if (!alive) return
         if (!t) {
@@ -125,7 +129,7 @@ export default function DataStep(props: Props) {
         setContours({
           key: contourKey,
           features: lines.map((l) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: l.coords }, properties: { major: l.major, level: l.level } })),
-          note: lines.length ? terrainSourceLabel(t.grid.source) : '기복 3m 미만 평지',
+          note: lines.length ? terrainSourceLabel(t.grid.source, null, t.grid.bare) : '기복 3m 미만 평지',
         })
       })
       .finally(() => alive && setContourBusy(false))
@@ -192,7 +196,7 @@ export default function DataStep(props: Props) {
     let last: CollectProgress[] = []
     try {
       const outcome = await collectSiteData(
-        { config, keys, boundary, parcels: site.parcels, radiusM: site.radiusM, selection: runnable },
+        { config, keys, boundary, parcels: site.parcels, radiusM: site.radiusM, selection: runnable, footprints },
         (p) => {
           last = p
           setProgress(p)

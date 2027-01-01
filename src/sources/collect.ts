@@ -31,7 +31,8 @@ import { busStopsAround, type TransitResult } from './transit'
 import { ALL_LAYERS, layerCategory, type CollectLayer } from './vworldLayers'
 import { LAND_CHAR_PATH, LAND_DATASETS, nedByDong, nedForParcel } from './vworldLand'
 import { PARCEL_LAYER, queryFeatures, queryFeaturesInArea, reverseGeocode, VWorldError, type GeoFeature, type VWorldConfig } from './vworld'
-import { terrainSourceLabel } from '../lib/terrain'
+import { footprintsOf } from '../lib/bareTerrain'
+import { terrainAround, terrainSourceLabel } from '../lib/terrain'
 
 export type CollectState = 'pending' | 'running' | 'ok' | 'empty' | 'error'
 
@@ -114,6 +115,8 @@ export interface SgisOutcome {
 export interface TerrainSummary {
   source: TerrainAnalysis['grid']['source']
   version: string | null
+  /** 공개 지형에서 건물 높이를 걸렀는지 */
+  bare?: boolean
   coverage: number
   high: TerrainAnalysis['high']
   low: TerrainAnalysis['low']
@@ -179,6 +182,8 @@ interface CollectInput {
   parcels: ParcelRef[]
   radiusM: number
   selection: DataCategory[]
+  /** 전에 받은 건물 도형 — 이번에 건물을 받지 않을 때 지형 거르기에 씀 */
+  footprints?: Areal[]
 }
 
 export async function collectSiteData(input: CollectInput, onProgress: (p: CollectProgress[]) => void): Promise<CollectOutcome> {
@@ -560,13 +565,18 @@ export async function collectSiteData(input: CollectInput, onProgress: (p: Colle
     want('terrain'),
     'terrain',
     async (): Promise<TerrainSummary> => {
-      const t = await analyzeTerrain(center, boundary, radiusM)
+      // 공개 지형은 건물 높이가 섞여 있어, 건물 도형을 받은 뒤 거름 (타일은 먼저 받기 시작)
+      void terrainAround(center[0], center[1], radiusM).catch(() => null)
+      await layerTask
+      const got = (id: string) => layerOutcomes.find((o) => o.layer.id === id)
+      const now = footprintsOf(got('LT_C_BLDGINFO'), got('LT_C_SPBD'))
+      const t = await analyzeTerrain(center, boundary, radiusM, null, now.length ? now : (input.footprints ?? []))
       if (!t) throw new Error('지형 자료를 받지 못했습니다')
-      return { source: t.grid.source, version: t.grid.version, coverage: t.coverage, high: t.high, low: t.low, site: t.site, slopeShare: t.slopeShare }
+      return { source: t.grid.source, version: t.grid.version, ...(t.grid.bare ? { bare: true } : {}), coverage: t.coverage, high: t.high, low: t.low, site: t.site, slopeShare: t.slopeShare }
     },
     (r) => ({
       state: r.coverage > 0 ? 'ok' : 'empty',
-      message: `${terrainSourceLabel(r.source, r.version)} · 자료 있는 칸 ${Math.round(r.coverage * 100)}%`,
+      message: `${terrainSourceLabel(r.source, r.version, r.bare)} · 자료 있는 칸 ${Math.round(r.coverage * 100)}%`,
     }),
   )
 

@@ -142,6 +142,8 @@ export interface SiteModel {
   /** 내 대지의 땅: 지형 면에서 떼어 낸 덩어리 (지형이나 대지 경계가 없으면 null) — 지형 면은 siteGround.skip을 빼고 rim을 더해 그림 */
   siteGround: SiteGround | null
   terrainSource: TerrainGrid['source'] | null
+  /** 공개 지형에서 건물 높이를 걸렀는지 (lib/bareTerrain.ts) */
+  terrainBare?: boolean
   terrainVersion: string | null
   contourStep: number
   contours: ModelContour[]
@@ -3006,6 +3008,7 @@ export async function buildSiteModel(
     terrain,
     siteGround,
     terrainSource: grid?.source ?? null,
+    ...(grid?.bare ? { terrainBare: true } : {}),
     terrainVersion: grid?.version ?? null,
     contourStep: step,
     contours: lines,
@@ -3093,7 +3096,7 @@ export function modelNotes(m: SiteModel, meta: { title: string; address: string;
         : m.terrainSource === 'ngii'
           ? `국토지리정보원 연속수치지형도 등고선·표고점 → 10m 격자${m.terrainVersion ? ` (${m.terrainVersion})` : ''}. 1m 안팎 높낮이는 정확하지 않음`
           : m.terrainSource === 'terrarium' || m.terrainSource === 'mapterhorn'
-            ? `${terrainSourceLabel(m.terrainSource)} — ${terrainSourceNote(m.terrainSource)}`
+            ? `${terrainSourceLabel(m.terrainSource, null, m.terrainBare)} — ${terrainSourceNote(m.terrainSource, m.terrainBare)}`
             : '없음 (평면)',
     ],
     ...(m.surveyInfo
