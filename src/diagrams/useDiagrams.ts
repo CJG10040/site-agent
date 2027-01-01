@@ -340,7 +340,7 @@ export function useDiagrams(project: Project, vworldKey: string, only?: string[]
   const measuredSig = surveySig(project.survey)
   const heightSig = measuredSig ? `|h:${hashOf(measuredSig)}` : ''
   // 공개 자료 거르기(겹친 건물·지형의 건물 높이, 2027-01-02) 전에 그린 도판은 '바뀜'으로
-  const cleanSig = '|clean1'
+  const cleanSig = '|clean2'
   const dataSig = `${local.index?.dem ? 'L' : 'P'}|${project.collectedAt ?? ''}|${envSig}|${ngiiSig}|${siteKey(project.site)}|${project.collectedRadiusM ?? project.site.radiusM}|${obsSig}|${hashOf(hideSig)}|${srcSig}|${hashOf(researchSig)}|${designSig}${heightSig}${cleanSig}`
   const labelEdits = project.edits?.labels ?? []
   const labelSig = labelEdits.map((l) => `${l.panelId}:${l.key}:${l.dx.toFixed(1)},${l.dy.toFixed(1)}:${l.hidden ? 1 : 0}`).join('|')

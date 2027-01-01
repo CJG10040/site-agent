@@ -240,13 +240,15 @@ async function fromTerrarium(cx: number, cy: number, radiusM: number, url = TERR
 
 const gridCache = new Map<string, Promise<TerrainGrid | null>>()
 
+const NO_BLDGS: Areal[] = []
+
 /**
  * 대지 중심 반경(+150m) 범위의 10m 격자.
  * @param bldgs 수집한 건물 도형 — 공개 지형이면 건물 높이를 거름 (bareTerrain.ts, 2027-01-02)
  */
-export function terrainAround(lon: number, lat: number, radiusM: number, bldgs: Areal[] = []): Promise<TerrainGrid | null> {
+export function terrainAround(lon: number, lat: number, radiusM: number, bldgs: Areal[] = NO_BLDGS): Promise<TerrainGrid | null> {
   const p = rawAround(lon, lat, radiusM)
-  return bldgs.length ? p.then((g) => g && bareGroundAsync(g, bldgs)) : p
+  return p.then((g) => g && bareGroundAsync(g, bldgs))
 }
 
 function rawAround(lon: number, lat: number, radiusM: number): Promise<TerrainGrid | null> {

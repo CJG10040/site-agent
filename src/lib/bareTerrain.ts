@@ -4,6 +4,7 @@
 //  - 네 방향 모두에서 양옆보다 솟았을 때만, 그 높이까지만 — 집이 빽빽한 비탈·능선·골짜기를 건드리지 않게.
 //  - 큰 건물(1,000㎡부터)은 튄 만큼 모두, 작은 건물은 4m를 넘는 만큼만 (집이 늘어선 언덕의 땅 모양을 지키려고).
 //  - 건물이 닿지 않은 곳은 거의 그대로.
+//  - 네 방향 모두 둘레보다 5m 넘게 꺼진 작은 자리(공개 지형의 구멍)는 둘레 높이로 메운다 — 건물 자료가 없어도.
 //  - 면은 가까운 빈 칸일수록 크게 보고, 튀는 칸(도형에 없는 건물·나무)은 덜 봄.
 // 국토지리정보원 10m 지형과 수치지도에는 쓰지 않는다 (이미 땅 높이).
 
@@ -181,6 +182,102 @@ function riseOf(z: Float32Array, h: number, share: Float32Array, nx: number, ny:
   return low === Infinity ? 0 : low
 }
 
+/** 잘못 꺼진 자리 찾기 */
+export const PIT = {
+  /** 양옆을 보는 거리(칸) */
+  reach: 3,
+  /** 네 방향 모두 양쪽이 이만큼(m) 높으면 잘못 꺼진 자리 */
+  deep: 5,
+  /** 거기 이어진 가장자리는 이만큼까지 함께 메움 */
+  edge: 1,
+  /** 가장 깊은 자리 둘레 이만큼(칸)까지, 메울 높이보다 이만큼(m) 넘게 낮은 칸은 번진 가장자리로 봄 */
+  ring: 1,
+  under: 1,
+  /** 이보다 넓게(칸) 이어지면 진짜 웅덩이·채석장일 수 있어 그대로 둠 */
+  most: 30,
+}
+
+/** 네 방향 모두에서 양쪽 땅(낮은 쪽)보다 꺼진 깊이. 하천·골짜기·지하차도는 길이 방향이 열려 있어 0 */
+function sinkOf(z: Float32Array, nx: number, ny: number, i: number, j: number): number {
+  let low = Infinity
+  for (const [u, v] of WAYS) {
+    let m = 0
+    for (let L = 1; L <= PIT.reach; L++) {
+      const i0 = i - u * L, i1 = i + u * L, j0 = j - v * L, j1 = j + v * L
+      if (i0 < 0 || i1 >= nx || Math.min(j0, j1) < 0 || Math.max(j0, j1) >= ny) break
+      const d = Math.min(z[j0 * nx + i0], z[j1 * nx + i1]) - z[j * nx + i]
+      if (Number.isNaN(d)) break
+      m = Math.max(m, d)
+    }
+    low = Math.min(low, m)
+    if (low <= 0) return 0
+  }
+  return low
+}
+
+/**
+ * 공개 지형에 가끔 있는 구멍(평평한 도로가 100m쯤 8m 꺼진 것 — 유스퀘어 동쪽 죽봉대로, 2027-01-02)을 둘레 높이로 메울 양 (30m 칸).
+ * 구멍이 없으면 null
+ */
+export function pitFill(z: Float32Array, nx: number, ny: number): Float32Array | null {
+  const sink = new Float32Array(nx * ny)
+  const seeds: number[] = []
+  for (let j = 0; j < ny; j++)
+    for (let i = 0; i < nx; i++) {
+      const k = j * nx + i
+      sink[k] = sinkOf(z, nx, ny, i, j)
+      if (sink[k] >= PIT.deep) seeds.push(k)
+    }
+  const seen = new Uint8Array(nx * ny)
+  let out: Float32Array | null = null
+  for (const s of seeds) {
+    if (seen[s]) continue
+    seen[s] = 1
+    const part = [s]
+    for (let q = 0; q < part.length; q++) {
+      const i = part[q] % nx
+      for (const k of [i > 0 ? part[q] - 1 : -1, i < nx - 1 ? part[q] + 1 : -1, part[q] - nx, part[q] + nx])
+        if (k >= 0 && k < seen.length && !seen[k] && sink[k] >= PIT.edge) {
+          seen[k] = 1
+          part.push(k)
+        }
+    }
+    if (part.length > PIT.most) continue
+    // 번진 가장자리
+    const top = Math.max(...part.filter((k) => sink[k] >= PIT.deep).map((k) => z[k] + sink[k]))
+    for (let t = 0, from = 0; t < PIT.ring; t++) {
+      const to = part.length
+      for (; from < to; from++)
+        for (let v = -1; v <= 1; v++)
+          for (let u = -1; u <= 1; u++) {
+            const i = (part[from] % nx) + u
+            const j = Math.floor(part[from] / nx) + v
+            const k = j * nx + i
+            if (i < 0 || j < 0 || i >= nx || j >= ny || seen[k] || !(z[k] < top - PIT.under)) continue
+            seen[k] = 1
+            part.push(k)
+          }
+    }
+    // 둘레 칸에서 이어지는 매끈한 면 (이웃 네 칸의 평균이 되게 되풀이)
+    const h = new Map(part.map((k) => [k, z[k] + sink[k]]))
+    for (let t = 0; t < 60; t++)
+      for (const k of part) {
+        let sum = 0
+        let n = 0
+        for (const m of [k - 1, k + 1, k - nx, k + nx]) {
+          const v = h.get(m) ?? z[m]
+          if (!Number.isFinite(v)) continue
+          sum += v
+          n++
+        }
+        if (n) h.set(k, sum / n)
+      }
+    out ??= new Float32Array(nx * ny)
+    for (const k of part) out[k] = Math.max(0, h.get(k)! - z[k])
+  }
+  return out
+}
+
 const isPublic = (g: TerrainGrid) => g.source === 'mapterhorn' || g.source === 'terrarium'
 
 /** 공개 지형 격자(10m 칸)에서 건물 높이를 거른 새 격자. 건물이 없으면 받은 격자 그대로 */
@@ -196,7 +293,7 @@ const memo = new WeakMap<TerrainGrid, WeakMap<Areal[], Promise<TerrainGrid>>>()
 
 /** bareGround와 같은 결과 — 25ms마다 쉬어 화면이 멈추지 않게. 같은 격자·같은 건물이면 한 번만 */
 export function bareGroundAsync(g: TerrainGrid, bldgs: Areal[]): Promise<TerrainGrid> {
-  if (!bldgs.length || !isPublic(g)) return Promise.resolve(g)
+  if (!isPublic(g)) return Promise.resolve(g)
   let by = memo.get(g)
   if (!by) memo.set(g, (by = new WeakMap()))
   let p = by.get(bldgs)
@@ -236,16 +333,12 @@ export function footprintsOf(bldg: Feats | undefined, addr: Feats | undefined): 
 }
 
 function* bareSteps(g: TerrainGrid, bldgs: Areal[]): Generator<void, TerrainGrid> {
-  if (!bldgs.length || !isPublic(g)) return g
+  if (!isPublic(g)) return g
   // 30m 칸은 좌표의 30m 배수에 맞춤 — 범위가 다른 격자(도판·환경 계산)에서도 같은 자리는 같은 값
   const x0 = Math.floor(g.x0 / STEP) * STEP
   const y0 = Math.ceil(g.y0 / STEP) * STEP
   const nx = Math.ceil((g.x0 + g.nx * g.cell - x0) / STEP)
   const ny = Math.ceil((y0 - (g.y0 - g.ny * g.cell)) / STEP)
-  const share = yield* builtShare(bldgs, x0, y0, nx, ny)
-  // 이 범위에 닿은 건물이 없으면(다른 대지의 자료 등) 거르지 않은 것
-  if (!share.some((v) => v > 0)) return g
-  const large = yield* builtShare(bldgs.filter((b) => footM2(b) >= BARE.big), x0, y0, nx, ny)
   const sum = new Float32Array(nx * ny)
   const cnt = new Uint16Array(nx * ny)
   for (let r = 0; r < g.ny; r++)
@@ -258,9 +351,17 @@ function* bareSteps(g: TerrainGrid, bldgs: Areal[]): Generator<void, TerrainGrid
     }
   const z = new Float32Array(nx * ny)
   for (let k = 0; k < z.length; k++) z[k] = cnt[k] ? sum[k] / cnt[k] : NaN
+  // 잘못 꺼진 자리를 먼저 메우고(건물 둘레 땅을 재는 데 섞이지 않게) 솟은 곳을 깎음
+  const pit = pitFill(z, nx, ny)
+  if (pit) for (let k = 0; k < z.length; k++) z[k] += pit[k]
+  const share = yield* builtShare(bldgs, x0, y0, nx, ny)
+  // 이 범위에 닿은 건물이 없으면(다른 대지의 자료 등) 건물을 거르지 않은 것
+  const built = share.some((v) => v > 0)
+  if (!built && !pit) return g
+  const large = yield* builtShare(bldgs.filter((b) => footM2(b) >= BARE.big), x0, y0, nx, ny)
   // 둘레 땅에서 튄 만큼(뺄 높이)을 30m 칸에서 구해 10m 칸에 부드럽게 얹음
   const cut = new Float32Array(nx * ny)
-  for (let t = 0; t < BARE.turns; t++) {
+  for (let t = 0; built && t < BARE.turns; t++) {
     const cur = z.map((v, k) => v - cut[k])
     const next = new Float32Array(nx * ny)
     for (let j = 0; j < ny; j++) {
@@ -280,6 +381,7 @@ function* bareSteps(g: TerrainGrid, bldgs: Areal[]): Generator<void, TerrainGrid
     }
     cut.set(next)
   }
+  if (pit) for (let k = 0; k < cut.length; k++) cut[k] -= pit[k]
   const out = new Float32Array(g.z)
   for (let r = 0; r < g.ny; r++) {
     yield
@@ -300,5 +402,5 @@ function* bareSteps(g: TerrainGrid, bldgs: Areal[]): Generator<void, TerrainGrid
       out[q] -= m
     }
   }
-  return { ...g, z: out, bare: true }
+  return { ...g, z: out, ...(built ? { bare: true } : {}) }
 }

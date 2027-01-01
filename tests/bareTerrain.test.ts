@@ -116,6 +116,35 @@ describe('공개 지형의 건물 높이', () => {
   })
 })
 
+describe('공개 지형의 구멍', () => {
+  /** 가운데가 deep만큼 꺼진 반지름 r인 웅덩이 */
+  const hole = (x: number, y: number, r: number, deep: number) => deep * Math.max(0, Math.min(1, (r - Math.hypot(x - 450, y - 450)) / 30))
+  const at = (g: TerrainGrid, x: number, y: number) => g.z[Math.floor(y / 10) * N + Math.floor(x / 10)]
+
+  test('평지·비탈 도로의 100m 구멍은 건물 자료가 없어도 메움 (8m → 가운데 1.5m 안, 벽처럼 꺾인 가장자리는 반 안쪽)', () => {
+    for (const f of [() => 28, (x: number) => 28 + x * 0.03]) {
+      const b = bareGround(grid((x, y) => f(x) - hole(x, y, 55, 8)), [])
+      expect(Math.abs(at(b, 455, 455) - f(455))).toBeLessThan(1.5)
+      expect(worst(b, f)).toBeLessThan(4.5)
+      expect(b.bare).toBeUndefined()
+    }
+  })
+
+  test('하천·골짜기·넓은 웅덩이·얕은 웅덩이는 그대로', () => {
+    const lands: ((x: number, y: number) => number)[] = [
+      (x) => (Math.abs(x - 450) < 40 ? 20 : 30),
+      (x, y) => (Math.abs(x - y) < 50 ? 20 : 30),
+      (x) => 30 + (x - 450) ** 2 / 1200,
+      (x, y) => 30 - hole(x, y, 200, 15),
+      (x, y) => 30 - hole(x, y, 55, 3),
+    ]
+    for (const f of lands) {
+      const g = grid(f)
+      expect(bareGround(g, [])).toBe(g)
+    }
+  })
+})
+
 describe('대지 안 높낮이 차', () => {
   const at = utmkToWgs84(X0 + 450, Y0 - 450) as [number, number]
   // 평지에 한 칸만 9m 튐
